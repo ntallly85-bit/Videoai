@@ -147,7 +147,11 @@
     "verify:render:landscape": "node scripts/visual-verify.mjs landscape",
     "verify:render:reuse": "node scripts/visual-verify.mjs landscape --reuse",
     "verify:post": "tsx scripts/test-upload-post.ts",
-    "verify:monitor": "tsx scripts/monitor.ts"
+    "verify:monitor": "tsx scripts/monitor.ts",
+    "postinstall": "node scripts/link-media-shims.cjs || true",
+    "dev:termux": "FFMPEG_BIN=$PREFIX/bin/ffmpeg FFPROBE_BIN=$PREFIX/bin/ffprobe tsx watch src/server.ts",
+    "verify:termux": "tsx scripts/verify-termux.ts",
+    "serve:termux": "FFMPEG_BIN=$PREFIX/bin/ffmpeg FFPROBE_BIN=$PREFIX/bin/ffprobe tsx src/server.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

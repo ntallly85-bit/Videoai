@@ -20,10 +20,31 @@ let cachedPath: string | null = null;
 /** Resolve the bundled ffmpeg-static binary (cached). Throws if missing. */
 export function ffmpegPath(): string {
     if (cachedPath) return cachedPath;
-    // Lazy require so the module loads even in environments without the dep.
+    // Termux-aware: prefer FFMPEG_BIN env, then system paths, then bundled.
+    const envBin = process.env.FFMPEG_BIN;
+    if (envBin && fs.existsSync(envBin)) {
+        cachedPath = envBin;
+        return cachedPath;
+    }
+    const systemCandidates: string[] = [];
+    if (process.env.PREFIX) systemCandidates.push(process.env.PREFIX + '/bin/ffmpeg');
+    systemCandidates.push('/data/data/com.termux/files/usr/bin/ffmpeg');
+    systemCandidates.push('/usr/local/bin/ffmpeg');
+    systemCandidates.push('/usr/bin/ffmpeg');
+    for (const c of systemCandidates) {
+        try {
+            if (fs.existsSync(c)) {
+                cachedPath = c;
+                return cachedPath;
+            }
+        } catch {
+            /* ignore */
+        }
+    }
+    // Fallback: bundled ffmpeg-static (desktop environments).
     const resolved = require('ffmpeg-static') as string | undefined;
     if (!resolved || !fs.existsSync(resolved)) {
-        throw new Error('ffmpeg-static binary not found; cannot run ffmpeg operations');
+        throw new Error('ffmpeg binary not found (set FFMPEG_BIN or install ffmpeg)');
     }
     cachedPath = resolved;
     return cachedPath;
