@@ -17,7 +17,7 @@ export function setupSection(setupSummary: string): string {
 
         <!-- Setup Form Panel -->
         <div class="panel">
-            <form id="setup-form" class="form">
+            <form id="setup-form" class="form" onsubmit="return false">
                 <div class="field-grid two-up" style="gap:24px">
                     <!-- Pexels Key -->
                     <div class="field">

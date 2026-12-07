@@ -1,0 +1,11 @@
+[
+  {
+    "id": "mini_test",
+    "title": "Mini Test",
+    "script": "Welcome to the AI video studio. This is a test.",
+    "orientation": "portrait",
+    "language": "english",
+    "voice": "en-US-AriaNeural",
+    "defaultVisual": "scene-default.png"
+  }
+]

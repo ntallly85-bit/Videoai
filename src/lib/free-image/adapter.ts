@@ -5,6 +5,14 @@ import { ArchiveOrgImageProvider } from './providers/archive.js';
 import { NasaImageProvider } from './providers/nasa.js';
 import { MetMuseumImageProvider } from './providers/metmuseum.js';
 
+// ── Termux/deployment provider gates (added 2026-12-07) ────────────────
+// Wikimedia and Archive.org are blocked on some networks (return 000 fast).
+// Gate them with env vars so the pipeline can run on Openverse/NASA only.
+const WIKIMEDIA_ENABLED = process.env.WIKIMEDIA_ENABLED !== 'false';
+const NASA_ENABLED = process.env.NASA_ENABLED !== 'false';
+const MET_ENABLED = process.env.MET_ENABLED !== 'false';
+const ARCHIVE_ENABLED = process.env.ARCHIVE_ENABLED !== 'false';
+
 export class FreeImageAdapter {
     private wiki: WikimediaImageProvider;
     private archive: ArchiveOrgImageProvider;
@@ -102,12 +110,15 @@ export class FreeImageAdapter {
             minHeight: options?.minHeight,
         };
 
-        const tasks: Array<[string, Promise<ImageResult[]>, 'wiki' | 'archive' | 'nasa' | 'met']> = [
-            [this.wiki.name, this.wiki.search(opts), 'wiki'],
-            [this.archive.name, this.archive.search(opts), 'archive'],
-        ];
-        if (this.shouldQuery('nasa', keyword)) tasks.push([this.nasa.name, this.nasa.search(opts), 'nasa']);
-        if (this.shouldQuery('met', keyword)) tasks.push([this.met.name, this.met.search(opts), 'met']);
+        const tasks: Array<[string, Promise<ImageResult[]>, 'wiki' | 'archive' | 'nasa' | 'met']> = [];
+        if (WIKIMEDIA_ENABLED) {
+            tasks.push([this.wiki.name, this.wiki.search(opts), 'wiki']);
+        }
+        if (ARCHIVE_ENABLED) {
+            tasks.push([this.archive.name, this.archive.search(opts), 'archive']);
+        }
+        if (NASA_ENABLED && this.shouldQuery('nasa', keyword)) tasks.push([this.nasa.name, this.nasa.search(opts), 'nasa']);
+        if (MET_ENABLED && this.shouldQuery('met', keyword)) tasks.push([this.met.name, this.met.search(opts), 'met']);
 
         const settled = await Promise.allSettled(tasks.map((t) => t[1]));
 

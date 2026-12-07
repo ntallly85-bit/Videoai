@@ -1,0 +1,10 @@
+[
+  {
+    "id": "termux-test",
+    "title": "اختبار المحرك على Termux",
+    "script": "هذا اختبار قصير لمحرك الفيديو. الصورة الأولى تختبر جلب الوسائط من المصادر المجانية. الصوت العربي يختبر المحرك الصوتي.",
+    "orientation": "portrait",
+    "language": "arabic",
+    "voice": "ar-EG-SalmaNeural"
+  }
+]

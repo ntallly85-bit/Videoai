@@ -27,7 +27,7 @@ export function workspaceSection(
             </div>
         </div>
 
-        <form id="generate-form" class="studio-grid">
+        <form id="generate-form" class="studio-grid" onsubmit="return false">
             <!-- Status Message (spans all columns) -->
             <div id="form-status" class="status" style="grid-column:1 / -1; margin-bottom:10px" hidden></div>
 
@@ -246,7 +246,7 @@ export function workspaceSection(
                     <input id="enableReview" type="checkbox" style="width:20px; height:20px">
                     <div style="margin-left:12px; display:flex; align-items:center; gap:8px"><i data-lucide="monitor" style="width:18px;height:18px;color:var(--brand)"></i> <strong style="font-size:15px">Enable Timeline Editor (Review Mode)</strong></div>
                 </label>
-                <button type="submit" style="min-width:380px; padding:20px 48px; font-size:1.1rem; font-weight:800; background:var(--brand); border-radius:var(--radius-lg); box-shadow:0 12px 32px hsla(var(--brand-h), var(--brand-s), var(--brand-l), 0.4); border:none; color:#fff">
+                <button type="button" id="generate-start-btn" style="min-width:380px; padding:20px 48px; font-size:1.1rem; font-weight:800; background:var(--brand); border-radius:var(--radius-lg); box-shadow:0 12px 32px hsla(var(--brand-h), var(--brand-s), var(--brand-l), 0.4); border:none; color:#fff">
                     <i data-lucide="play" style="width:20px;height:20px;margin-right:8px"></i> Start Rendering Video
                 </button>
                 <p class="muted" style="font-size:13px; text-align:center">Your video will be processed and you'll be redirected to the status page</p>
