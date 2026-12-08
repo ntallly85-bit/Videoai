@@ -29,7 +29,12 @@ function makeSeg(name: string, dur: number, ptsOffsetSec = 0): string {
   const p = path.join(TMP, name);
   const base = ['-f', 'lavfi', '-i', `color=c=blue:s=320x180:d=${dur}:r=25`];
   const vf = ptsOffsetSec > 0 ? ['-filter_complex', `[0:v]setpts=PTS+${ptsOffsetSec}/TB[v]`, '-map', '[v]'] : [];
-  const args = [...base, ...vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-t', String(dur), '-y', p];
+  // Bound the output by frame count, not by `-t`: once PTS is shifted forward,
+  // `-t <dur>` excludes every frame whose timestamp is >= dur, which newer
+  // ffmpeg builds (7.1+) treat as an empty output. Frame count is stable
+  // across versions and still reproduces the non-monotonic PTS we need.
+  const frames = Math.max(1, Math.round(dur * 25));
+  const args = [...base, ...vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-frames:v', String(frames), '-y', p];
   execFileSync(ffmpeg, args, { stdio: 'ignore' });
   assert.ok(fs.existsSync(p) && fs.statSync(p).size > 500);
   return p;

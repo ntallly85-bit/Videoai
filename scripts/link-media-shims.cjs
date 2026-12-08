@@ -47,6 +47,39 @@ function linkFfprobeStatic() {
   );
 }
 
+function linkFfmpegStatic() {
+  // Same rationale as ffprobe: one canonical binary for every call site.
+  // Exports a path string (ffmpeg-static's contract), not { path }.
+  const pkgDir = path.join(repoRoot, 'node_modules', 'ffmpeg-static');
+  const target = path.join(pkgDir, 'index.js');
+  if (!fs.existsSync(target)) {
+    log('ffmpeg-static/index.js not found; skipping');
+    return false;
+  }
+  const marker = 'ffmpeg-static-shim';
+  const current = fs.readFileSync(target, 'utf8');
+  if (current.includes(marker)) {
+    log('ffmpeg-static/index.js already linked');
+    return true;
+  }
+  if (!fs.existsSync(target + '.orig')) {
+    fs.copyFileSync(target, target + '.orig');
+    log('saved original ffmpeg-static/index.js -> .orig');
+  }
+  let rel = path
+    .relative(path.dirname(target), path.join(repoRoot, 'src/lib/ffmpeg-static-shim.cjs'))
+    .replace(/\\/g, '/');
+  if (!rel.startsWith('.')) rel = './' + rel;
+  fs.writeFileSync(
+    target,
+    '// shimmed by scripts/link-media-shims.cjs (ffmpeg-static-shim)\n' +
+    'module.exports = require(' + JSON.stringify(rel) + ');\n',
+    'utf8'
+  );
+  log('linked ffmpeg-static/index.js -> src/lib/ffmpeg-static-shim.cjs');
+  return true;
+}
+
 function linkRemotionBundler() {
   // Determine the true entry from package.json "main"; fallback to bundle.js
   const pkgDir = path.join(repoRoot, 'node_modules', '@remotion', 'bundler');
@@ -73,6 +106,7 @@ function linkRemotionBundler() {
 
 function main() {
   linkFfprobeStatic();
+  linkFfmpegStatic();
   linkRemotionBundler();
   log('done');
 }

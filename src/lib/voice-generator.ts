@@ -496,7 +496,10 @@ async function generateSceneVoiceoverWithRetry(
         const dur = Math.max(3, Math.round(scene.duration || 3));
         try {
             if (ff) {
-                spawnSync(ff, ['-y', '-f', 'lavfi', '-i', `anullsrc=r=44100:cl=1`, '-t', String(dur), '-q:a', '0', outputPath], { windowsHide: true });
+                // `cl=1` asks for "one channel" with no layout, which ffmpeg
+                // materialises as the non-standard "1 channels (FL)" — the AAC
+                // encoder rejects that on ffmpeg 7.1+. Use the named layout.
+                spawnSync(ff, ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', String(dur), '-q:a', '0', outputPath], { windowsHide: true });
             }
             if (!ff || !fs.existsSync(outputPath) || fs.statSync(outputPath).size < 44) {
                 // Synthesize a minimal valid 44-byte WAV header (silent, 1ch, 8kHz) if ffmpeg missing.

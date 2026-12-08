@@ -19,12 +19,20 @@ import { applyOverlays, crossfadeSlideshow } from './compose.js';
 
 const ff = require('ffmpeg-static') as string;
 function ffprobe(): string {
-    // ffprobe-static ships platform binaries under bin/<platform>.
-    const base = require.resolve('ffprobe-static');
+    // Prefer the canonical resolver (shimmed ffprobe-static entry) so the
+    // platform/arch is never hardcoded. The package ships binaries for every
+    // platform, so a hardcoded candidate list silently picks the wrong one.
+    try {
+        const resolved = (require('ffprobe-static') as { path?: string }).path;
+        if (resolved && fs.existsSync(resolved)) return resolved;
+    } catch {
+        /* fall through to per-platform binaries */
+    }
+    const base = require.resolve('ffprobe-static/package.json');
+    const exe = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
     const cands = [
-        path.join(path.dirname(base), 'bin', 'win32', 'x64', 'ffprobe.exe'),
-        path.join(path.dirname(base), 'bin', 'darwin', 'arm64', 'ffprobe'),
-        path.join(path.dirname(base), 'bin', 'linux', 'x64', 'ffprobe'),
+        path.join(path.dirname(base), 'bin', process.platform, process.arch, exe),
+        path.join(path.dirname(base), 'bin', 'linux', 'x64', exe),
     ];
     for (const c of cands) if (fs.existsSync(c)) return c;
     throw new Error('ffprobe binary not found');

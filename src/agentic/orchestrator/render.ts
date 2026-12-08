@@ -1080,9 +1080,12 @@ else vfArgs.push(`${videoMap}null[vig]`);
             const inputs: string[] = ['-i', clip.file];
             if (hasVo) inputs.push('-i', voPath);
             else inputs.push('-f', 'lavfi', '-i', `anullsrc=channel_layout=mono:sample_rate=44100`);
+            // `aformat=channel_layouts=mono` pins a named layout: some inputs
+            // (silent fallback WAVs, mono MP3s with no layout tag) carry
+            // "1 channels (FL)", which ffmpeg 7.1+ refuses to encode as AAC.
             const afBase = hasVo
-                ? `aresample=44100,atrim=0:${dur},asetpts=PTS-STARTPTS,alimiter=limit=0.7:asc=1:level=disabled`
-                : `atrim=0:${dur},asetpts=PTS-STARTPTS`;
+                ? `aresample=44100,atrim=0:${dur},asetpts=PTS-STARTPTS,alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono`
+                : `atrim=0:${dur},asetpts=PTS-STARTPTS,aformat=channel_layouts=mono`;
             // Per-scene audio fade from inline tags
             const fadeInDur = clip.kind === 'scene' ? res.plan.scenes[clip.idx]?.fadeIn : undefined;
             const fadeOutDur = clip.kind === 'scene' ? res.plan.scenes[clip.idx]?.fadeOut : undefined;

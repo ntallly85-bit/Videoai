@@ -36,9 +36,14 @@ export function createOfflinePlan(req: PipelineRequest, script: string): Plan {
     }
 
     const scenes = sentences.map((text, i) => {
+        // Videos are the preferred offline visual; images are the fallback.
+        // Both pools can legitimately be empty on a trimmed install, so guard
+        // the modulo instead of dereferencing undefined.
         const visual = videos.length > 0
             ? videos[i % videos.length].path
-            : images[i % images.length].path;
+            : images.length > 0
+                ? images[i % images.length].path
+                : null;
         return {
             idx: i,
             sceneNumber: i + 1,
@@ -77,9 +82,13 @@ export function getOfflineMusic(req: PipelineRequest): string | null {
 
 /**
  * Check if offline mode is available (bundled assets exist).
+ *
+ * Videos alone are sufficient: `createOfflinePlan` prefers them and only
+ * falls back to stills. Requiring images made offline mode report itself
+ * unavailable on installs that ship the bundled video pack.
  */
 export function isOfflineModeAvailable(): boolean {
-    return bundledImages().length > 0;
+    return bundledImages().length > 0 || bundledVideos().length > 0;
 }
 
 /**
