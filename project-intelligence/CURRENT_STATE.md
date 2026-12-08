@@ -129,3 +129,13 @@ Then read `docs/AGENTS.md` (conventions) and `docs/ARCHITECTURE.md` (layers) bef
 - CI on `openhands/videoai-production-hardening`: **CI ✅ · CodeQL ✅**. `Dependency Review` fails
   because the repository has the dependency graph disabled (K-09, owner action).
 - Test suite: 614 tests, 602 pass, 0 fail, 12 skipped.
+
+## Update 2026-12-08 — P0-6 / P3-1 / P5-1
+
+- **Test harness corrected**: `test:unit` had been skipping `tests/agentic/**` (D-013). The real
+  suite is **1001 tests, 988 pass, 0 fail, 13 skipped**. Six failures it had been hiding are fixed
+  (bundled music missing, Windows-only ffmpeg/encoder assumptions, shared-temp race).
+- **Render E2E is now a CI gate** (`render-e2e` job): bundled-pack render + FL-layout audio guard.
+- **Profiling recorded**: 1/3/5-scene offline renders = 5.57 s / 12.95 s / 20.62 s (≈4.1 s per
+  4 s scene at 720x1280 on 4 vCPU) — see `RESOURCE_PROFILE.md`.
+- **Release metadata**: `CHANGELOG.md` added, version 5.1.0 synced to plugin/skills/lock.

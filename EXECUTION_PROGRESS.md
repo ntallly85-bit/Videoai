@@ -10,12 +10,12 @@ Status legend: ✅ done & verified · 🟡 partial · ⬜ not started · ⛔ blo
 
 | # | Task | Status | Evidence |
 |---|------|--------|----------|
-| P0-1 | Full test suite green | ✅ | `608 tests · 596 pass · 0 fail · 12 skipped` (10 network-gated + 2 PowerShell-only, both documented) |
+| P0-1 | Full test suite green | ✅ | `1001 tests · 988 pass · 0 fail · 13 skipped` — the earlier 608 figure was wrong: an unquoted glob made `test:unit` skip `tests/agentic/**` (D-013) |
 | P0-2 | `npm run typecheck` clean | ✅ | `tsc -p tsconfig.json --noEmit` → exit 0 |
 | P0-3 | `npm run lint` clean | ✅ | `0 errors, 2863 warnings` (warnings are the pre-existing baseline) |
 | P0-4 | Production build | ✅ | `next build` completes (CI job `build`) |
 | P0-5 | Coverage ≥ floor | ✅ | `MIN_LINE_COVERAGE=77` enforced by `scripts/check-coverage.mjs` |
-| P0-6 | E2E render (`npm run test:render`) | ✅ | Proven twice end-to-end: `job_1796739638311` (9:16) and `job_1796740562159` (16:9, with bundled backfill) |
+| P0-6 | E2E render (`npm run test:render`) | ✅ | 5 tests in a dedicated `render-e2e` CI job: bundled-pack render, FL-layout audio guard, plus the two manual renders (`job_1796739638311`, `job_1796740562159`) |
 | P0-7 | `npm run doctor` 7/7 healthy | ✅ | `7/7 healthy · 0 warnings · 0 blockers` |
 | P0-8 | **Real 9:16 video produced** | ✅ | `job_1796739638311` → 19.02 s, 720×1280, H.264 + AAC 44.1 kHz, 2.1 MB, checks X7–X15 pass |
 | P0-9 | Feature inventory | ✅ | `project-intelligence/PROJECT_MAP.md`, `ARCHITECTURE.md` |
@@ -56,9 +56,9 @@ Every item below was reproduced, fixed, and covered by a test.
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| P3 Performance | ⬜ | Segmented render re-encodes per scene; no profiling yet |
+| P3 Performance | 🟡 | Non-segmented path profiled (5.57 s / 12.95 s / 20.62 s for 1/3/5 scenes, ≈4.1 s per 4 s scene at 720×1280 on 4 vCPU) — `RESOURCE_PROFILE.md`; segmented path still unmeasured |
 | P4 UX / operator tooling | 🟡 | `doctor` improved; preview page added outside the repo (`output/index.html`, gitignored) |
-| P5 Hardening & release | 🟡 | CI gates reproduced locally; PR pending review |
+| P5 Hardening & release | 🟡 | `CHANGELOG.md` + version 5.1.0 synced; `Dependency Review` still fails on repo settings (K-09); PR #11 pending review |
 
 ---
 

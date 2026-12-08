@@ -116,3 +116,18 @@ roadmap lists macOS/Linux as pending `[E]`.
 |----|-------|-----------|
 | K-06 | A single scene without a visual blocked the whole job | Scenes with no candidate are bound to bundled media before verify/decide (D-012); verified on `job_1796740562159` |
 | K-09 | `Dependency Review` CI job fails on every branch, including all Dependabot PRs | Repository setting: GitHub dependency graph is disabled. Owner action: Settings → Code security → enable Dependency graph. Not caused by any code change. |
+
+## Resolved 2026-12-08 (third batch)
+
+| ID | Issue | Resolution |
+|----|-------|-----------|
+| K-10 | `test:unit` silently skipped all of `tests/agentic/**` (390 tests) because of an unquoted glob mixed with literal paths | All patterns quoted (D-013); suite now runs 1001 tests |
+| K-11 | Bundled music advertised but `assets/bundled/music/` did not exist | Two procedural CC0 beds committed (D-014) |
+| K-12 | `revise-restitch-prod` wiped the shared temp root, breaking concurrent test files | Hook prunes only stale entries (D-015) |
+| K-13 | Tests hardcoded `ffmpeg.exe` / `h264_mf` (Windows-only) | Resolve `ffmpeg-static` (shimmed) and encode with libx264 |
+
+## Open 2026-12-08
+
+| ID | Issue | Severity | Note |
+|----|-------|----------|------|
+| K-14 | Coverage gate margin is thin: CI reports 77.65% against a 77% floor | medium | One small refactor adding uncovered lines turns CI red. Local runs report ~74–76% because 12 network-gated tests skip, so the margin cannot be reproduced offline. Follow-up: add unit tests for `src/agentic/orchestrator/render.ts` pure helpers (currently 73.8%) instead of lowering the floor. |

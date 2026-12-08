@@ -190,4 +190,6 @@ workspace/remotion-generation/
 !assets/bundled/videos/*.mp4
 !assets/bundled/images/
 !assets/bundled/images/*.png
+!assets/bundled/music/
+!assets/bundled/music/*.mp3
 *.orig

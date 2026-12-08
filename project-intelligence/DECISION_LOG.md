@@ -150,3 +150,33 @@ broken video; (b) rerunning acquisition — same flaky providers, same outcome.
 
 Revisit if: bundled backfill starts masking genuine script/planning errors (watch the ratio of
 backfilled scenes per job).
+
+## D-013 · 2026-12-08 · accepted
+**Quote every test glob in `test:unit`.**
+
+`test:unit` passed three patterns, only two of them quoted. Bash expanded the unquoted
+`remotion/**/*.test.ts` into literal paths (globstar off ⇒ one level), and once the argument
+list mixed literal files with globs, node expanded `'tests/**/*.test.ts'` as if `**` matched
+nothing — so `tests/agentic/**` (390 tests) never ran while the job reported green.
+
+Quoting all three makes node own the expansion. Result: 1001 tests (was 614 reported),
+6 failures surfaced and fixed. CI's green badge had been hiding them.
+
+Rejected: switching to `node --test` discovery without patterns — it would also pick up the
+render E2E files, which need their own job and a longer timeout.
+
+## D-014 · 2026-12-08 · accepted
+**Ship procedurally generated music in the bundled pack.**
+
+`bundledMusic()` promised music and the offline mode advertised it, but `assets/bundled/music/`
+did not exist (and `music/` was gitignored). Two 31 s beds are now synthesised with ffmpeg
+(`aevalsrc` chord pads + lowpass + tremolo + echo) and committed: no third-party rights, no
+download, ~1 MB total. The same defect class as the images (K-04): a promise with no asset.
+
+## D-015 · 2026-12-08 · accepted
+**Never wipe a shared temp root from a test hook.**
+
+`revise-restitch-prod.test.ts` deleted `workspace/tmp/tests` in `before()` to free RAM. With
+`--test-concurrency=2` that directory belongs to sibling files too, so fixtures vanished
+mid-run ("input not found", ffmpeg write failures). The hook now prunes entries older than
+30 minutes, which keeps the RAM goal without racing.

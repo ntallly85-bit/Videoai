@@ -82,3 +82,27 @@ project documents or implies, and must be replaced with real measurements during
 
 The only recurring cost is hardware and electricity. Any change that introduces a mandatory
 paid dependency breaks the product's core promise.
+
+## Render profiling — 2026-12-08
+
+Host: 4 vCPU, 15 GB RAM, container, system ffmpeg 7.1.5 (libx264), Node 24,
+`renderAgenticSlideshow` (non-segmented path), 720x1280 portrait, 4 s per scene,
+bundled PNG stills, no captions, no vignette, no SFX, no network.
+
+| Scenes | Wall clock | Per scene | Output |
+|--------|-----------|-----------|--------|
+| 1 | 5.57 s | 5.57 s | 59 KB |
+| 3 | 12.95 s | 4.32 s | 107 KB |
+| 5 | 20.62 s | 4.12 s | 171 KB |
+
+Interpretation:
+
+- Encode cost is ~1.0–1.1x realtime at 720x1280 on 4 vCPU, so a 60 s Short needs
+  roughly 60–70 s of CPU-bound encoding.
+- Fixed startup overhead is ~1.4 s (process spawn, filter graph parse, muxer
+  init); it dominates single-scene renders and is irrelevant for 5+ scenes.
+- Per-scene cost drops as scenes grow (5.57 → 4.12 s), i.e. the pipeline is not
+  re-doing whole-file work per scene in this path.
+
+Not measured yet: the segmented path (`AGENTIC_SEGMENTED`), captions/burn-in cost,
+4K output, and the acquisition/verification stages (network-bound).

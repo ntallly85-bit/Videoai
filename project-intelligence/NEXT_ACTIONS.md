@@ -88,3 +88,10 @@ A batch is complete when:
    bundled-only fixture (no network), so the acceptance path is guarded automatically.
 3. **K-09 · Owner action**: enable the GitHub dependency graph so `Dependency Review` stops failing.
 4. **P5-1 · Release**: `CHANGELOG.md` + version bump once the PR is reviewed.
+
+## 2026-12-08 — after P0-6 / P3-1 / P5-1
+
+1. **K-09 · Owner action**: enable the repository dependency graph so `Dependency Review` stops failing.
+2. **P3-2 · Segmented path profiling**: repeat the RESOURCE_PROFILE measurements with `AGENTIC_SEGMENTED=1`, plus captions on, to see where the extra seconds go.
+3. **P2-4 · Provider resilience**: retry with backoff on the 12 s stock-provider timeout so backfill is the exception, not the norm.
+4. **P4-1 · UX**: surface the backfill ratio in the CLI summary so a mostly-bundled video is visible before delivery.
