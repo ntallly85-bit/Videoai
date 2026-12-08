@@ -41,17 +41,7 @@ form?.addEventListener('submit', async (e) => {
     }
 });
 
-// Robust fallback: button click -> form.requestSubmit() -> runs existing submit handler
-document.getElementById('generate-start-btn')?.addEventListener('click', (e) => {
-    e.preventDefault();
-    if (typeof form.requestSubmit === 'function') {
-        form.requestSubmit();
-    } else {
-        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    }
-});
-
-// ─── AI Script Generation ───────────────────────────────────────────────────────
+// ─── AI Script Generation ──────────────────────────────────────────────────────
 
 aiPromptInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
