@@ -2,7 +2,7 @@ export function formLogic(): string {
     return `
 // ─── Generate Video Form Submission ─────────────────────────────────────────────
 
-form.addEventListener('submit', async (e) => {
+form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     setMessage(status, 'Starting render...', false);
     const payload = {
@@ -99,7 +99,7 @@ generateAiBtn?.addEventListener('click', async () => {
 
 // ─── Preset Fill Listeners ──────────────────────────────────────────────────────
 
-fillSample.addEventListener('click', () => {
+fillSample?.addEventListener('click', () => {
     if (!titleField.value) {
         titleField.value = 'How AI Is Changing Everyday Life';
     }
@@ -110,7 +110,7 @@ fillSample.addEventListener('click', () => {
     window.scrollTo({ top: form.offsetTop - 20, behavior: 'smooth' });
 });
 
-fillHello.addEventListener('click', () => {
+fillHello?.addEventListener('click', () => {
     titleField.value = 'Hello World - My First Video';
     scriptField.value = helloWorldScript;
     langSelect.value = 'english';
@@ -119,9 +119,9 @@ fillHello.addEventListener('click', () => {
     window.scrollTo({ top: form.offsetTop - 20, behavior: 'smooth' });
 });
 
-langSelect.addEventListener('change', () => renderVoices());
-scriptField.addEventListener('input', updateScriptMetrics);
-narratorMode.addEventListener('change', () => {
+langSelect?.addEventListener('change', () => renderVoices());
+scriptField?.addEventListener('input', updateScriptMetrics);
+narratorMode?.addEventListener('change', () => {
     const isAi = narratorMode.value === 'ai';
     document.getElementById('ai-voice-settings').style.display = isAi ? 'flex' : 'none';
     document.getElementById('personal-audio-settings').style.display = isAi ? 'none' : 'flex';
