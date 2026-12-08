@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases before 5.1.0 predate this file.
 
+## [5.1.2] — 2026-12-08
+
+### Fixed
+
+- **The voiceover mux could encode forever.** The audio chain padded with an
+  unbounded `apad` and relied on `-shortest` to stop a `-c:v copy` mux. On
+  ffmpeg 7.0.2 (the `ffmpeg-static` build CI and users get by default) that
+  combination never terminates: a 5-second clip was still encoding after six
+  minutes at 128% CPU. The pad is now bounded to the known video length and
+  every copy-mux carries an explicit `-t`. Verified end-to-end: the "1 channels
+  (FL)" voiceover render finishes in 5.8s on the static build.
+
+### Changed
+
+- **CI no longer installs ffmpeg with apt.** ubuntu-26.04 ships without it and
+  an unbounded `apt-get update` hung the render job for 25+ minutes. The job now
+  uses the `ffmpeg-static` binary that `npm ci` already provides — the same
+  zero-config path users get — and logs which binary it resolved. Step and job
+  timeouts make any future stall fail in minutes instead of blocking review.
+
 ## [5.1.1] — 2026-12-08
 
 Music and audio-path fixes found by running a real job with the network cut.

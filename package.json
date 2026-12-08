@@ -1,6 +1,6 @@
 {
   "name": "automated-video-generator",
-  "version": "5.1.1",
+  "version": "5.1.2",
   "main": "dist-electron/electron-main.js",
   "description": "Free & open-source self-hosted AI text-to-video pipeline. Turn scripts into MP4 videos with AI voiceovers, stock media, and Remotion rendering. No watermark, no subscriptions, no API key required.",
   "author": "Premkumar",

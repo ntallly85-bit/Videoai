@@ -217,3 +217,22 @@ fallback: verify `drawtext` first, install with `Acquire::*Timeout` and
 `--no-install-recommends` when it is missing, and give the step and job explicit
 timeouts so a hang fails fast instead of blocking review.
 
+## D-020 · 2026-12-08 · accepted
+**Never pad audio without a duration; never rely on `-shortest` alone.**
+
+`apad` with no argument produces an infinite stream. `-shortest` is supposed to
+stop the mux when the video ends, but with `-c:v copy` on ffmpeg 7.0.2 it does
+not: the voiceover merge for a 5s clip ran for 6+ minutes at 128% CPU. Every
+pad is now `apad=whole_dur=<video length>` and every copy-mux passes `-t` as a
+hard cap. A hang is worse than a failure — it burns the whole CI budget and
+tells nobody anything.
+
+## D-021 · 2026-12-08 · accepted
+**CI uses the shipped `ffmpeg-static` binary instead of installing ffmpeg.**
+
+ubuntu-26.04 (the current `ubuntu-latest`) has no ffmpeg, so the job fell back to
+`apt-get update`, which hung for 25+ minutes. `npm ci` already downloads
+`ffmpeg-static`, and `src/lib/ffmpeg-static-shim.cjs` prefers it when no system
+build exists — so CI now exercises the exact zero-config path users get, with no
+network install and no third-party action.
+

@@ -147,3 +147,5 @@ roadmap lists macOS/Linux as pending `[E]`.
 |----|-------|-----------|
 | K-19 | `render-e2e` hung 25+ minutes on `sudo apt-get update` with no timeout, blocking the PR | Uses the runner's preinstalled ffmpeg (verified for `drawtext`), bounded apt fallback, step timeouts (6/12 min) and a 20-minute job timeout |
 
+| K-20 | Voiceover mux hung forever: unbounded `apad` + `-shortest` over `-c:v copy` on ffmpeg 7.0.2 | Pad bounded to `whole_dur`, explicit `-t` on every copy-mux, proven by the FL-voiceover E2E on the static build |
+

@@ -874,6 +874,11 @@ else vfArgs.push(`${videoMap}null[vig]`);
     const segmented = process.env.AGENTIC_SEGMENTED !== '0';
     let silent: string;
     let expectedDur = 0;
+    // `apad` with no duration yields an infinite audio stream, and `-shortest`
+    // does not reliably stop a `-c:v copy` mux (observed: a 5s clip encoding
+    // for 6+ minutes at 128% CPU on ffmpeg 7.0.2). Bound the pad and the output.
+    const boundedDur = () => Math.max(0.1, expectedDur || 1);
+    const boundedPad = () => `apad=whole_dur=${boundedDur()}`;
     if (segmented) {
         const introDur = introClip ? (opts.intro!.durationSec ?? 2.5) : 0;
         const outroDur = outroClip ? (opts.outro!.durationSec ?? 3) : 0;
@@ -1155,7 +1160,7 @@ const af = `[1:a]${afBase}${fadeFilter}${volFilter}[a]`;
             });
             const vMix = vDelays.join(';') + ';' +
                 vDelays.map((_, vi) => `[vv${vi}]`).join('') +
-                `amix=inputs=${voScenes.length}:duration=longest:normalize=0[vmix];[vmix]apad[vap];[vap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[voout]`;
+                `amix=inputs=${voScenes.length}:duration=longest:normalize=0[vmix];[vmix]${boundedPad()}[vap];[vap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[voout]`;
             const voiced = outDir + '/_av_vo_' + res.workspace.jobId + '.mp4';
             await runFfmpegSpawn([
                 ...GPU_HWACCEL, '-i', silent, ...audioInputArgs,
@@ -1166,7 +1171,8 @@ const af = `[1:a]${afBase}${fadeFilter}${volFilter}[a]`;
                 // video's (nonexistent) audio and ffmpeg copies the video stream
                 // forever (observed: 4h+ encode for a 4s source → test timeout
                 // at "render 79%"). `-shortest` caps the output at the video length.
-                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-y', voiced,
+                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+                '-t', String(boundedDur()), '-shortest', '-y', voiced,
             ]);
             try { fs.rmSync(silent, { force: true }); } catch { /* ignore */ }
             silent = voiced;
@@ -1307,9 +1313,9 @@ const af = `[1:a]${afBase}${fadeFilter}${volFilter}[a]`;
                 // ends before the narration; shortest would cut the voiceover
                 // to the music length and -shortest would then truncate the
                 // whole video. longest lets narration carry to the end.
-                fc += `;[2:a]volume=0.6[sfx];[0:a][a][sfx]amix=inputs=3:duration=longest:normalize=0[amixout];[amixout]apad[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`;
+                fc += `;[2:a]volume=0.6[sfx];[0:a][a][sfx]amix=inputs=3:duration=longest:normalize=0[amixout];[amixout]${boundedPad()}[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`;
             } else {
-                fc += `;[0:a][a]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]apad[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`;
+                fc += `;[0:a][a]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]${boundedPad()}[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`;
             }
         } else {
             // No voiceover audio in the silent track — just play the music (±sfx).
@@ -1323,7 +1329,8 @@ const af = `[1:a]${afBase}${fadeFilter}${volFilter}[a]`;
         const pass2 = [
             ...inputs, '-filter_complex', fc,
             '-map', '0:v:0', '-map', '[aout]',
-            '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-y', out,
+            '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+            '-t', String(boundedDur()), '-shortest', '-y', out,
         ];
         if (process.env.DEBUG_FF) {
             logError('PASS2_INPUTS:\n' + inputs.join('\n'));
@@ -1338,12 +1345,12 @@ const af = `[1:a]${afBase}${fadeFilter}${volFilter}[a]`;
             logWarn(`ℹ music duck expression unsupported on this ffmpeg build; using flat volume`);
             const flatFc = sfxLayer && fs.existsSync(sfxLayer)
                 ? silentHasAudio
-                    ? `[1:a]volume=${full}[a];[2:a]volume=0.6[sfx];[0:a][a][sfx]amix=inputs=3:duration=longest:normalize=0[amixout];[amixout]apad[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
-                    : `[1:a]volume=${full}[a];[2:a]volume=0.6[sfx];[a][sfx]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]apad[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
+                    ? `[1:a]volume=${full}[a];[2:a]volume=0.6[sfx];[0:a][a][sfx]amix=inputs=3:duration=longest:normalize=0[amixout];[amixout]${boundedPad()}[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
+                    : `[1:a]volume=${full}[a];[2:a]volume=0.6[sfx];[a][sfx]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]${boundedPad()}[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
                 : silentHasAudio
-                    ? `[1:a]volume=${full}[a];[0:a][a]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]apad[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
+                    ? `[1:a]volume=${full}[a];[0:a][a]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]${boundedPad()}[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
                     : `[1:a]volume=${full}[a];[a]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`;
-            const flatPass2 = [...inputs, '-filter_complex', flatFc, '-map', '0:v:0', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-y', out];
+            const flatPass2 = [...inputs, '-filter_complex', flatFc, '-map', '0:v:0', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', String(boundedDur()), '-shortest', '-y', out];
             await runFfmpegSpawn(flatPass2);
         }
         fs.rmSync(silent, { force: true });
@@ -1359,7 +1366,7 @@ const af = `[1:a]${afBase}${fadeFilter}${volFilter}[a]`;
             vidHasAudio = pr.trim().length > 0;
         } catch { /* best effort */ }
         const fcS = vidHasAudio
-            ? `[1:a]volume=0.6[sfx];[0:a][sfx]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]apad[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
+            ? `[1:a]volume=0.6[sfx];[0:a][sfx]amix=inputs=2:duration=longest:normalize=0[amixout];[amixout]${boundedPad()}[ap];[ap]alimiter=limit=0.7:asc=1:level=disabled,aformat=channel_layouts=mono|stereo[aout]`
             : `[1:a]volume=0.6,aformat=channel_layouts=mono|stereo[aout]`;
         await runFfmpegSpawn(['-i', silent, '-i', sfxLayer, '-filter_complex', fcS, '-map', '0:v:0', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-y', out]);
         fs.rmSync(silent, { force: true });
