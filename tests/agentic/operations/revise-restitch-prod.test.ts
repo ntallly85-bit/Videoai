@@ -15,13 +15,24 @@ import { execFileSync } from 'node:child_process';
 import { makeWorkspaceTempDir, resolveWorkspaceTempPath } from '../../../src/shared/runtime/paths.js';
 
 const ROOT = process.env.AVS_ROOT ?? process.cwd();
-const FF = path.join(ROOT, 'node_modules', 'ffmpeg-static', 'ffmpeg.exe');
+// ffmpeg-static is shimmed by scripts/link-media-shims.cjs and resolves to
+// $FFMPEG_BIN, a system binary, or the bundled one, on every platform.
+const FF: string = process.env.FFMPEG_BIN || require('ffmpeg-static');
 
 // ─── Flaky-test stabilization for 6GB-RAM boxes ────────────────────────
 before(() => {
+    // Prune only *stale* leftovers: `workspace/tmp/tests` is shared with other
+    // test files, and wiping it while a sibling runs deletes their fixtures
+    // mid-flight (observed as "input not found" / ffmpeg write failures).
     try {
         const tmpDir = resolveWorkspaceTempPath('tests');
-        fs.rmSync(tmpDir, { recursive: true, force: true });
+        const cutoff = Date.now() - 30 * 60 * 1000;
+        for (const entry of fs.readdirSync(tmpDir)) {
+            const full = path.join(tmpDir, entry);
+            try {
+                if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
+            } catch { /* ignore single entry */ }
+        }
     } catch { /* ignore if not present */ }
 });
 
@@ -122,7 +133,7 @@ describe('revise.ts — production scenarios', () => {
             for (let i = 0; i < nScenes; i++) {
                 const c = path.join(subDir, `s${i}.mp4`);
                 const a = v.audio ? ['-f', 'lavfi', '-i', `sine=frequency=${440 + i * 50}:duration=${sceneDur}`, '-ac', '1'] : ['-an'];
-                execFileSync(FF, ['-f', 'lavfi', `-i`, `color=c=red:s=${v.w}x${v.h}:d=${sceneDur}`, ...a, '-t', String(sceneDur), '-r', '25', '-c:v', 'h264_mf', '-pix_fmt', 'yuv420p', ...(v.audio ? ['-c:a', 'aac', '-b:a', '128k'] : []), '-y', c], { stdio: 'ignore' });
+                execFileSync(FF, ['-f', 'lavfi', `-i`, `color=c=red:s=${v.w}x${v.h}:d=${sceneDur}`, ...a, '-t', String(sceneDur), '-r', '25', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', ...(v.audio ? ['-c:a', 'aac', '-b:a', '128k'] : []), '-y', c], { stdio: 'ignore' });
                 lines.push(`file '${c.replace(/\\/g, '/')}'`);
             }
             fs.writeFileSync(list, lines.join('\n'));

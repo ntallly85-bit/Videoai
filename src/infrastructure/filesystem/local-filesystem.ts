@@ -179,7 +179,10 @@ export class LocalFilesystem {
         // absolute rawPath would bypass resolvePublicFilePath's normalization
         // and could reach files outside public/ (with the guard above as the
         // only backstop). Relative paths are resolved through the public root.
-        if (!rawPath || path.isAbsolute(rawPath)) {
+        // Windows-style absolutes are rejected on every platform so behaviour
+        // does not depend on the host OS.
+        const isWindowsAbsolute = /^[a-zA-Z]:[\\/]/.test(rawPath) || rawPath.startsWith('\\\\');
+        if (!rawPath || path.isAbsolute(rawPath) || isWindowsAbsolute) {
             throw new BadRequestError('Only relative public paths are viewable.');
         }
         const filePath = resolvePublicFilePath(rawPath);

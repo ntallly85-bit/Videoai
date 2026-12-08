@@ -5,6 +5,7 @@
 
 import * as path from 'path';
 import { runFfmpeg, probeDuration } from '../providers/base';
+import { audioCodecArgs, AUDIO_ONLY_ARGS } from './codec';
 
 /**
  * Loop audio to fill target duration.
@@ -20,21 +21,28 @@ export async function loopAudio(
         throw new Error(`Cannot loop: unable to probe duration of ${inputPath}`);
     }
 
-    // If source is already long enough, just copy
+    // If source is already long enough, pass it through (re-encode: the input
+    // may be WAV and the target container may not accept that codec)
     if (sourceDur >= targetDurationSec) {
-        const args = ['-i', inputPath, '-c', 'copy', '-y', outputPath];
-        await runFfmpeg(args, 15_000);
+        const args = ['-i', inputPath, ...AUDIO_ONLY_ARGS, ...audioCodecArgs(outputPath), '-y', outputPath];
+        const { code, stderr } = await runFfmpeg(args, 15_000);
+        if (code !== 0) {
+            throw new Error(`Loop passthrough failed (exit ${code}): ${stderr.slice(0, 200)}`);
+        }
         return outputPath;
     }
 
     // Calculate how many full loops + remainder needed
     const loopsNeeded = Math.ceil(targetDurationSec / sourceDur);
 
-    // Use aloop filter: loop entire input N times, then trim to target
+    // `-stream_loop` repeats the demuxed input; `aloop=...:size=0` looped zero
+    // samples, so short beds stayed at their original length.
     const args = [
+        '-stream_loop', String(Math.max(0, loopsNeeded - 1)),
         '-i', inputPath,
-        '-filter_complex', `aloop=loop=${loopsNeeded - 1}:size=0,atrim=0:${targetDurationSec}`,
-        '-c:a', 'pcm_s16le',
+        '-t', String(targetDurationSec),
+        ...AUDIO_ONLY_ARGS,
+        ...audioCodecArgs(outputPath),
         '-y',
         outputPath,
     ];

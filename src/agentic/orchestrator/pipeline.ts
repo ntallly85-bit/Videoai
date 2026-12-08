@@ -540,7 +540,11 @@ export async function runAgenticPipeline(
                     const fallback = [inputBgmPath('twenty_minutes.mp3'), inputBgmPath('two_minutes.mp3')].find((p) =>
                         fs.existsSync(p),
                     );
-                    localPath = fallback ?? makePlaceholder([query], 'music');
+                    // Bundled bed before a synthesised placeholder: deterministic,
+                    // already on disk, and it makes offline renders keep a music
+                    // track instead of silence.
+                    const bundledBed = (await import('../media/offline-mode.js')).getOfflineMusic(req);
+                    localPath = fallback ?? bundledBed ?? makePlaceholder([query], 'music');
                 }
                 const normalized = normalizeAudio(localPath);
                 const finalPath = normalized && fs.existsSync(normalized) ? normalized : localPath;
@@ -581,6 +585,36 @@ export async function runAgenticPipeline(
             return { workspace: { jobId, root: '', assetsDir: '', imagesDir: '', videosDir: '', musicDir: '', verificationDir: '' } as any, candidates: [] as any[] };
         });
     emit({ stage: 'acquire', percent: 100, message: `Acquired ${candidates.length} candidates` });
+
+    // ── PARTIAL OFFLINE BACKFILL ──────────────────────────────────────────
+    // A scene with no visual candidate at all (provider timeout, relevance
+    // reject) fails gate X2/X1 and aborts the whole job, even though the
+    // bundled pack ships with the repo. Bind bundled media to exactly those
+    // scenes; the candidates still go through verify/decide so the decision
+    // report shows their source.
+    try {
+        const [{ bundledVideos, bundledImages }, { bundledBackfillCandidates }] = await Promise.all([
+            import('../media/bundled-media.js'),
+            import('../media/offline-mode.js'),
+        ]);
+        const pool = [...bundledVideos(), ...bundledImages()];
+        if (pool.length > 0) {
+            const covered = new Set(candidates.filter((c) => c.kind !== 'music').map((c) => c.sceneIndex));
+            // ScenePlan carries `sceneNumber` (1-based); candidates are keyed by
+            // the 0-based array index, matching acquire.ts (`sceneIndex: i`).
+            const backfill = bundledBackfillCandidates(
+                plan.scenes.map((sc, i) => ({ idx: i, searchKeywords: sc.searchKeywords })),
+                covered,
+                pool,
+            );
+            if (backfill.length > 0) {
+                candidates.push(...(backfill as never[]));
+                logWarn(`📦 Offline backfill: ${backfill.length} scene(s) bound to bundled assets`);
+            }
+        }
+    } catch {
+        /* bundled pack is optional — never block the pipeline on it */
+    }
     writeJson(workspace, 'plan.json', plan);
     // ADVANCED (timeline IR): persist timeline.json + director.json best-effort.
     // Additive observability — never blocks pipeline on failure.
@@ -701,18 +735,27 @@ export async function runAgenticPipeline(
                     } catch { /* keep static durations on any shape mismatch */ }
                     
                     // Build manifest for offline plan
+                    const offlineMusic = (await import('../media/offline-mode.js')).getOfflineMusic(req);
+                    if (offlineMusic) {
+                        logInfo(`  🎵 Bundled music bed: ${path.basename(offlineMusic)}`);
+                    }
                     const offlineManifest = {
-                        assets: offlinePlan.scenes.map((s: any, i: number) => ({
-                            sceneNumber: s.sceneNumber,
-                            kind: s.visualPreference === 'video' ? 'video' : 'image',
-                            // createOfflinePlan binds bundled media via `localAsset`,
-                            // NOT `localPath` — reading only `localPath` handed the
-                            // renderer undefined for every scene, which substituted
-                            // navy placeholder clips (rendered near-black after
-                            // grade+vignette → X10 black-frame failure).
-                            localPath: s.localAsset ?? s.localPath,
-                            durationSec: s.durationSec || 5,
-                        })),
+                        assets: [
+                            ...offlinePlan.scenes.map((s: any, i: number) => ({
+                                sceneNumber: s.sceneNumber,
+                                kind: s.visualPreference === 'video' ? 'video' : 'image',
+                                // createOfflinePlan binds bundled media via `localAsset`,
+                                // NOT `localPath` — reading only `localPath` handed the
+                                // renderer undefined for every scene, which substituted
+                                // navy placeholder clips (rendered near-black after
+                                // grade+vignette → X10 black-frame failure).
+                                localPath: s.localAsset ?? s.localPath,
+                                durationSec: s.durationSec || 5,
+                            })),
+                            ...(offlineMusic
+                                ? [{ sceneIndex: 0, kind: 'music' as const, localPath: offlineMusic, durationSec: 60 }]
+                                : []),
+                        ],
                         voiceoverDriven: offlineVoiceovers?.voiceoverDriven ?? false,
                     };
                     

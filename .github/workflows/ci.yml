@@ -54,9 +54,50 @@ jobs:
         # Excludes render.e2e.test.ts (ffmpeg-dependent). Floor is 78% (~current level).
         env:
           MIN_LINE_COVERAGE: 77
-        run: node --import tsx --experimental-test-coverage --test --experimental-test-module-mocks 'src/**/!(render.e2e).test.ts' remotion/**/*.test.ts | node scripts/check-coverage.mjs
+        run: node --import tsx --experimental-test-coverage --test --experimental-test-module-mocks 'src/**/!(render.e2e).test.ts' 'remotion/**/*.test.ts' | node scripts/check-coverage.mjs
 
       - name: MCP doc freshness
         # Fails CI if docs/MCP_TOOL_REFERENCE.md is out of date with the
         # register-*.ts source files. Catches forgotten regenerations.
         run: npm run verify:mcp-doc
+
+  render-e2e:
+    name: Offline render E2E
+    # The acceptance path itself: plan -> render -> probe, with no network and
+    # no API keys. Covers the two production failures that unit tests missed —
+    # a missing bundled media pack and the "1 channels (FL)" AAC rejection.
+    runs-on: ubuntu-latest
+    # A hung apt/ffmpeg install blocked this job for 25+ minutes without failing.
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Report ffmpeg binary
+        # No apt here. ubuntu-26.04 ships without ffmpeg and `apt-get update`
+        # hung this job for 25+ minutes. The render path resolves its binary
+        # through src/lib/ffmpeg-static-shim.cjs, which falls back to the
+        # `ffmpeg-static` build that `npm ci` already downloads — the same
+        # zero-config path a user gets. This step only records which build ran.
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          if command -v ffmpeg >/dev/null 2>&1; then
+            echo "system ffmpeg: $(command -v ffmpeg)"
+            ffmpeg -hide_banner -version | head -1
+          else
+            echo "no system ffmpeg — the shim will use ffmpeg-static"
+          fi
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Render E2E (offline)
+        timeout-minutes: 12
+        run: npm run test:render
+

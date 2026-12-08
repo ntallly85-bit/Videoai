@@ -4,6 +4,7 @@
  */
 
 import { runFfmpeg } from '../providers/base';
+import { audioCodecArgs, AUDIO_ONLY_ARGS } from './codec';
 
 /**
  * Trim audio to exactly `targetDurationSec` seconds.
@@ -17,7 +18,8 @@ export async function trimAudio(
     const args = [
         '-i', inputPath,
         '-t', String(targetDurationSec),
-        '-c', 'copy',
+        ...AUDIO_ONLY_ARGS,
+        ...audioCodecArgs(outputPath),
         '-y',
         outputPath,
     ];

@@ -114,17 +114,39 @@ function checkOfflinePack(): Check {
     }
 }
 
+/** Resolve the edge-tts executable the way the pipeline does. */
+function resolveEdgeTts(): string | null {
+    const explicit = process.env.EDGE_TTS_PATH;
+    if (explicit && fs.existsSync(explicit)) return explicit;
+    const names = process.platform === 'win32' ? ['edge-tts.exe', 'edge-tts'] : ['edge-tts'];
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+        for (const name of names) {
+            const candidate = path.join(dir, name);
+            if (fs.existsSync(candidate)) return candidate;
+        }
+    }
+    return null;
+}
+
 function checkTts(): Check {
-    const edge = !!process.env.AGENTIC_TTS_PROVIDER && process.env.AGENTIC_TTS_PROVIDER !== 'none';
+    const providerSet = !!process.env.AGENTIC_TTS_PROVIDER && process.env.AGENTIC_TTS_PROVIDER !== 'none';
+    const edgeBin = resolveEdgeTts();
     // Edge-TTS needs network; offline fallback (Windows SAPI) always exists on win32.
     const sapi = process.platform === 'win32';
-    const pass = edge || sapi;
+    const pass = providerSet || !!edgeBin || sapi;
+    const detail = sapi
+        ? 'Edge-TTS (online) + Windows SAPI fallback available'
+        : edgeBin
+            ? `edge-tts found: ${edgeBin}${providerSet ? ` (AGENTIC_TTS_PROVIDER=${process.env.AGENTIC_TTS_PROVIDER})` : ''}`
+            : providerSet
+                ? `AGENTIC_TTS_PROVIDER=${process.env.AGENTIC_TTS_PROVIDER} but edge-tts binary not on PATH (set EDGE_TTS_PATH)`
+                : 'no TTS backend detected — install edge-tts (pip install -r requirements.txt) or set EDGE_TTS_PATH';
     return {
         id: 'VOICE',
         label: 'voice/TTS backend',
         pass,
         severity: pass ? 'info' : 'warn',
-        detail: sapi ? 'Edge-TTS (online) + Windows SAPI fallback available' : 'no TTS backend detected — set AGENTIC_TTS_PROVIDER or run on Windows for SAPI fallback',
+        detail,
     };
 }
 

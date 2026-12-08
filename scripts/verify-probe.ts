@@ -2,7 +2,7 @@ import { spawnSync } from 'child_process';
 import * as path from 'path';
 
 const files = process.argv.slice(2);
-const ffmpeg = path.resolve('node_modules', 'ffmpeg-static', 'ffmpeg.exe');
+const ffmpeg: string = process.env.FFMPEG_BIN || require('ffmpeg-static');
 
 for (const f of files) {
   const r = spawnSync(ffmpeg, ['-i', f, '-f', 'null', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });

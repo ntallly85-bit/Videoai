@@ -136,6 +136,11 @@ function checkEdgeTts(): DependencyCheck {
 }
 
 function checkFfmpeg(): DependencyCheck {
+    const override = process.env.FFMPEG_BIN;
+    if (override && fs.existsSync(override)) {
+        return { name: 'FFmpeg', status: 'ok', detail: `FFMPEG_BIN: ${override}` };
+    }
+
     // Check bundled ffmpeg-static
     const ffmpegPaths = [
         resolveProjectPath('node_modules', 'ffmpeg-static', 'ffmpeg.exe'),

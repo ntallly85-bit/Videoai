@@ -50,4 +50,23 @@ export default tseslint.config(
             'eqeqeq': ['error', 'smart'],
         },
     },
+    {
+        // CommonJS shims (src/lib/*.cjs) are not part of the TypeScript program,
+        // so type-aware parsing cannot apply to them. Lint them as plain CJS
+        // instead of failing to parse, which previously broke `npm run lint`.
+        files: ['**/*.cjs'],
+        languageOptions: {
+            sourceType: 'commonjs',
+            parserOptions: { project: false },
+        },
+        rules: {
+            'no-undef': 'off',
+            '@typescript-eslint/no-require-imports': 'off',
+            '@typescript-eslint/no-var-requires': 'off',
+            // These two are enabled project-wide as warnings but need type
+            // information, which CJS files do not have.
+            '@typescript-eslint/prefer-optional-chain': 'off',
+            '@typescript-eslint/prefer-nullish-coalescing': 'off',
+        },
+    },
 );
