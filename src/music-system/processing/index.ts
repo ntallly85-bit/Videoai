@@ -33,6 +33,25 @@ export class ProcessingPipeline {
             finalDurationSec: 0,
         };
 
+        // Stage 0: Loop first when the bed is shorter than the target. Trimming
+        // before looping capped the result at the source length (a 60s bed
+        // under a 75s video left the last 15s silent), and looping after the
+        // fade baked a mid-track fade-out into the loop seam.
+        if (
+            this.config.enableLooping &&
+            result.originalDurationSec > 0 &&
+            result.originalDurationSec < opts.targetDurationSec
+        ) {
+            const loopedPath = path.join(workDir, `__loop_${path.basename(outputPath)}`);
+            try {
+                await loopAudio(current, loopedPath, opts.targetDurationSec);
+                current = loopedPath;
+                result.looped = true;
+            } catch (e: any) {
+                console.warn(`  ⚠ Loop skipped: ${e.message}`);
+            }
+        }
+
         // Stage 1: Trim to target duration
         if (this.config.trimToDuration) {
             const trimmedPath = path.join(workDir, `__trim_${path.basename(outputPath)}`);
@@ -70,21 +89,6 @@ export class ProcessingPipeline {
                 result.normalized = true;
             } catch (e: any) {
                 console.warn(`  ⚠ Normalize skipped: ${e.message}`);
-            }
-        }
-
-        // Stage 4: Loop if too short
-        if (this.config.enableLooping) {
-            const currentDur = await probeDuration(current);
-            if (currentDur > 0 && currentDur < opts.targetDurationSec * 0.8) {
-                const loopedPath = path.join(workDir, `__loop_${path.basename(outputPath)}`);
-                try {
-                    await loopAudio(current, loopedPath, opts.targetDurationSec);
-                    current = loopedPath;
-                    result.looped = true;
-                } catch (e: any) {
-                    console.warn(`  ⚠ Loop skipped: ${e.message}`);
-                }
             }
         }
 

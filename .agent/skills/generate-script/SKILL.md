@@ -1,7 +1,7 @@
 ---
 name: Video Script Generator
 description: How to generate video scripts for the Video Generator from user prompts.
-version: 5.1.0
+version: 5.1.1
 ---
 
 # Video Script Generation Skill

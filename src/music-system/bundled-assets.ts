@@ -29,6 +29,9 @@ interface BundledSpec {
 
 const DURATION_SEC = 60;
 
+/** Bump when the synthesis changes: stale beds are regenerated. */
+const BED_VERSION = 2;
+
 const SPECS: BundledSpec[] = [
     {
         baseName: 'bundled_calm_ambient',
@@ -36,7 +39,7 @@ const SPECS: BundledSpec[] = [
         mood: ['calm', 'ambient', 'peaceful'],
         genre: 'ambient',
         bpm: 70,
-        lavfi: `sine=frequency=220:duration=${DURATION_SEC}`,
+        lavfi: `aevalsrc=0.10*sin(2*PI*220*t)+0.08*sin(2*PI*261.63*t)+0.06*sin(2*PI*329.63*t)+0.04*sin(2*PI*440*t):d=${DURATION_SEC}:s=44100`,
     },
     {
         baseName: 'bundled_dramatic_pulse',
@@ -44,7 +47,7 @@ const SPECS: BundledSpec[] = [
         mood: ['dramatic', 'tense', 'epic'],
         genre: 'cinematic',
         bpm: 100,
-        lavfi: `sine=frequency=110:duration=${DURATION_SEC}`,
+        lavfi: `aevalsrc=0.12*sin(2*PI*110*t)+0.08*sin(2*PI*130.81*t)+0.05*sin(2*PI*164.81*t)+0.04*sin(2*PI*220*t):d=${DURATION_SEC}:s=44100`,
     },
     {
         baseName: 'bundled_upbeat_drive',
@@ -52,7 +55,7 @@ const SPECS: BundledSpec[] = [
         mood: ['upbeat', 'energetic', 'happy'],
         genre: 'electronic',
         bpm: 128,
-        lavfi: `sine=frequency=440:duration=${DURATION_SEC}`,
+        lavfi: `aevalsrc=0.10*sin(2*PI*440*t)+0.07*sin(2*PI*554.37*t)+0.05*sin(2*PI*659.25*t)+0.04*sin(2*PI*880*t):d=${DURATION_SEC}:s=44100`,
     },
 ];
 
@@ -82,19 +85,30 @@ export function ensureBundledTracks(bundleDir?: string, min = 3): number {
     fs.mkdirSync(dir, { recursive: true });
 
     const existing = countBundledTracks(dir);
-    if (existing >= min) return existing;
+    const isStale = (baseName: string): boolean => {
+        const mp3 = path.join(dir, `${baseName}.mp3`);
+        if (!fs.existsSync(mp3) || fs.statSync(mp3).size < 50_000) return true;
+        try {
+            const meta = JSON.parse(fs.readFileSync(path.join(dir, `${baseName}.json`), 'utf8'));
+            return Number(meta?.bedVersion ?? 0) < BED_VERSION;
+        } catch {
+            return true;
+        }
+    };
+    if (existing >= min && !SPECS.some((spec) => isStale(spec.baseName))) return existing;
 
     const ffmpeg = resolveFfmpeg();
     for (const spec of SPECS) {
         const mp3 = path.join(dir, `${spec.baseName}.mp3`);
         const sidecar = path.join(dir, `${spec.baseName}.json`);
-        if (!fs.existsSync(mp3) || fs.statSync(mp3).size < 50_000) {
+        if (isStale(spec.baseName)) {
             try {
                 execFileSync(ffmpeg, [
                     '-y',
                     '-f', 'lavfi', '-i', spec.lavfi,
                     // gentle fade in/out so the bed loops without clicks
-                    '-af', `afade=t=in:d=2,afade=t=out:st=${DURATION_SEC - 2}:d=2,volume=0.35`,
+                    // gentle fade in/out so the bed loops without clicks
+                    '-af', `afade=t=in:d=2,afade=t=out:st=${DURATION_SEC - 2}:d=2`,
                     '-codec:a', 'libmp3lame', '-b:a', '96k',
                     mp3,
                 ], { stdio: 'ignore', timeout: 60_000 });
@@ -105,6 +119,7 @@ export function ensureBundledTracks(bundleDir?: string, min = 3): number {
         }
         if (fs.existsSync(mp3)) {
             const meta = {
+                bedVersion: BED_VERSION,
                 title: spec.title,
                 creator: 'AVS bundled (procedural)',
                 mood: spec.mood,

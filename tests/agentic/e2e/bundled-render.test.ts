@@ -175,6 +175,31 @@ test('E2E offline: a "1 channels (FL)" voiceover WAV still encodes', async () =>
     assert.match(info, /Audio: aac/, 'the AAC track must exist in the output');
 });
 
+test('E2E offline: the bundled music bed reaches the final mix', async () => {
+    const { renderAgenticSlideshow } = await import('../../../src/agentic/orchestrator/render.js');
+    const { getOfflineMusic } = await import('../../../src/agentic/media/offline-mode.js');
+
+    const bed = getOfflineMusic({ title: 'T', topic: 'tests' } as never);
+    assert.ok(bed, 'a bundled music bed should resolve');
+
+    const plan = makePlan(1, 4);
+    const result = makeResult(plan, [{ sceneIndex: 0, localPath: bundledStills(1)[0] }], null);
+    result.manifest.assets.push({ sceneIndex: 0, kind: 'music', localPath: bed, durationSec: 60 });
+
+    const outPath = path.join(OUTPUT_DIR, 'with_music.mp4');
+    const outputFile = await renderAgenticSlideshow(result, {
+        outPath,
+        crossfadeSec: 0,
+        burnCaptions: false,
+        vignette: false,
+        sfx: false,
+    });
+
+    const info = probe(outputFile);
+    assert.match(info, /Audio: aac/, 'the music bed must be encoded into the output');
+    assert.match(info, /Duration: 00:00:0[456]/, 'music must not stretch a 4s scene');
+});
+
 after(() => {
     try {
         fs.rmSync(TMP_ROOT, { recursive: true, force: true });

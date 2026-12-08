@@ -139,3 +139,18 @@ Then read `docs/AGENTS.md` (conventions) and `docs/ARCHITECTURE.md` (layers) bef
 - **Profiling recorded**: 1/3/5-scene offline renders = 5.57 s / 12.95 s / 20.62 s (≈4.1 s per
   4 s scene at 720x1280 on 4 vCPU) — see `RESOURCE_PROFILE.md`.
 - **Release metadata**: `CHANGELOG.md` added, version 5.1.0 synced to plugin/skills/lock.
+
+## Update 2026-12-08 — audio path (5.1.1)
+
+A real job run with the network cut exposed four audio defects that the logs had
+been hiding behind warnings:
+
+- trim and loop used `-c copy` into a different container → the stages were
+  skipped every run;
+- a bed shorter than the video was never looped → silent tail;
+- the offline fallback never asked for music at all;
+- the generated beds were a single bare sine.
+
+All four are fixed and covered by tests. Suite: **1015 tests, 1002 pass, 0 fail,
+13 skipped**. Music processing verified end-to-end: a 60 s bed under a 75 s video
+now produces exactly 75.00 s of audio.

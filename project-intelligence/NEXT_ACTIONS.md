@@ -95,3 +95,12 @@ A batch is complete when:
 2. **P3-2 · Segmented path profiling**: repeat the RESOURCE_PROFILE measurements with `AGENTIC_SEGMENTED=1`, plus captions on, to see where the extra seconds go.
 3. **P2-4 · Provider resilience**: retry with backoff on the 12 s stock-provider timeout so backfill is the exception, not the norm.
 4. **P4-1 · UX**: surface the backfill ratio in the CLI summary so a mostly-bundled video is visible before delivery.
+
+## 2026-12-08 — after 5.1.1
+
+1. **Re-run a full offline job** end-to-end and confirm the log shows
+   `🎵 Bundled music bed` with no `Trim skipped` warning, then listen to the tail
+   of the output past the 60 s mark.
+2. **K-09 · Owner action**: enable the repository dependency graph.
+3. **K-14 · Coverage margin**: add unit tests for `render.ts` helpers rather than lowering the floor.
+4. **P3-2 · Segmented profiling** with `AGENTIC_SEGMENTED=1`.

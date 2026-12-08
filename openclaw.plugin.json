@@ -1,7 +1,7 @@
 {
   "id": "automated-video-generator",
   "name": "automated-video-generator",
-  "version": "5.1.0",
+  "version": "5.1.1",
   "description": "Transform text scripts into professional videos with AI voiceovers, automated stock footage, and Remotion rendering.",
   "author": "itsPremkumar",
   "license": "MIT",

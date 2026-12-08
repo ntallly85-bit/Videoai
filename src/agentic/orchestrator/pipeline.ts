@@ -540,7 +540,11 @@ export async function runAgenticPipeline(
                     const fallback = [inputBgmPath('twenty_minutes.mp3'), inputBgmPath('two_minutes.mp3')].find((p) =>
                         fs.existsSync(p),
                     );
-                    localPath = fallback ?? makePlaceholder([query], 'music');
+                    // Bundled bed before a synthesised placeholder: deterministic,
+                    // already on disk, and it makes offline renders keep a music
+                    // track instead of silence.
+                    const bundledBed = (await import('../media/offline-mode.js')).getOfflineMusic(req);
+                    localPath = fallback ?? bundledBed ?? makePlaceholder([query], 'music');
                 }
                 const normalized = normalizeAudio(localPath);
                 const finalPath = normalized && fs.existsSync(normalized) ? normalized : localPath;
@@ -731,18 +735,27 @@ export async function runAgenticPipeline(
                     } catch { /* keep static durations on any shape mismatch */ }
                     
                     // Build manifest for offline plan
+                    const offlineMusic = (await import('../media/offline-mode.js')).getOfflineMusic(req);
+                    if (offlineMusic) {
+                        logInfo(`  🎵 Bundled music bed: ${path.basename(offlineMusic)}`);
+                    }
                     const offlineManifest = {
-                        assets: offlinePlan.scenes.map((s: any, i: number) => ({
-                            sceneNumber: s.sceneNumber,
-                            kind: s.visualPreference === 'video' ? 'video' : 'image',
-                            // createOfflinePlan binds bundled media via `localAsset`,
-                            // NOT `localPath` — reading only `localPath` handed the
-                            // renderer undefined for every scene, which substituted
-                            // navy placeholder clips (rendered near-black after
-                            // grade+vignette → X10 black-frame failure).
-                            localPath: s.localAsset ?? s.localPath,
-                            durationSec: s.durationSec || 5,
-                        })),
+                        assets: [
+                            ...offlinePlan.scenes.map((s: any, i: number) => ({
+                                sceneNumber: s.sceneNumber,
+                                kind: s.visualPreference === 'video' ? 'video' : 'image',
+                                // createOfflinePlan binds bundled media via `localAsset`,
+                                // NOT `localPath` — reading only `localPath` handed the
+                                // renderer undefined for every scene, which substituted
+                                // navy placeholder clips (rendered near-black after
+                                // grade+vignette → X10 black-frame failure).
+                                localPath: s.localAsset ?? s.localPath,
+                                durationSec: s.durationSec || 5,
+                            })),
+                            ...(offlineMusic
+                                ? [{ sceneIndex: 0, kind: 'music' as const, localPath: offlineMusic, durationSec: 60 }]
+                                : []),
+                        ],
                         voiceoverDriven: offlineVoiceovers?.voiceoverDriven ?? false,
                     };
                     

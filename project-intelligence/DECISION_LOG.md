@@ -180,3 +180,29 @@ download, ~1 MB total. The same defect class as the images (K-04): a promise wit
 `--test-concurrency=2` that directory belongs to sibling files too, so fixtures vanished
 mid-run ("input not found", ffmpeg write failures). The hook now prunes entries older than
 30 minutes, which keeps the RAM goal without racing.
+
+## D-016 · 2026-12-08 · accepted
+**Transcode in the music processing stages; never `-c copy` across containers.**
+
+The pipeline normalises the bed to WAV and then asks the processor for `.mp3`.
+`trimAudio` and `loopAudio` copied the stream verbatim, so ffmpeg failed with
+"Exactly one MP3 audio stream is required" and the stage was skipped with a
+warning. Encoder selection now derives from the output extension
+(`processing/codec.ts`), and every stage keeps only the first audio stream.
+
+## D-017 · 2026-12-08 · accepted
+**Loop before trim, and loop whenever the bed is shorter than the video.**
+
+Two independent defects kept music off the tail of long videos: `aloop=...:size=0`
+loops zero samples, and the loop stage only ran below 80% of the target. A 60 s
+bed under a 75 s video therefore ended 15 s early. Looping now runs first (so the
+fade lands at the real end, not at the loop seam), uses `-stream_loop`, and
+triggers on `source < target`.
+
+## D-018 · 2026-12-08 · accepted
+**Generated beds are chord pads and carry a `bedVersion`.**
+
+The bundled beds were one bare sine each (a 60 s 220 Hz tone), which reads as a
+test signal under narration. They are now four-note chord pads, and the sidecar
+records `bedVersion` so installs with the old tone regenerate on the next run
+instead of keeping it forever.

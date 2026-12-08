@@ -131,3 +131,12 @@ roadmap lists macOS/Linux as pending `[E]`.
 | ID | Issue | Severity | Note |
 |----|-------|----------|------|
 | K-14 | Coverage gate margin is thin: CI reports 77.65% against a 77% floor | medium | One small refactor adding uncovered lines turns CI red. Local runs report ~74–76% because 12 network-gated tests skip, so the margin cannot be reproduced offline. Follow-up: add unit tests for `src/agentic/orchestrator/render.ts` pure helpers (currently 73.8%) instead of lowering the floor. |
+
+## Resolved 2026-12-08 (fourth batch)
+
+| ID | Issue | Resolution |
+|----|-------|-----------|
+| K-15 | Music trim/loop silently skipped: `-c copy` from WAV into an `.mp3` target | Encoder chosen by output extension (`processing/codec.ts`) |
+| K-16 | Beds shorter than the video were never looped (`size=0`, 80% threshold) | Loop first, `-stream_loop`, trigger on `source < target` |
+| K-17 | Offline fallback rendered without any music (`getOfflineMusic` had no caller) | Bundled bed attached to the offline manifest + preferred in the stock fallback |
+| K-18 | Bundled beds were a single bare sine tone | Chord pads + `bedVersion` regeneration |

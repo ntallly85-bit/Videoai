@@ -1,7 +1,7 @@
 ---
 name: Video Generator CLI
 description: Guide for running the Video Generator CLI commands.
-version: 5.1.0
+version: 5.1.1
 metadata:
   requires:
     bins:

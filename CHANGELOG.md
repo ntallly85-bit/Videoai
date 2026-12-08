@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases before 5.1.0 predate this file.
 
+## [5.1.1] — 2026-12-08
+
+Music and audio-path fixes found by running a real job with the network cut.
+Every defect below was silent in the logs the product printed at the time.
+
+### Fixed
+
+- **Music trim was skipped on every run**: the pipeline normalises the bed to
+  WAV, then asks for an `.mp3` target, and `trimAudio` used `-c copy`. The mp3
+  muxer rejects a WAV stream ("Exactly one MP3 audio stream is required"), the
+  stage logged a warning and continued, and the bed kept its full length.
+  Trim and loop now pick the encoder from the output extension.
+- **Short beds were never looped**: `aloop=...:size=0` looped zero samples, and
+  the loop stage only ran below 80% of the target — so a 60s bed under a 75s
+  video left the last 15 seconds silent. Looping now runs before trimming, uses
+  `-stream_loop`, and triggers whenever the bed is shorter than the video.
+- **Offline renders had no music**: `getOfflineMusic()` shipped with no caller.
+  The offline fallback now attaches the bundled bed to the manifest, and the
+  stock-music fallback chain prefers it over a synthesised placeholder.
+- **Bundled beds were a single bare sine** (a 60s 220Hz tone under narration).
+  They are now chord pads, and carry a `bedVersion` so existing installs
+  regenerate instead of keeping the old tone.
+
+### Added
+
+- `assets/bundled/music/` — two 31s CC0 beds (procedural, no third-party
+  rights) so the shipped pack matches what `bundledMusic()` advertises.
+- Regression tests for trim/loop codec selection, loop-before-trim ordering,
+  bed regeneration, offline music resolution and the music-bed render path.
+
 ## [5.1.0] — 2026-12-08
 
 The release that makes the pipeline produce video on a clean Linux machine.
