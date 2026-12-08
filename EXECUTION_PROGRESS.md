@@ -15,7 +15,7 @@ Status legend: ✅ done & verified · 🟡 partial · ⬜ not started · ⛔ blo
 | P0-3 | `npm run lint` clean | ✅ | `0 errors, 2863 warnings` (warnings are the pre-existing baseline) |
 | P0-4 | Production build | ✅ | `next build` completes (CI job `build`) |
 | P0-5 | Coverage ≥ floor | ✅ | `MIN_LINE_COVERAGE=77` enforced by `scripts/check-coverage.mjs` |
-| P0-6 | E2E render (`npm run test:render`) | 🟡 | Pipeline proven manually end-to-end (see P0-8); harness test runs in CI |
+| P0-6 | E2E render (`npm run test:render`) | ✅ | Proven twice end-to-end: `job_1796739638311` (9:16) and `job_1796740562159` (16:9, with bundled backfill) |
 | P0-7 | `npm run doctor` 7/7 healthy | ✅ | `7/7 healthy · 0 warnings · 0 blockers` |
 | P0-8 | **Real 9:16 video produced** | ✅ | `job_1796739638311` → 19.02 s, 720×1280, H.264 + AAC 44.1 kHz, 2.1 MB, checks X7–X15 pass |
 | P0-9 | Feature inventory | ✅ | `project-intelligence/PROJECT_MAP.md`, `ARCHITECTURE.md` |
@@ -48,7 +48,7 @@ Every item below was reproduced, fixed, and covered by a test.
 |---|------|--------|-------|
 | P2-1 | Real TTS voiceover in the pipeline | ✅ | `edge-tts 7.4.2` installed from `requirements.txt`; pipeline reported `Successful: 3/3` |
 | P2-2 | Multi-aspect deliverables | ✅ | 9:16 / 16:9 / 1:1 + SRT/VTT + thumbnail + metadata + publish manifest (15 artifacts) |
-| P2-3 | Partial-visual offline backfill | ⬜ | Gate aborts the whole job when *some* scenes lack a visual even though bundled media is available — see `NEXT_ACTIONS.md` |
+| P2-3 | Partial-visual offline backfill | ✅ | Scenes with no candidate are bound to bundled media before verify/decide; proven on `job_1796740562159` (1 of 3 scenes backfilled, gate passed, 16.02 s render, X7–X15 pass) |
 
 ---
 
@@ -75,6 +75,6 @@ npx tsx bin/agentic-run.ts --topic "ocean waves at sunset" \
 
 ## Known limitations
 
-- Visual sourcing depends on free stock providers; a 12 s per-request timeout can drop a scene's visual, and the gate then blocks the job (P2-3).
+- Visual sourcing depends on free stock providers; a 12 s per-request timeout can drop a scene's visual. Those scenes now fall back to bundled media instead of blocking the job (P2-3).
 - `ffmpeg-static` still ships as the zero-config fallback; it cannot render burned-in text, so a system ffmpeg is required for captions.
 - 10 test files require network (`node:test` skips when providers are unreachable).

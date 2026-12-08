@@ -79,3 +79,12 @@ A batch is complete when:
 3. **P0-6 · E2E harness**: promote the manual render into `npm run test:render` in CI (needs a
    network-optional fixture that uses only bundled assets).
 4. **P5-1 · Release**: update `CHANGELOG.md`, bump the minor version, open the PR for review.
+
+## 2026-12-08 — after P2-3
+
+1. **P3-1 · Render profiling**: per-scene encode time and total wall clock for a 5-scene job;
+   record p50/p95 in `RESOURCE_PROFILE.md` before touching presets.
+2. **P0-6 · E2E harness in CI**: promote the manual render into `npm run test:render` using a
+   bundled-only fixture (no network), so the acceptance path is guarded automatically.
+3. **K-09 · Owner action**: enable the GitHub dependency graph so `Dependency Review` stops failing.
+4. **P5-1 · Release**: `CHANGELOG.md` + version bump once the PR is reviewed.

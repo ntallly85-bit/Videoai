@@ -12,6 +12,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { bundledImages, bundledVideos, bundledMusic } from './bundled-media.js';
+import type { BundledAsset } from './bundled-media.js';
 import type { PipelineRequest } from '../orchestrator/types.js';
 import type { Plan } from '../types.js';
 
@@ -106,4 +107,47 @@ export function offlineModeStatus(): {
         videos: bundledVideos().length,
         music: bundledMusic().length,
     };
+}
+
+/**
+ * Build bundled-asset candidates for scenes that have no visual candidate at
+ * all.
+ *
+ * Without this, a single unresolvable scene (provider timeout, relevance
+ * reject) fails gate X2/X1 and aborts the whole job even though the bundled
+ * pack ships with the repo. The returned candidates flow through the normal
+ * verify/decide path, so the decision report keeps their source visible.
+ */
+export function bundledBackfillCandidates(
+    scenes: Array<{ idx: number; searchKeywords?: string[] }>,
+    coveredSceneIndexes: Set<number>,
+    pool: BundledAsset[],
+    startCandidateIndex = 90,
+): Array<{
+    kind: 'video' | 'image';
+    sceneIndex: number;
+    candidateIndex: number;
+    localPath: string;
+    url: string;
+    source: string;
+    license: string;
+    keywords: string[];
+}> {
+    if (pool.length === 0) return [];
+    return scenes
+        .filter((scene) => !coveredSceneIndexes.has(scene.idx))
+        .map((scene, i) => {
+            const asset = pool[i % pool.length];
+            const isVideo = /\.(mp4|webm|mov|mkv)$/i.test(asset.path);
+            return {
+                kind: isVideo ? ('video' as const) : ('image' as const),
+                sceneIndex: scene.idx,
+                candidateIndex: startCandidateIndex + i,
+                localPath: asset.path,
+                url: `bundled://${path.basename(asset.path)}`,
+                source: 'bundled-offline',
+                license: 'CC0',
+                keywords: scene.searchKeywords ?? [],
+            };
+        });
 }

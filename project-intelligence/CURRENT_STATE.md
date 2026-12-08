@@ -121,3 +121,11 @@ Then read `docs/AGENTS.md` (conventions) and `docs/ARCHITECTURE.md` (layers) bef
 - Ten environment/version defects were found by running the pipeline and fixed; each has a
   regression test. See `EXECUTION_PROGRESS.md` and `DECISION_LOG.md` D-010/D-011.
 - Remaining product gap: partial visual failure still blocks a job (K-06).
+
+## Update 2026-12-08 — P2-3 landed
+
+- Partial-visual backfill implemented and verified: `job_1796740562159` (16.9 s, 1280x720, H.264 +
+  AAC) rendered with 1 of 3 scenes served from the bundled pack; checks X7–X15 pass.
+- CI on `openhands/videoai-production-hardening`: **CI ✅ · CodeQL ✅**. `Dependency Review` fails
+  because the repository has the dependency graph disabled (K-09, owner action).
+- Test suite: 614 tests, 602 pass, 0 fail, 12 skipped.

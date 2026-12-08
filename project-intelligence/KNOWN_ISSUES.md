@@ -109,3 +109,10 @@ roadmap lists macOS/Linux as pending `[E]`.
 | K-06 | A single scene without a visual blocks the whole job (gate X2/X1) even though bundled media is available | P2 | Offline fallback only triggers when *no* visual exists; partial backfill not implemented |
 | K-07 | Stock-provider fetches use a 12 s timeout; slow networks drop scenes | P3 | Retries exist (2 attempts + backoff) but the budget is fixed |
 | K-08 | Segmented render re-encodes every scene independently | P3 | No profiling yet; candidate for CRF/preset tuning |
+
+## Resolved 2026-12-08 (second batch)
+
+| ID | Issue | Resolution |
+|----|-------|-----------|
+| K-06 | A single scene without a visual blocked the whole job | Scenes with no candidate are bound to bundled media before verify/decide (D-012); verified on `job_1796740562159` |
+| K-09 | `Dependency Review` CI job fails on every branch, including all Dependabot PRs | Repository setting: GitHub dependency graph is disabled. Owner action: Settings → Code security → enable Dependency graph. Not caused by any code change. |

@@ -130,3 +130,23 @@ Decision: use `anullsrc=...:cl=mono` when writing the silent track, and append
 `aformat=channel_layouts=mono` to the segment audio chain so any odd input is normalised.
 
 Revisit if: the pipeline starts producing stereo narration where downmixing to mono is undesirable.
+
+## D-012 · 2026-12-08 · accepted
+**Backfill only the scenes that have no visual candidate, rather than aborting the job.**
+
+`pipeline.ts` already had an offline fallback, but it required `!hasVisuals` — i.e. *every* scene
+empty. One slow provider (12 s timeout) therefore killed a job that had 2 of 3 visuals resolved.
+
+Decision: after acquisition, bind a bundled asset to each scene that has **no** candidate at all,
+then let those candidates flow through the normal verify/decide path. Consequences: the gate's X2/X1
+checks pass naturally, the decision report shows `source: bundled-offline` for exactly those scenes,
+and no new bypass exists — a bundled asset still has to pass verification.
+
+Note: `ScenePlan` carries `sceneNumber` (1-based) while candidates are keyed by the 0-based array
+index (see `acquire.ts`), so the mapping is explicit.
+
+Rejected: (a) making the gate tolerant of missing scenes — hides a real defect and ships a
+broken video; (b) rerunning acquisition — same flaky providers, same outcome.
+
+Revisit if: bundled backfill starts masking genuine script/planning errors (watch the ratio of
+backfilled scenes per job).
