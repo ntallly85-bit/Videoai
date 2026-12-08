@@ -140,3 +140,10 @@ roadmap lists macOS/Linux as pending `[E]`.
 | K-16 | Beds shorter than the video were never looped (`size=0`, 80% threshold) | Loop first, `-stream_loop`, trigger on `source < target` |
 | K-17 | Offline fallback rendered without any music (`getOfflineMusic` had no caller) | Bundled bed attached to the offline manifest + preferred in the stock fallback |
 | K-18 | Bundled beds were a single bare sine tone | Chord pads + `bedVersion` regeneration |
+
+## Resolved 2026-12-08 (fifth batch)
+
+| ID | Issue | Resolution |
+|----|-------|-----------|
+| K-19 | `render-e2e` hung 25+ minutes on `sudo apt-get update` with no timeout, blocking the PR | Uses the runner's preinstalled ffmpeg (verified for `drawtext`), bounded apt fallback, step timeouts (6/12 min) and a 20-minute job timeout |
+

@@ -206,3 +206,14 @@ The bundled beds were one bare sine each (a 60 s 220 Hz tone), which reads as a
 test signal under narration. They are now four-note chord pads, and the sidecar
 records `bedVersion` so installs with the old tone regenerate on the next run
 instead of keeping it forever.
+
+## D-019 · 2026-12-08 · accepted
+**Trust the runner's ffmpeg; bound every external install.**
+
+`render-e2e` ran `sudo apt-get update && sudo apt-get install -y ffmpeg` and hung
+for 25+ minutes without failing, so the PR check sat "in progress" indefinitely.
+ubuntu-latest already ships a full-featured ffmpeg, so the install is now only a
+fallback: verify `drawtext` first, install with `Acquire::*Timeout` and
+`--no-install-recommends` when it is missing, and give the step and job explicit
+timeouts so a hang fails fast instead of blocking review.
+
