@@ -11,6 +11,7 @@ import {
 } from '../../shared/contracts/job.contract';
 import { resolveProjectPath, resolveWorkspacePath } from '../../shared/runtime/paths';
 import { jobProgressBus } from './job-progress-bus';
+import { nextJobState, type JobEvent } from './job-state-machine';
 
 const JOBS_FILE = resolveWorkspacePath('cache', 'jobs.json');
 
@@ -194,19 +195,21 @@ function normalizeJobRecord(value: unknown): JobStatus | null {
 
 export class JobStore {
     private jobs: Map<string, JobStatus> = new Map();
+    private readonly jobsFile: string;
 
-    constructor() {
+    constructor(jobsFile = JOBS_FILE) {
+        this.jobsFile = jobsFile;
         this.load();
         this.recoverInterruptedJobs();
     }
 
     private load() {
-        if (!fs.existsSync(JOBS_FILE)) {
+        if (!fs.existsSync(this.jobsFile)) {
             return;
         }
 
         try {
-            const data = JSON.parse(fs.readFileSync(JOBS_FILE, 'utf8'));
+            const data = JSON.parse(fs.readFileSync(this.jobsFile, 'utf8'));
             if (!Array.isArray(data)) {
                 return;
             }
@@ -225,9 +228,10 @@ export class JobStore {
     private save() {
         try {
             const data = Array.from(this.jobs.values());
-            const tempPath = `${JOBS_FILE}.tmp`;
+            fs.mkdirSync(path.dirname(this.jobsFile), { recursive: true });
+            const tempPath = `${this.jobsFile}.tmp`;
             fs.writeFileSync(tempPath, JSON.stringify(data, null, 2));
-            fs.renameSync(tempPath, JOBS_FILE);
+            fs.renameSync(tempPath, this.jobsFile);
         } catch {
             // Ignore persistence failures to avoid crashing adapters.
         }
@@ -287,6 +291,15 @@ export class JobStore {
             updatedAt: typeof status.updatedAt === 'number' ? status.updatedAt : Date.now(),
         } as JobStatus;
 
+        if (status.phase && status.phase !== existing.phase && !status.checkpoint) {
+            updated.checkpoint = {
+                phase: status.phase,
+                savedAt: updated.updatedAt,
+                artifactPaths: existing.checkpoint?.artifactPaths,
+                artifactFingerprint: existing.checkpoint?.artifactFingerprint,
+            };
+        }
+
         this.jobs.set(id, updated);
         this.save();
         jobProgressBus.publish(updated);
@@ -295,6 +308,16 @@ export class JobStore {
 
     public get(id: string): JobStatus | undefined {
         return this.jobs.get(id);
+    }
+
+    public saveCheckpoint(id: string, checkpoint: JobCheckpoint): JobStatus {
+        return this.set(id, { checkpoint, phase: checkpoint.phase });
+    }
+
+    public transition(id: string, event: JobEvent, patch: Partial<JobStatus> = {}): JobStatus {
+        const current = this.jobs.get(id);
+        if (!current) throw new Error(`Job not found: ${id}`);
+        return this.set(id, { ...patch, status: nextJobState(current.status, event) });
     }
 
     public all(): JobStatus[] {
