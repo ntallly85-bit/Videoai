@@ -179,6 +179,7 @@ export function getJobData(job: JobStatus, req: Request) {
         publicId,
         status: job.status,
         phase: job.phase,
+        stage: job.stage,
         progress: job.progress,
         message: job.message,
         error: job.error || null,

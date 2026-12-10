@@ -425,20 +425,21 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         }
 
         const stageDefinitions = [
-            { id: 'queue', label: 'الاستلام', help: 'في الطابور' },
-            { id: 'plan', label: 'التخطيط', help: 'تحليل القصة' },
-            { id: 'assets', label: 'الوسائط والصوت', help: 'صور وفيديو وصوت' },
+            { id: 'queued', label: 'الطابور', help: 'استلام الطلب' },
+            { id: 'planning', label: 'التخطيط', help: 'تحليل النص' },
+            { id: 'scenes', label: 'المشاهد', help: 'تقسيم القصة' },
+            { id: 'media', label: 'الوسائط', help: 'صور وفيديو' },
+            { id: 'audio', label: 'الصوت', help: 'التعليق والموسيقى' },
+            { id: 'assembly', label: 'بناء المشاهد', help: 'تجهيز البيانات' },
             { id: 'render', label: 'الرندر', help: 'بناء MP4' },
-            { id: 'done', label: 'النتيجة', help: 'فحص وتسليم' }
+            { id: 'verification', label: 'الفحص', help: 'التحقق والنتيجة' },
+            { id: 'completed', label: 'جاهز', help: 'التسليم' }
         ];
         let lastEventSignature = '';
         function currentStageIndex(data) {
-            if (data.status === 'completed') return 4;
-            if (data.status === 'failed' || data.status === 'cancelled') return data.phase === 'render' ? 3 : 2;
-            if (data.phase === 'render') return 3;
-            if (data.phase === 'review') return 2;
-            if (data.status === 'processing' && Number(data.progress) >= 8) return 1;
-            return 0;
+            const stageId = data.stage || (data.status === 'completed' ? 'completed' : data.phase === 'render' ? 'render' : data.phase === 'review' ? 'verification' : data.status === 'pending' ? 'queued' : 'planning');
+            const index = stageDefinitions.findIndex((stage) => stage.id === stageId);
+            return index >= 0 ? index : 0;
         }
         function renderStageTimeline(data) {
             const track = document.getElementById('job-stage-track');
@@ -475,6 +476,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             if (data.status === 'cancelled') return 'cancelled';
             if (data.status === 'cancelling') return 'cancelling';
             if (data.status === 'awaiting_review') return 'review';
+            if (data.stage) return data.stage;
             if (data.phase === 'render') return 'rendering';
             if (data.phase === 'generate') return data.status === 'pending' ? 'queued' : 'generating';
             return data.status || 'pending';

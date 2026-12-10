@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     JobPhase,
+    JobStage,
     JobRequestOptions,
     JobState,
     JobStatus,
@@ -25,6 +26,7 @@ const VALID_JOB_STATES: JobState[] = [
     'failed',
 ];
 const VALID_JOB_PHASES: JobPhase[] = ['generate', 'review', 'render', 'completed'];
+const VALID_JOB_STAGES: JobStage[] = ['queued', 'planning', 'scenes', 'media', 'audio', 'assembly', 'render', 'verification', 'completed'];
 
 function isJobState(value: unknown): value is JobState {
     return typeof value === 'string' && VALID_JOB_STATES.includes(value as JobState);
@@ -32,6 +34,23 @@ function isJobState(value: unknown): value is JobState {
 
 function isJobPhase(value: unknown): value is JobPhase {
     return typeof value === 'string' && VALID_JOB_PHASES.includes(value as JobPhase);
+}
+
+function isJobStage(value: unknown): value is JobStage {
+    return typeof value === 'string' && VALID_JOB_STAGES.includes(value as JobStage);
+}
+
+function inferJobStage(raw: Record<string, unknown>, status: JobState, phase: JobPhase): JobStage {
+    if (isJobStage(raw.stage)) return raw.stage;
+    if (status === 'completed' || phase === 'completed') return 'completed';
+    if (status === 'pending') return 'queued';
+    if (phase === 'render') return 'render';
+    if (phase === 'review') return 'verification';
+    const message = typeof raw.message === 'string' ? raw.message.toLowerCase() : '';
+    if (message.includes('audio') || message.includes('voice')) return 'audio';
+    if (message.includes('visual') || message.includes('video') || message.includes('image')) return 'media';
+    if (message.includes('scene') || message.includes('parse')) return 'scenes';
+    return 'planning';
 }
 
 function normalizeTextConfig(value: unknown): JobTextConfig | undefined {
@@ -116,7 +135,7 @@ function normalizeCheckpoint(value: unknown): JobCheckpoint | undefined {
     const raw = value as Record<string, unknown>;
     if (!isJobPhase(raw.phase) || typeof raw.savedAt !== 'number' || !Number.isFinite(raw.savedAt)) return undefined;
     const artifactPaths = Array.isArray(raw.artifactPaths) ? raw.artifactPaths.filter((item): item is string => typeof item === 'string').slice(0, 100) : undefined;
-    return { phase: raw.phase, savedAt: raw.savedAt, artifactPaths, artifactFingerprint: typeof raw.artifactFingerprint === 'string' ? raw.artifactFingerprint.slice(0, 200) : undefined };
+    return { phase: raw.phase, stage: isJobStage(raw.stage) ? raw.stage : undefined, savedAt: raw.savedAt, artifactPaths, artifactFingerprint: typeof raw.artifactFingerprint === 'string' ? raw.artifactFingerprint.slice(0, 200) : undefined };
 }
 
 function resolveJobOutputDir(job: Pick<JobStatus, 'publicId' | 'outputPath'>): string | null {
@@ -169,12 +188,14 @@ function normalizeJobRecord(value: unknown): JobStatus | null {
               ? raw.endTime
               : startTime;
 
+    const phase = inferJobPhase(raw, status);
     return {
         id: raw.id,
         title: typeof raw.title === 'string' ? raw.title : undefined,
         publicId: typeof raw.publicId === 'string' ? raw.publicId : undefined,
         status,
-        phase: inferJobPhase(raw, status),
+        phase,
+        stage: inferJobStage(raw, status, phase),
         progress: typeof raw.progress === 'number' && Number.isFinite(raw.progress) ? raw.progress : 0,
         message: typeof raw.message === 'string' && raw.message.length > 0 ? raw.message : 'Initializing...',
         outputPath: typeof raw.outputPath === 'string' ? raw.outputPath : undefined,
@@ -277,6 +298,7 @@ export class JobStore {
             id,
             status: 'pending' as const,
             phase: 'generate' as const,
+            stage: 'queued' as const,
             progress: 0,
             message: 'Initializing...',
             startTime: Date.now(),
@@ -294,6 +316,7 @@ export class JobStore {
         if (status.phase && status.phase !== existing.phase && !status.checkpoint) {
             updated.checkpoint = {
                 phase: status.phase,
+                stage: status.stage || updated.stage,
                 savedAt: updated.updatedAt,
                 artifactPaths: existing.checkpoint?.artifactPaths,
                 artifactFingerprint: existing.checkpoint?.artifactFingerprint,

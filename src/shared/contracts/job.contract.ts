@@ -93,9 +93,20 @@ export type StoredJobRequest = {
 export type JobState =
     'pending' | 'processing' | 'awaiting_review' | 'cancelling' | 'cancelled' | 'completed' | 'failed';
 export type JobPhase = 'generate' | 'review' | 'render' | 'completed';
+export type JobStage =
+    | 'queued'
+    | 'planning'
+    | 'scenes'
+    | 'media'
+    | 'audio'
+    | 'assembly'
+    | 'render'
+    | 'verification'
+    | 'completed';
 
 export type JobCheckpoint = {
     phase: JobPhase;
+    stage?: JobStage;
     savedAt: number;
     artifactPaths?: string[];
     artifactFingerprint?: string;
@@ -107,6 +118,7 @@ export type JobStatus = {
     publicId?: string;
     status: JobState;
     phase: JobPhase;
+    stage?: JobStage;
     progress: number;
     message: string;
     outputPath?: string;

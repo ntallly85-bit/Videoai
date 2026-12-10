@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { generateVideo } from '../video-generator';
 import { renderJobVideo } from '../renderers';
-import { JobPhase, JobRequestOptions, JobStatus } from '../shared/contracts/job.contract';
+import { JobPhase, JobRequestOptions, JobStage, JobStatus } from '../shared/contracts/job.contract';
 import { resolveProjectPath } from '../shared/runtime/paths';
 import { jobStore } from '../infrastructure/persistence/job-store';
 import { resolveJobStorage } from '../infrastructure/persistence/job-storage-resolver';
@@ -58,6 +58,20 @@ function isTerminalStatus(status: JobStatus['status']): boolean {
 
 function inferActivePhase(job: JobStatus): JobPhase {
     return job.phase === 'completed' ? 'render' : job.phase;
+}
+
+function stageForGeneratorStep(step: string): JobStage {
+    switch (step.toLowerCase()) {
+        case 'init':
+        case 'validate': return 'planning';
+        case 'parse': return 'scenes';
+        case 'visuals': return 'media';
+        case 'audio': return 'audio';
+        case 'prepare': return 'assembly';
+        case 'metadata':
+        case 'complete': return 'verification';
+        default: return 'planning';
+    }
 }
 
 function getJobOrThrow(jobId: string): JobStatus {
@@ -168,6 +182,7 @@ function refreshPendingMessages(): void {
         jobStore.set(task.jobId, {
             status: 'pending',
             phase: task.phase === 'render' ? 'render' : 'generate',
+            stage: 'queued',
             progress: job.progress > 0 ? job.progress : 0,
             message:
                 index === 0 && activeTaskCount < MAX_CONCURRENT_JOBS
@@ -272,6 +287,7 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
     jobStore.set(jobId, {
         status: 'processing',
         phase: 'render',
+        stage: 'render',
         progress: 75,
         message: 'Rendering final MP4.',
     });
@@ -291,6 +307,7 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
         jobStore.set(jobId, {
             status: 'failed',
             phase: 'render',
+            stage: 'verification',
             progress: 100,
             message: 'Render finished without a final MP4.',
             error: 'No final video file found.',
@@ -304,6 +321,7 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
     jobStore.set(jobId, {
         status: 'completed',
         phase: 'completed',
+        stage: 'completed',
         progress: 100,
         message: 'Video ready for playback and download.',
         outputPath: path.join(outputDir, finalVideo),
@@ -322,6 +340,7 @@ async function runGenerationPipeline(
     jobStore.set(jobId, {
         status: 'processing',
         phase: 'generate',
+        stage: 'planning',
         progress: 5,
         message: 'Generating assets and voiceover.',
     });
@@ -343,6 +362,7 @@ async function runGenerationPipeline(
             jobStore.set(jobId, {
                 status: 'processing',
                 phase: 'generate',
+                stage: stageForGeneratorStep(step),
                 progress: 5 + Math.round((percent / 100) * 60),
                 message: `${step}: ${message}`,
             });
@@ -358,6 +378,7 @@ async function runGenerationPipeline(
         jobStore.set(jobId, {
             status: 'failed',
             phase: 'generate',
+            stage: 'verification',
             progress: 100,
             message: 'Generation failed before render.',
             error: result.error || 'Unknown generation error.',
@@ -400,6 +421,7 @@ function queueGeneration(jobId: string, options: { incrementRetry?: boolean; res
         publicId: ensurePublicId(jobId),
         status: 'pending',
         phase: 'generate',
+        stage: 'queued',
         progress: 0,
         message: 'Queued for asset generation.',
         outputPath: undefined,
@@ -437,6 +459,7 @@ export async function createAndRunJob(
         publicId,
         status: 'pending',
         phase: 'generate',
+        stage: 'queued',
         progress: 0,
         message: 'Queued for processing.',
         cancelRequested: false,
@@ -468,6 +491,7 @@ export function registerJobForRender(
         publicId,
         status: 'awaiting_review',
         phase: 'review',
+        stage: 'verification',
         progress: 70,
         message: 'Assets restored. Ready to render.',
         cancelRequested: false,
@@ -509,6 +533,7 @@ export async function continueJobToRender(
     jobStore.set(jobId, {
         status: 'pending',
         phase: 'render',
+        stage: 'queued',
         progress: Math.max(job.progress, 70),
         message: 'Queued for final render.',
         error: undefined,
@@ -585,6 +610,7 @@ export async function retryJob(jobId: string): Promise<{ alreadyQueued: boolean;
         jobStore.set(jobId, {
             status: 'awaiting_review',
             phase: 'review',
+            stage: 'verification',
             progress: 70,
             message: 'Assets restored. Review the timeline and confirm render when ready.',
             error: undefined,
@@ -624,6 +650,7 @@ function recoverPersistedJobs(): void {
                 jobStore.set(job.id, {
                     status: 'awaiting_review',
                     phase: 'review',
+                    stage: 'verification',
                     progress: Math.max(job.progress, 70),
                     message: 'Recovered assets. Final render has been re-queued.',
                     error: undefined,

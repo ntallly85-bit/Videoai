@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events';
-import type { JobPhase, JobState, JobStatus } from '../../shared/contracts/job.contract';
+import type { JobPhase, JobStage, JobState, JobStatus } from '../../shared/contracts/job.contract';
 
 export type JobProgressEvent = {
     jobId: string;
     status: JobState;
     phase: JobPhase;
+    stage?: JobStage;
     progress: number;
     message?: string;
     timestamp: string;
@@ -21,6 +22,7 @@ class JobProgressBus {
             jobId: job.id,
             status: job.status,
             phase: job.phase,
+            stage: job.stage,
             progress: job.progress,
             message: job.message,
             timestamp: new Date(job.updatedAt || Date.now()).toISOString(),
