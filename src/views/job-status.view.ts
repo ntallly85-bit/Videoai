@@ -306,7 +306,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                     <span class="muted" style="font-size:11px; text-transform:uppercase; letter-spacing:0.05em">ESTIMATED LENGTH</span>
                     <strong id="total-duration-display" style="font-size:22px; margin:0">0s</strong>
                 </div>
-                <button id="confirm-render" class="button" style="height:64px; padding: 0 40px; font-size:16px; font-weight:800; border-radius:var(--radius-lg)">Confirm & Finalize Video</button>
+                <button type="button" id="confirm-render" class="button" style="height:64px; padding: 0 40px; font-size:16px; font-weight:800; border-radius:var(--radius-lg)">Confirm & Finalize Video</button>
             </div>
         </div>
 
@@ -621,6 +621,8 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
 
         document.getElementById('confirm-render').addEventListener('click', async () => {
             const btn = document.getElementById('confirm-render');
+            const scrollY = window.scrollY;
+            btn.blur();
             btn.disabled = true;
             btn.textContent = 'Starting Render...';
 
@@ -628,6 +630,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                 await requestJson('/api/jobs/' + jobId + '/confirm', { method: 'POST' });
                 document.getElementById('editor-section').hidden = true;
                 await refresh();
+                window.scrollTo({ top: scrollY, behavior: 'auto' });
             } catch (error) {
                 alert('Confirm failed: ' + error.message);
                 btn.disabled = false;
