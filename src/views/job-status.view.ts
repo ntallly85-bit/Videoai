@@ -256,6 +256,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                         <strong id="progress-label" class="job-progress-label">0%</strong>
                     </div>
                     <div class="bar"><div id="progress"></div></div>
+                    <small id="job-connection" class="muted">Connecting to live updates...</small>
                 </div>
                 <div class="metric-grid">
                     <div class="metric-card">
@@ -466,22 +467,125 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             }
         }
 
+        function isTerminalStatus(status) {
+            return status === 'completed' || status === 'failed' || status === 'cancelled';
+        }
+
+        function applyJobData(data) {
+            currentJob = data;
+            setStatusMessage(currentJob);
+            updateEditorState(currentJob);
+            refreshActions(currentJob);
+
+            if (currentJob.status === 'completed' && currentJob.videoUrl && currentJob.downloadUrl) {
+                showVideo(currentJob.videoUrl, currentJob.downloadUrl);
+            }
+        }
+
         async function refresh() {
             try {
                 const json = await requestJson('/api/jobs/' + jobId);
-                currentJob = json.data;
-                setStatusMessage(currentJob);
-                updateEditorState(currentJob);
-                refreshActions(currentJob);
-
-                if (currentJob.status === 'completed' && currentJob.videoUrl && currentJob.downloadUrl) {
-                    showVideo(currentJob.videoUrl, currentJob.downloadUrl);
-                    window.clearInterval(timer);
-                }
+                applyJobData(json.data);
+                return json.data;
             } catch (error) {
                 console.error('Refresh failed:', error);
             }
         }
+
+        class JobViewModel {
+            constructor(id, refreshJob, applyEvent) {
+                this.id = id;
+                this.refreshJob = refreshJob;
+                this.applyEvent = applyEvent;
+                this.eventSource = null;
+                this.pollTimer = null;
+                this.stopped = false;
+            }
+
+            async subscribe() {
+                this.stopped = false;
+                await this.refreshJob();
+                if (this.stopped || (currentJob && isTerminalStatus(currentJob.status))) {
+                    this.stop();
+                    return;
+                }
+                if (typeof window.EventSource !== 'function') {
+                    this.startPolling();
+                    return;
+                }
+
+                this.eventSource = new window.EventSource('/api/jobs/' + encodeURIComponent(this.id) + '/events');
+                this.eventSource.onopen = () => {
+                    this.setConnectionStatus('Live updates connected');
+                    this.stopPolling();
+                };
+                this.eventSource.addEventListener('job-progress', (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+                        this.applyEvent(data);
+                        if (isTerminalStatus(data.status)) {
+                            this.refresh().finally(() => this.stop());
+                        }
+                    } catch (error) {
+                        console.error('Invalid job progress event:', error);
+                    }
+                });
+                this.eventSource.onerror = () => {
+                    if (this.stopped) return;
+                    this.setConnectionStatus('Live updates unavailable; checking every 3 seconds');
+                    this.closeEventSource();
+                    this.startPolling();
+                };
+            }
+
+            unsubscribe() {
+                this.stop();
+            }
+
+            async refresh() {
+                const data = await this.refreshJob();
+                if (data && isTerminalStatus(data.status)) this.stop();
+                return data;
+            }
+
+            startPolling() {
+                if (this.stopped || this.pollTimer !== null) return;
+                this.pollTimer = window.setInterval(() => this.refresh(), 3000);
+                this.refresh();
+            }
+
+            stopPolling() {
+                if (this.pollTimer !== null) {
+                    window.clearInterval(this.pollTimer);
+                    this.pollTimer = null;
+                }
+            }
+
+            closeEventSource() {
+                if (this.eventSource) {
+                    this.eventSource.close();
+                    this.eventSource = null;
+                }
+            }
+
+            stop() {
+                this.stopped = true;
+                this.closeEventSource();
+                this.stopPolling();
+                this.setConnectionStatus('Updates stopped');
+            }
+
+            setConnectionStatus(message) {
+                const element = document.getElementById('job-connection');
+                if (element) element.textContent = message;
+            }
+        }
+
+        const jobViewModel = new JobViewModel(jobId, refresh, (event) => {
+            applyJobData(Object.assign({}, currentJob || {}, event));
+        });
+
+        window.addEventListener('pagehide', () => jobViewModel.unsubscribe());
 
         function refreshActions(data) {
              renderPrimaryActions(data);
@@ -820,8 +924,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             }
         });
 
-        const timer = setInterval(refresh, 3000);
-        refresh();
+        jobViewModel.subscribe();
     `;
 
     return layout(
