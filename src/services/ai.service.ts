@@ -146,7 +146,12 @@ async function generateViaOllama(systemInstruction: string, prompt: string): Pro
 }
 
 export async function generateScriptFromPrompt(prompt: string): Promise<ScriptGenerationResult> {
-    const configuredProvider = aiProviderService.list().find((provider) => provider.enabled && provider.isDefault);
+    let configuredProvider: ReturnType<typeof aiProviderService.get> | undefined;
+    try {
+        configuredProvider = aiProviderService.selectProvider();
+    } catch {
+        configuredProvider = undefined;
+    }
     if (configuredProvider) {
         const systemInstruction = `You are an expert video script director. Return only JSON with a short title and a script. Divide the script into scenes using [Visual: concise search keywords] tags. Do not add speaker labels.`;
         try {

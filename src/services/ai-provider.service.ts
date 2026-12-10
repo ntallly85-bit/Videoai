@@ -50,11 +50,21 @@ export class AiProviderService {
     remove(id: string) { return aiProviderRepository.remove(id); }
 
     async chat(messages: ProviderChatMessage[], providerId?: string): Promise<{ content: string; model: string; providerId: string }> {
-        const provider = providerId ? aiProviderRepository.get(providerId) : aiProviderRepository.getDefault();
+        const provider = providerId ? aiProviderRepository.get(providerId) : this.selectProvider();
         if (!provider || !provider.enabled) throw new Error('No enabled default AI provider is configured.');
         const result = await request(provider, messages, provider.encryptedApiKey ? aiProviderRepository.secret(provider.id) : undefined);
         aiProviderRepository.update(provider.id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
         return { ...result, providerId: provider.id };
+    }
+
+    /** Select an explicit/default provider, otherwise prefer local Ollama. Never silently select a cloud provider. */
+    selectProvider(providerId?: string): AiProviderRecord {
+        if (providerId) return aiProviderRepository.get(providerId);
+        const configuredDefault = aiProviderRepository.getDefault();
+        if (configuredDefault) return configuredDefault;
+        const local = aiProviderRepository.all().find((provider) => provider.enabled && provider.kind === 'ollama');
+        if (local) return aiProviderRepository.get(local.id);
+        throw new Error('No enabled AI provider is configured. Add Ollama or explicitly mark a provider as default.');
     }
 
     async listModels(id: string): Promise<string[]> {
@@ -73,6 +83,23 @@ export class AiProviderService {
         const models = Array.isArray(json?.data) ? json.data.map((m: any) => String(m.id || '')).filter(Boolean) : [];
         aiProviderRepository.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
         return models;
+    }
+
+    async discoverOllama(baseUrl = process.env.OLLAMA_URL || process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434') {
+        const normalized = normalizeBaseUrl(baseUrl);
+        const response = await fetch(`${normalized}/api/tags`);
+        if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
+        const json = await response.json();
+        const models = Array.isArray(json?.models) ? json.models.map((m: any) => String(m.name || '')).filter(Boolean) : [];
+        const existing = this.list().find((provider) => provider.kind === 'ollama' && provider.baseUrl.replace(/\/$/, '') === normalized);
+        const selectedModel = models.includes(process.env.OLLAMA_SCRIPT_MODEL || '')
+            ? process.env.OLLAMA_SCRIPT_MODEL!
+            : models.includes('qwen2.5:0.5b') ? 'qwen2.5:0.5b' : models[0] || 'qwen2.5:0.5b';
+        const provider = existing
+            ? this.update(existing.id, { model: selectedModel, models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined })
+            : this.create({ name: 'Ollama (Local)', kind: 'ollama', baseUrl: normalized, model: selectedModel, enabled: true, isDefault: false });
+        const created = !existing ? this.list().find((item) => item.id === provider.id) : undefined;
+        return { reachable: true, baseUrl: normalized, models, provider: created ? this.update(created.id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined }) : provider };
     }
 
     async test(id: string): Promise<{ ok: boolean; model: string; error?: string }> {

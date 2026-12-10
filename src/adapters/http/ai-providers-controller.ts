@@ -29,3 +29,8 @@ export const listModels = async (req: Request, res: Response) => {
     const models = await aiProviderService.listModels(String(req.params.id));
     res.json({ success: true, data: models });
 };
+
+export const discoverOllama = async (req: Request, res: Response) => {
+    const result = await aiProviderService.discoverOllama(typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined);
+    res.json({ success: true, data: result });
+};

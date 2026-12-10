@@ -77,6 +77,7 @@ router.patch('/ai/providers/:id', requireLocalAccess, validateRequest({ params: 
 router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.deleteProvider);
 router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));
 router.get('/ai/providers/:id/models', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.listModels));
+router.post('/ai/ollama/discover', requireLocalAccess, validateRequest({ body: z.object({ baseUrl: z.string().trim().url().max(500).optional() }).strict() }), asyncHandler(AiProvidersController.discoverOllama));
 router.get('/setup/status', asyncHandler(SetupController.getStatus));
 router.get('/overview', requireLocalAccess, asyncHandler(DashboardController.getOverview));
 router.get('/device', requireLocalAccess, asyncHandler(DashboardController.getDevice));
