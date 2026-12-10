@@ -190,6 +190,17 @@ export const directorSettingsUpdateSchema = z
     })
     .strict();
 
+export const directorPreviewBodySchema = z
+    .object({
+        script: z.string().trim().min(10).max(20000),
+        title: z.string().trim().max(200).optional(),
+        orientation: z.enum(['portrait', 'landscape', 'square']).optional(),
+        language: z.enum(['ar', 'en']).optional(),
+        jCutSec: z.number().min(0).max(5).optional(),
+        crossfadeSec: z.number().min(0).max(5).optional(),
+    })
+    .strict();
+
 // ─── Editor operations (Gap I: drive the assistant from HTTP/UI) ───
 
 export const critiqueBodySchema = z

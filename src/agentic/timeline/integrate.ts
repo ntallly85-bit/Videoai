@@ -41,6 +41,8 @@ export function buildTimelineArtifacts(
         jCutSec?: number;
         crossfadeSec?: number;
         musicPath?: string | null;
+        /** Preview-only override; production runs use the saved director settings. */
+        directionLanguage?: 'ar' | 'en';
     } = {},
 ): TimelineArtifacts | null {
     try {
@@ -66,18 +68,19 @@ export async function buildTimelineArtifactsAsync(
         const { pass, issues } = validateTimeline(timeline);
         const texts = plan.scenes.map((s) => s.voiceoverText ?? '');
         const runtime = directorSettingsService.resolve();
+        const settings = opts.directionLanguage ? { ...runtime.settings, directionLanguage: opts.directionLanguage } : runtime.settings;
         let aiApplied = false;
         let aiError: string | undefined;
         const beats = await directScenesAsync(texts, {
-            hookFirst: runtime.settings.hookFirst,
-            variablePacing: runtime.settings.variablePacing,
+            hookFirst: settings.hookFirst,
+            variablePacing: settings.variablePacing,
             llmDirection: runtime.mode === 'ai'
                 ? async (sceneTexts) => {
                     try {
-                        const language = runtime.settings.directionLanguage === 'en' ? 'English' : 'Arabic';
+                        const language = settings.directionLanguage === 'en' ? 'English' : 'Arabic';
                         const response = await aiProviderService.chat([
                             { role: 'system', content: `You are a video director. Return JSON only: {"scenes":[{"sceneIndex":0,"beat":"hook|build|payoff|bridge","shotSize":"wide|medium|closeup|extreme-closeup","cameraMove":"static|push-in|pull-out|pan-left|pan-right|kenburns|parallax","pacingSec":4,"reasoning":"short"}]}. Write reasoning in ${language}. Include one item per scene when possible.` },
-                            { role: 'user', content: JSON.stringify({ language: runtime.settings.directionLanguage, scenes: sceneTexts.map((text, sceneIndex) => ({ sceneIndex, text })) }) },
+                            { role: 'user', content: JSON.stringify({ language: settings.directionLanguage, scenes: sceneTexts.map((text, sceneIndex) => ({ sceneIndex, text })) }) },
                         ], runtime.provider.id);
                         const raw = response.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
                         const parsed = JSON.parse(raw) as { scenes?: unknown };

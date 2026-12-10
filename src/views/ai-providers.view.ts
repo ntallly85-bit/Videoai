@@ -5,6 +5,11 @@ import type { Request } from 'express';
 export function aiProvidersPage(_req: Request, nonce?: string): string {
     const nonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : '';
     const body = `<main style="max-width:1100px;margin:0 auto;padding:32px 20px;direction:rtl">
+        <style>
+            #preview-form textarea { width:100%; min-height:140px; resize:vertical; }
+            .preview-table { width:100%; border-collapse:collapse; font-size:14px; }
+            .preview-table th, .preview-table td { padding:8px; border-bottom:1px solid var(--line); text-align:right; }
+        </style>
         <p><a href="/dashboard">العودة إلى لوحة التحكم</a></p>
         <h1>مزودو الذكاء الاصطناعي</h1>
         <p class="muted">أدر Ollama والمزودين المتوافقين مع OpenAI من دون حفظ مفاتيحهم في المتصفح.</p>
@@ -26,6 +31,20 @@ export function aiProvidersPage(_req: Request, nonce?: string): string {
             </form>
             <p id="director-status" class="muted" style="margin-top:12px">جارٍ تحميل حالة التوجيه...</p>
             <p id="director-feedback" class="muted" role="status"></p>
+            <h3 style="margin-top:20px">معاينة على سيناريو</h3>
+            <p class="muted">يحلل السيناريو بمحلل المشاهد الحقيقي، ثم يعرض توجيهات المخرج والحركة دون تشغيل الرندر.</p>
+            <form id="preview-form" style="display:grid;gap:10px">
+                <textarea name="script" rows="6" required placeholder="اكتب السيناريو هنا، مع وسوم [Visual: ...] اختياريًا">هل تعلم أن الصحراء تخفي كنوزًا؟ [Visual: desert dunes sunrise]
+الماء كان أساس الحياة في القوافل القديمة. [Visual: ancient caravan water well]
+اليوم تحوّلت تلك الطرق إلى قصص يرويها المسافرون. [Visual: travelers desert night]</textarea>
+                <div style="display:flex;gap:10px;flex-wrap:wrap">
+                    <input name="title" placeholder="العنوان" style="flex:1;min-width:180px">
+                    <select name="orientation"><option value="portrait">عمودي</option><option value="landscape">أفقي</option><option value="square">مربع</option></select>
+                    <select name="language"><option value="ar">العربية</option><option value="en">English</option></select>
+                    <button type="submit">معاينة التوجيهات</button>
+                </div>
+            </form>
+            <div id="preview-results" style="margin-top:12px"></div>
         </section>
 
         <section class="card" style="padding:24px;margin:20px 0">
@@ -65,6 +84,8 @@ const list=document.getElementById('providers');
 const feedback=document.getElementById('feedback');
 const ollamaForm=document.getElementById('ollama-form');
 const ollamaFeedback=document.getElementById('ollama-feedback');
+const previewForm=document.getElementById('preview-form');
+const previewResults=document.getElementById('preview-results');
 const esc=(v)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,options){const r=await fetch(url,options);let j;try{j=await r.json();}catch{j={success:false,error:'استجابة غير صالحة من الخادم.'};}if(!r.ok||!j.success)throw new Error(j.error||('HTTP '+r.status));return j.data;}
 function renderDirectorOptions(providers,selected){const options=['<option value="">تلقائي — يفضّل Ollama المحلي</option>'];let found=!selected;for(const p of providers){if(p.id===selected)found=true;options.push('<option value="'+esc(p.id)+'"'+(p.id===selected?' selected':'')+'>'+esc(p.name)+' — '+esc(p.model)+(p.enabled?'':' (معطّل)')+'</option>');}if(!found)options.push('<option value="'+esc(selected)+'" selected>مزود غير متاح</option>');directorProvider.innerHTML=options.join('');}
@@ -75,6 +96,7 @@ async function load(){const r=await fetch('/api/ai/providers');const j=await r.j
 form.addEventListener('submit',async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(form));d.enabled=true;d.isDefault=d.isDefault==='on';try{await api('/api/ai/providers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});feedback.textContent='تم حفظ المزود.';form.reset();load();loadDirector();}catch(err){feedback.textContent=err.message;}});
 list.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const id=b.dataset.test||b.dataset.models||b.dataset.default||b.dataset.toggle||b.dataset.delete;try{if(b.dataset.delete){if(!confirm('حذف المزود؟'))return;await api('/api/ai/providers/'+id,{method:'DELETE'});}else if(b.dataset.test){const r=await api('/api/ai/providers/'+id+'/test',{method:'POST'});feedback.textContent='الاتصال ناجح: '+r.model;}else if(b.dataset.models){const models=await api('/api/ai/providers/'+id+'/models');feedback.textContent='النماذج: '+models.join(', ');}else if(b.dataset.default){await api('/api/ai/providers/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({isDefault:true,enabled:true})});feedback.textContent='تم تعيين المزود الافتراضي.';}else{await api('/api/ai/providers/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:b.dataset.enabled!=='true'})});feedback.textContent='تم تحديث حالة المزود.';}}catch(err){feedback.textContent=err.message;}load();loadDirector();});
 ollamaForm.addEventListener('submit',async e=>{e.preventDefault();ollamaFeedback.textContent='جارٍ فحص Ollama...';try{const data=await api('/api/ai/ollama/discover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({baseUrl:ollamaForm.elements.baseUrl.value})});ollamaFeedback.textContent='تم الاتصال. النماذج المثبتة ('+data.models.length+'): '+(data.models.join(', ')||'لا توجد نماذج مثبتة');load();loadDirector();}catch(err){ollamaFeedback.textContent='تعذر اكتشاف Ollama: '+err.message;}});
+previewForm.addEventListener('submit',async e=>{e.preventDefault();previewResults.innerHTML='<p class="muted">جارٍ بناء الخطة وتوجيه المشاهد...</p>';try{const data=await api('/api/ai/director/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({script:previewForm.elements.script.value,title:previewForm.elements.title.value||undefined,orientation:previewForm.elements.orientation.value,language:previewForm.elements.language.value})});const mode=data.director.mode==='ai'?'توجيه AI عبر '+esc(data.director.providerName||data.director.model||'المزود'):'تخطيط حتمي'+(data.director.reason?' — '+esc(data.director.reason):'');const rows=data.beats.map((b,i)=>{const scene=data.plan.scenes[i]||{};return '<tr><td>'+esc(b.sceneIndex+1)+'</td><td>'+esc(scene.voiceoverText||'')+'</td><td>'+esc(b.beat)+'</td><td>'+esc(b.shotSize)+'</td><td>'+esc(b.cameraMove)+'</td><td>'+esc(b.pacingSec)+'</td></tr>';}).join('');previewResults.innerHTML='<p>'+mode+' · '+esc(data.plan.sceneCount)+' مشاهد · Timeline '+(data.timeline.valid?'صالح':'فيه ملاحظات')+' · '+esc(data.timeline.durationSec)+' ث</p><div style="overflow:auto"><table class="preview-table"><thead><tr><th>#</th><th>النص</th><th>الدور</th><th>اللقطة</th><th>الكاميرا</th><th>الثواني</th></tr></thead><tbody>'+rows+'</tbody></table></div>';}catch(err){previewResults.innerHTML='<p class="muted">تعذرت المعاينة: '+esc(err.message)+'</p>';}});
 load();loadDirector();
 </script>`;
     return layout(`AI Providers | ${PROJECT_NAME}`, body, { cspNonce: nonce, description: 'Manage AI providers and director direction for VideoAI.' }, script);

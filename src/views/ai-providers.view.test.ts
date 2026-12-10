@@ -11,6 +11,9 @@ test('AI providers page includes director controls and Ollama discovery', () => 
     assert.match(html, /name="variablePacing"/);
     assert.match(html, /name="directionLanguage"/);
     assert.match(html, /\/api\/ai\/director\/settings/);
+    assert.match(html, /id="preview-form"/);
+    assert.match(html, /\/api\/ai\/director\/preview/);
+    assert.match(html, /preview-table/);
     assert.match(html, /id="ollama-form"/);
     assert.match(html, /\/api\/ai\/ollama\/discover/);
     assert.match(html, /nonce="test-nonce"/);

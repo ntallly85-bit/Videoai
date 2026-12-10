@@ -184,7 +184,7 @@ function parseScriptLocally(script: string): ParsedScript {
                 if (whole.length > 0) rawLines.push(whole);
                 continue;
             }
-            const sentences = line.split(/(?<=[.?!])\s+(?!\[)/);
+            const sentences = line.split(/(?<=[.?!؟])\s+(?!\[)/);
             for (let si = 0; si < sentences.length; si++) {
                 let sentence = sentences[si].trim();
                 // Propagate tags to fragments that don't have their own

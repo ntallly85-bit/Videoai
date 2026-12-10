@@ -6,6 +6,28 @@ function normalizeBaseUrl(value: string): string {
     return value.trim().replace(/\/$/, '');
 }
 
+function providerTimeoutMs(): number {
+    const raw = Number(process.env.AI_PROVIDER_TIMEOUT_MS ?? 60000);
+    if (!Number.isFinite(raw)) return 60000;
+    return Math.min(300000, Math.max(100, Math.round(raw)));
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, label: string): Promise<Response> {
+    const timeoutMs = providerTimeoutMs();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...init, signal: controller.signal });
+    } catch (error) {
+        if (controller.signal.aborted) {
+            throw new Error(`${label} request timed out after ${timeoutMs}ms.`);
+        }
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 function endpoint(provider: AiProviderRecord): string {
     const base = normalizeBaseUrl(provider.baseUrl);
     if (provider.kind === 'ollama') return `${base}/api/chat`;
@@ -34,7 +56,7 @@ async function request(provider: AiProviderRecord, messages: ProviderChatMessage
           : { model: provider.model, messages, temperature: 0.7, max_tokens: 2048 };
     const requestHeaders = headers(provider, apiKey);
     const finalUrl = provider.kind === 'gemini' && apiKey ? `${url}?key=${encodeURIComponent(apiKey)}` : url;
-    const response = await fetch(finalUrl, { method: 'POST', headers: requestHeaders, body: JSON.stringify(body) });
+    const response = await fetchWithTimeout(finalUrl, { method: 'POST', headers: requestHeaders, body: JSON.stringify(body) }, provider.name);
     if (!response.ok) throw new Error(`${provider.name} returned HTTP ${response.status}: ${(await response.text()).slice(0, 240)}`);
     const json = await response.json();
     const content = parseContent(provider, json);
@@ -70,14 +92,14 @@ export class AiProviderService {
     async listModels(id: string): Promise<string[]> {
         const provider = aiProviderRepository.get(id);
         if (provider.kind === 'ollama') {
-            const response = await fetch(`${normalizeBaseUrl(provider.baseUrl)}/api/tags`);
+            const response = await fetchWithTimeout(`${normalizeBaseUrl(provider.baseUrl)}/api/tags`, {}, provider.name);
             if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
             const json = await response.json();
             const models = Array.isArray(json?.models) ? json.models.map((m: any) => String(m.name || '')).filter(Boolean) : [];
             aiProviderRepository.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
             return models;
         }
-        const response = await fetch(`${normalizeBaseUrl(provider.baseUrl)}/models`, { headers: headers(provider, provider.encryptedApiKey ? aiProviderRepository.secret(id) : undefined) });
+        const response = await fetchWithTimeout(`${normalizeBaseUrl(provider.baseUrl)}/models`, { headers: headers(provider, provider.encryptedApiKey ? aiProviderRepository.secret(id) : undefined) }, provider.name);
         if (!response.ok) throw new Error(`${provider.name} returned HTTP ${response.status}`);
         const json = await response.json();
         const models = Array.isArray(json?.data) ? json.data.map((m: any) => String(m.id || '')).filter(Boolean) : [];
@@ -90,7 +112,7 @@ export class AiProviderService {
         const existing = this.list().find((provider) => provider.kind === 'ollama' && provider.baseUrl.replace(/\/$/, '') === normalized);
         let json: any;
         try {
-            const response = await fetch(`${normalized}/api/tags`);
+            const response = await fetchWithTimeout(`${normalized}/api/tags`, {}, 'Ollama');
             if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
             json = await response.json();
         } catch (error) {

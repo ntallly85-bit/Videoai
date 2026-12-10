@@ -146,7 +146,7 @@ export async function directScenesAsync(texts: string[], opts: DirectorOpts = {}
                     beat: direction.beat && ['hook', 'build', 'payoff', 'bridge'].includes(direction.beat) ? direction.beat : current.beat,
                     shotSize: direction.shotSize && ['wide', 'medium', 'closeup', 'extreme-closeup'].includes(direction.shotSize) ? direction.shotSize : current.shotSize,
                     cameraMove: direction.cameraMove && ['static', 'push-in', 'pull-out', 'pan-left', 'pan-right', 'kenburns', 'parallax'].includes(direction.cameraMove) ? direction.cameraMove : current.cameraMove,
-                    pacingSec: typeof direction.pacingSec === 'number' ? clamp(direction.pacingSec, 2, 8) : current.pacingSec,
+                    pacingSec: typeof direction.pacingSec === 'number' && Number.isFinite(direction.pacingSec) ? clamp(direction.pacingSec, 2, 8) : current.pacingSec,
                     reasoning: typeof direction.reasoning === 'string' && direction.reasoning.trim() ? `${current.reasoning} +llm:${direction.reasoning.trim().slice(0, 160)}` : current.reasoning,
                 };
                 beats[index] = next;

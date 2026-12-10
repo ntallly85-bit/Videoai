@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { aiProviderService } from '../../services/ai-provider.service.js';
 import { directorSettingsService } from '../../services/director-settings.service.js';
+import { directorPreviewService } from '../../services/director-preview.service.js';
 
 function settingsPayload() {
     const runtime = directorSettingsService.resolve();
@@ -32,4 +33,9 @@ export const getDirectorSettings = (_req: Request, res: Response) => {
 export const updateDirectorSettings = (req: Request, res: Response) => {
     directorSettingsService.update(req.body);
     res.json({ success: true, data: settingsPayload() });
+};
+
+export const previewDirector = async (req: Request, res: Response) => {
+    const result = await directorPreviewService.preview(req.body);
+    res.json({ success: true, data: result });
 };
