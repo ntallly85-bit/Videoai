@@ -7,6 +7,13 @@ import { getRequestLogger } from '../../middleware/request-context';
 import { PipelineJobRequest } from '../../shared/contracts/job.contract';
 import { getJobOrThrow } from './api-helpers';
 
+export function redactJobDetails(value: string | undefined | null): string | null {
+    if (!value) return null;
+    return value
+        .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+        .replace(/(api[_-]?key|authorization|token|secret|password)\s*[:=]\s*([^\s,;]+)/gi, '$1=[REDACTED]');
+}
+
 export const getJobStatus = (req: Request, res: Response) => {
     const job = getJobOrThrow(String(req.params.jobId), (id) => jobStore.get(id));
     res.json({ success: true, data: mediaAppService.buildJobResponse(job, req) });
@@ -22,7 +29,7 @@ export const getJobLogs = (req: Request, res: Response) => {
             phase: job.phase,
             message: job.message,
             error: job.error || null,
-            errorDetails: job.errorDetails || null,
+            errorDetails: redactJobDetails(job.errorDetails),
             retryCount: job.retryCount,
             updatedAt: new Date(job.updatedAt).toISOString(),
         },
