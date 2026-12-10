@@ -13,11 +13,27 @@ export const getJobStatus = (req: Request, res: Response) => {
 };
 
 export const listJobs = (req: Request, res: Response) => {
-    const jobs = jobStore
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const page = Number(req.query.page) || 1;
+    const pageSize = Number(req.query.pageSize) || 20;
+    const filteredJobs = jobStore
         .all()
+        .filter((job) => !status || job.status === status)
         .sort((left, right) => right.updatedAt - left.updatedAt)
         .map((job) => mediaAppService.buildJobResponse(job, req));
-    res.json({ success: true, data: jobs });
+    const total = filteredJobs.length;
+    const start = (page - 1) * pageSize;
+    const jobs = filteredJobs.slice(start, start + pageSize);
+    res.json({
+        success: true,
+        data: jobs,
+        meta: {
+            page,
+            pageSize,
+            total,
+            totalPages: Math.ceil(total / pageSize),
+        },
+    });
 };
 
 export const streamJobEvents = (req: Request, res: Response) => {

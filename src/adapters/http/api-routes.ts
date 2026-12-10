@@ -14,12 +14,14 @@ import * as VideoDownloadController from './video-download-controller';
 import * as SocialDownloadController from './social-download-controller';
 import * as FreeVideoController from './free-video-controller';
 import * as EditorController from './editor-controller';
+import * as DashboardController from './dashboard-controller';
 import {
     assetFilenameParamsSchema,
     critiqueBodySchema,
     editorOpBodySchema,
     generateScriptBodySchema,
     jobIdParamsSchema,
+    listJobsQuerySchema,
     listFilesQuerySchema,
     pickFileBodySchema,
     refineSceneBodySchema,
@@ -57,13 +59,15 @@ router.get(
 );
 router.get('/voices', asyncHandler(AiController.getVoices));
 router.get('/setup/status', asyncHandler(SetupController.getStatus));
+router.get('/overview', requireLocalAccess, asyncHandler(DashboardController.getOverview));
+router.get('/device', requireLocalAccess, asyncHandler(DashboardController.getDevice));
 router.post(
     '/setup/env',
     requireLocalAccess,
     validateRequest({ body: updateEnvBodySchema }),
     asyncHandler(SetupController.updateEnv),
 );
-router.get('/jobs', asyncHandler(JobsController.listJobs));
+router.get('/jobs', validateRequest({ query: listJobsQuerySchema }), asyncHandler(JobsController.listJobs));
 router.get('/jobs/:jobId', validateRequest({ params: jobIdParamsSchema }), asyncHandler(JobsController.getJobStatus));
 router.get(
     '/jobs/:jobId/events',

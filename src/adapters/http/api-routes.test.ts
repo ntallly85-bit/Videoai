@@ -8,6 +8,7 @@ test('api-routes registers all expected routes', async () => {
         'assetFilenameParamsSchema',
         'generateScriptBodySchema',
         'jobIdParamsSchema',
+        'listJobsQuerySchema',
         'listFilesQuerySchema',
         'pickFileBodySchema',
         'refineSceneBodySchema',
@@ -106,6 +107,9 @@ test('api-routes registers all expected routes', async () => {
     mock.module('./editor-controller', {
         namedExports: { critiqueJob: () => {}, reviseJobCtrl: () => {}, editorOp: () => {}, restitchJob: () => {} },
     });
+    mock.module('./dashboard-controller', {
+        namedExports: { getOverview: () => {}, getDevice: () => {} },
+    });
 
     // Schemas
     const schemaExports: Record<string, unknown> = {};
@@ -150,6 +154,8 @@ test('api-routes registers all expected routes', async () => {
         { method: 'GET', path: '/videos/:videoId' },
         { method: 'GET', path: '/voices' },
         { method: 'GET', path: '/setup/status' },
+        { method: 'GET', path: '/overview' },
+        { method: 'GET', path: '/device' },
         { method: 'POST', path: '/setup/env' },
         { method: 'GET', path: '/jobs' },
         { method: 'GET', path: '/jobs/:jobId' },

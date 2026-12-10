@@ -65,6 +65,14 @@ export const jobIdParamsSchema = z
     })
     .strict();
 
+export const listJobsQuerySchema = z
+    .object({
+        status: z.enum(['pending', 'processing', 'awaiting_review', 'cancelling', 'cancelled', 'completed', 'failed']).optional(),
+        page: z.coerce.number().int().min(1).max(10000).default(1),
+        pageSize: z.coerce.number().int().min(1).max(100).default(20),
+    })
+    .strict();
+
 export const videoIdParamsSchema = z
     .object({
         videoId: z
