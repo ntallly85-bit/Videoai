@@ -189,6 +189,10 @@ export function getJobData(job: JobStatus, req: Request) {
         finishedAt: job.endTime ? new Date(job.endTime).toISOString() : null,
         cancelRequested: job.cancelRequested,
         retryCount: job.retryCount,
+        artifacts: {
+            outputPath: job.outputPath || null,
+            checkpointPaths: job.checkpoint?.artifactPaths || [],
+        },
         canCancel: !isTerminal && job.status !== 'cancelling',
         canRetry: job.status === 'failed' || job.status === 'cancelled',
         isTerminal,

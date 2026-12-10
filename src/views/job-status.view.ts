@@ -32,6 +32,14 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         .job-event-log { max-height: 190px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: #0f172a; color: #dbeafe; font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; }
         .job-event-log p { margin: 0; border-bottom: 1px solid rgba(255,255,255,.08); padding: 3px 0; }
         .job-event-log p:last-child { border-bottom: 0; }
+        .job-detail-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+        .scene-progress-list, .job-artifact-list { display: grid; gap: 8px; margin-top: 10px; }
+        .scene-progress-card, .job-artifact { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); font-size: 12px; }
+        .scene-progress-card .scene-state { color: var(--success); font-weight: 700; white-space: nowrap; }
+        .scene-progress-card .scene-state.pending { color: var(--muted); }
+        .job-artifact { align-items: flex-start; flex-direction: column; }
+        .job-artifact code { max-width: 100%; overflow-wrap: anywhere; color: var(--brand); font-size: 11px; }
+        @media (max-width: 700px) { .job-detail-grid { grid-template-columns: 1fr; } }
         @media (max-width: 700px) { .job-stage-track { grid-template-columns: 1fr; gap: 7px; } .job-stage::after { top: -8px; left: 50%; width: 2px; height: 8px; } .job-stage:first-child::after { display: none; } }
         
         .studio-header { 
@@ -319,6 +327,10 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         </div>
         <div id="job-stage-track" class="job-stage-track"></div>
         <div><strong>سجل الأحداث</strong><div id="job-event-log" class="job-event-log" aria-live="polite"><p>في انتظار أول تحديث من الخادم...</p></div></div>
+        <div class="job-detail-grid">
+            <div><strong>تقدم المشاهد</strong><div id="scene-progress-list" class="scene-progress-list"><div class="muted">ستظهر المشاهد عند بدء تجهيزها.</div></div></div>
+            <div><strong>الملفات والناتج</strong><div id="job-artifact-list" class="job-artifact-list"><div class="muted">لم ينتج ملف بعد.</div></div></div>
+        </div>
     </section>
 
     <section id="editor-section" class="panel glass" hidden style="border: 2px solid var(--brand); padding: 48px; margin-top: 40px">
@@ -375,6 +387,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         let currentIdx = -1;
         let draggedIdx = -1;
         let currentJob = null;
+        let lastSceneFetchAt = 0;
         const audioPlayer = new Audio();
         let lastSceneHash = '';
 
@@ -564,8 +577,12 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         function applyJobData(data) {
             currentJob = data;
             setStatusMessage(currentJob);
+            renderJobArtifacts(currentJob);
             updateEditorState(currentJob);
             refreshActions(currentJob);
+            if (currentJob.status === 'processing' || currentJob.status === 'awaiting_review' || currentJob.status === 'completed') {
+                loadScenes();
+            }
 
             if (currentJob.status === 'completed' && currentJob.videoUrl && currentJob.downloadUrl) {
                 showVideo(currentJob.videoUrl, currentJob.downloadUrl);
@@ -682,17 +699,51 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         }
 
         async function loadScenes() {
+            if (Date.now() - lastSceneFetchAt < 1200) return;
+            lastSceneFetchAt = Date.now();
             try {
                 const json = await requestJson('/api/jobs/' + jobId + '/scenes');
                 const hash = JSON.stringify(json.data);
                 if (hash !== lastSceneHash) {
                     scenes = json.data;
                     lastSceneHash = hash;
+                    renderSceneProgress(scenes);
                     renderTimeline();
                 }
             } catch (error) {
-                console.error('Failed to load scenes:', error);
+                renderSceneProgress([]);
             }
+        }
+
+        function renderSceneProgress(sceneList) {
+            const container = document.getElementById('scene-progress-list');
+            if (!container) return;
+            if (!sceneList.length) {
+                container.innerHTML = '<div class="muted">ستظهر المشاهد عند اكتمال ملف التخطيط.</div>';
+                return;
+            }
+            container.innerHTML = sceneList.map(function (scene, index) {
+                const visualReady = Boolean(scene.visual?.localPath || scene.visual?.url || scene.localAsset);
+                const audioReady = Boolean(scene.audioPath);
+                const complete = visualReady && audioReady;
+                const summary = String(scene.voiceoverText || scene.text || '').slice(0, 72);
+                return '<div class="scene-progress-card"><span><strong>مشهد ' + (index + 1) + '</strong> — ' + escapeHtml(summary || 'قيد التجهيز') + '</span><span class="scene-state ' + (complete ? '' : 'pending') + '">' + (complete ? 'جاهز' : (visualReady ? 'بانتظار الصوت' : 'بانتظار الوسائط')) + '</span></div>';
+            }).join('');
+        }
+
+        function renderJobArtifacts(data) {
+            const container = document.getElementById('job-artifact-list');
+            if (!container) return;
+            const artifacts = data.artifacts || {};
+            const paths = (artifacts.checkpointPaths || []).slice();
+            if (artifacts.outputPath) paths.unshift(artifacts.outputPath);
+            if (!paths.length) {
+                container.innerHTML = '<div class="muted">لم ينتج ملف بعد.</div>';
+                return;
+            }
+            container.innerHTML = paths.slice(0, 8).map(function (file, index) {
+                return '<div class="job-artifact"><span>' + (index === 0 && artifacts.outputPath ? 'الناتج النهائي' : 'ملف مرحلة') + '</span><code>' + escapeHtml(String(file)) + '</code></div>';
+            }).join('');
         }
 
         document.getElementById('confirm-render').addEventListener('click', async () => {
