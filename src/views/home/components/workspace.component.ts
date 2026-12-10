@@ -494,6 +494,56 @@ export function workspaceSection(
                             <div id="form-status" class="inline-status" role="status" hidden></div>
                         </div>
                     </details>
+
+                    <details class="option-sheet" id="provider-sheet">
+                        <summary>
+                            <span class="option-icon" aria-hidden="true">🔌</span>
+                            <span class="option-copy">
+                                <strong>مزود الذكاء والمفتاح</strong>
+                                <small id="provider-summary">جارٍ تحميل المزودين...</small>
+                            </span>
+                            <span class="option-chevron" aria-hidden="true">⌄</span>
+                        </summary>
+                        <div class="option-body">
+                            <div class="field">
+                                <label for="ai-provider-select">المزود المستخدم</label>
+                                <select id="ai-provider-select"><option value="">جارٍ التحميل...</option></select>
+                                <p class="field-help">يُعيّن الاختيار كمزود افتراضي لمسارات الذكاء الاصطناعي.</p>
+                            </div>
+                            <div id="ai-provider-form" class="subtle-box">
+                                <div class="subtle-box-title"><span>إضافة أو تحديث مزود</span><span class="field-help">المفتاح لا يظهر بعد الحفظ</span></div>
+                                <div class="field">
+                                    <label for="ai-provider-name">اسم المزود</label>
+                                    <input id="ai-provider-name" placeholder="Free LLM / Ollama" required>
+                                </div>
+                                <div class="grid-2">
+                                    <div class="field">
+                                        <label for="ai-provider-kind">النوع</label>
+                                        <select id="ai-provider-kind">
+                                            <option value="ollama">Ollama</option>
+                                            <option value="openai-compatible">OpenAI-compatible / Free LLM</option>
+                                            <option value="gemini">Google Gemini</option>
+                                            <option value="openrouter">OpenRouter</option>
+                                        </select>
+                                    </div>
+                                    <div class="field">
+                                        <label for="ai-provider-model">النموذج</label>
+                                        <input id="ai-provider-model" value="qwen2.5:0.5b" required>
+                                    </div>
+                                    <div class="field full">
+                                        <label for="ai-provider-url">عنوان API</label>
+                                        <input id="ai-provider-url" value="http://127.0.0.1:11434" type="url" required>
+                                    </div>
+                                    <div class="field full">
+                                        <label for="ai-provider-key">مفتاح API اختياري</label>
+                                        <input id="ai-provider-key" type="password" autocomplete="new-password" placeholder="لا يُحفظ في المتصفح">
+                                    </div>
+                                </div>
+                                <button type="button" id="ai-provider-save" class="chip-button">حفظ وتعيين كمزود افتراضي</button>
+                            </div>
+                            <div id="ai-provider-status" class="inline-status" role="status"></div>
+                        </div>
+                    </details>
                 </div>
 
                 <div class="generate-dock" id="generate-dock">

@@ -151,6 +151,97 @@ function studioSubmitRetry() {
     else studioForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
 }
 
+const providerSelect = studioGet('ai-provider-select');
+const providerSummary = studioGet('provider-summary');
+const providerForm = studioGet('ai-provider-form');
+const providerSaveButton = studioGet('ai-provider-save');
+const providerStatus = studioGet('ai-provider-status');
+const providerKind = studioGet('ai-provider-kind');
+const providerUrl = studioGet('ai-provider-url');
+const providerModel = studioGet('ai-provider-model');
+
+function providerMessage(message, ok) {
+    if (!providerStatus) return;
+    providerStatus.textContent = message;
+    providerStatus.classList.toggle('success', !!ok);
+}
+
+function providerRender(items) {
+    if (!providerSelect) return;
+    providerSelect.innerHTML = '';
+    if (!items.length) {
+        providerSelect.innerHTML = '<option value="">لا يوجد مزود محفوظ</option>';
+        if (providerSummary) providerSummary.textContent = 'أضف Ollama أو Free LLM من النموذج أدناه.';
+        return;
+    }
+    items.forEach(function (item) {
+        const option = document.createElement('option');
+        option.value = item.id;
+        option.textContent = item.name + ' · ' + item.model + (item.isDefault ? ' (افتراضي)' : '');
+        option.selected = !!item.isDefault;
+        providerSelect.appendChild(option);
+    });
+    const selected = items.find(function (item) { return item.isDefault; }) || items[0];
+    if (providerSummary) providerSummary.textContent = selected.name + ' · ' + selected.model + (selected.hasApiKey ? ' · المفتاح محفوظ' : '');
+}
+
+async function loadProviders() {
+    try {
+        const response = await fetch('/api/ai/providers', { cache: 'no-store' });
+        const json = await response.json();
+        if (!response.ok || !json.success) throw new Error(json.error || 'تعذر تحميل المزودين');
+        providerRender(Array.isArray(json.data) ? json.data : []);
+    } catch (error) {
+        if (providerSummary) providerSummary.textContent = 'تعذر تحميل المزودين';
+        providerMessage(error instanceof Error ? error.message : 'تعذر تحميل المزودين', false);
+    }
+}
+
+providerKind?.addEventListener('change', function () {
+    if (!providerUrl || !providerModel) return;
+    if (providerKind.value === 'ollama') { providerUrl.value = 'http://127.0.0.1:11434'; providerModel.value = 'qwen2.5:0.5b'; }
+    else if (providerKind.value === 'openai-compatible') { providerUrl.value = 'http://127.0.0.1:8080/v1'; providerModel.value = 'local-model'; }
+});
+
+providerSelect?.addEventListener('change', async function () {
+    if (!providerSelect.value) return;
+    try {
+        const response = await fetch('/api/ai/providers/' + encodeURIComponent(providerSelect.value), {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isDefault: true, enabled: true })
+        });
+        const json = await response.json();
+        if (!response.ok || !json.success) throw new Error(json.error || 'تعذر تعيين المزود');
+        providerMessage('تم تعيين المزود الافتراضي.', true);
+        loadProviders();
+    } catch (error) { providerMessage(error instanceof Error ? error.message : 'تعذر تعيين المزود', false); }
+});
+
+providerSaveButton?.addEventListener('click', async function () {
+    const name = studioValue('ai-provider-name').trim();
+    const model = studioValue('ai-provider-model').trim();
+    const baseUrl = studioValue('ai-provider-url').trim();
+    const apiKey = studioValue('ai-provider-key').trim();
+    if (!name || !model || !baseUrl) { providerMessage('أكمل اسم المزود والعنوان والنموذج.', false); return; }
+    providerMessage('جارٍ حفظ المزود واختبار الاتصال...', true);
+    try {
+        const response = await fetch('/api/ai/providers', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, kind: providerKind.value, baseUrl: baseUrl, model: model, apiKey: apiKey || undefined, enabled: true, isDefault: true })
+        });
+        const json = await response.json();
+        if (!response.ok || !json.success) throw new Error(json.error || 'تعذر حفظ المزود');
+        studioGet('ai-provider-name').value = '';
+        studioGet('ai-provider-key').value = '';
+        providerKind.value = 'ollama';
+        providerUrl.value = 'http://127.0.0.1:11434';
+        providerModel.value = 'qwen2.5:0.5b';
+        providerMessage('تم حفظ المزود وتشفير المفتاح وتعيينه افتراضيًا.', true);
+        loadProviders();
+    } catch (error) { providerMessage(error instanceof Error ? error.message : 'تعذر حفظ المزود', false); }
+});
+
+loadProviders();
+
 async function loadCatalogs() {
     const statusElement = studioGet('catalog-status');
     try {
