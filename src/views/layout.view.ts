@@ -112,6 +112,10 @@ export function layout(title: string, body: string, options: HtmlOptions = {}, s
             const savedTheme = localStorage.getItem('theme');
             const theme = savedTheme || 'dark';
             document.documentElement.setAttribute('data-theme', theme);
+            const direction = localStorage.getItem('direction');
+            if (direction === 'rtl' || direction === 'ltr') {
+                document.documentElement.setAttribute('dir', direction);
+            }
         })();
     </script>
 

@@ -236,6 +236,20 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             background: var(--line);
             transform: rotate(90deg);
         }
+
+        @media (max-width: 900px) {
+            .scene-body { grid-template-columns: 1fr; gap: 24px; }
+            .settings-bar { grid-template-columns: 1fr 1fr; gap: 20px; }
+        }
+
+        @media (max-width: 520px) {
+            .scene-card { grid-template-columns: 1fr; padding: 18px; gap: 12px; }
+            .drag-handle { justify-content: flex-start; height: 24px; }
+            .settings-bar { grid-template-columns: 1fr; gap: 16px; }
+            #editor-section { padding: 20px !important; }
+            .studio-header { display: block; margin-bottom: 24px; }
+            .studio-header .row { margin-top: 16px; display: grid; gap: 12px; }
+        }
     </style>
     `;
 
