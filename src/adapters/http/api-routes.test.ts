@@ -67,8 +67,9 @@ test('api-routes registers all expected routes', async () => {
             viewFile: () => {},
         },
     });
-    mock.module('./jobs-controller', {
+        mock.module('./jobs-controller', {
         namedExports: {
+            listJobs: () => {},
             getJobStatus: () => {},
             confirmJobRender: () => {},
             cancelJobController: () => {},
@@ -148,6 +149,7 @@ test('api-routes registers all expected routes', async () => {
         { method: 'GET', path: '/voices' },
         { method: 'GET', path: '/setup/status' },
         { method: 'POST', path: '/setup/env' },
+        { method: 'GET', path: '/jobs' },
         { method: 'GET', path: '/jobs/:jobId' },
         { method: 'GET', path: '/jobs/:jobId/scenes' },
         { method: 'POST', path: '/jobs/:jobId/scenes/reorder' },

@@ -63,6 +63,7 @@ router.post(
     validateRequest({ body: updateEnvBodySchema }),
     asyncHandler(SetupController.updateEnv),
 );
+router.get('/jobs', asyncHandler(JobsController.listJobs));
 router.get('/jobs/:jobId', validateRequest({ params: jobIdParamsSchema }), asyncHandler(JobsController.getJobStatus));
 router.get(
     '/jobs/:jobId/scenes',
@@ -71,36 +72,43 @@ router.get(
 );
 router.post(
     '/jobs/:jobId/scenes/reorder',
+    requireLocalAccess,
     validateRequest({ params: jobIdParamsSchema, body: reorderScenesBodySchema }),
     asyncHandler(ScenesController.reorderScenes),
 );
 router.post(
     '/jobs/:jobId/scenes/:sceneIndex',
+    requireLocalAccess,
     validateRequest({ params: sceneParamsSchema, body: updateSceneBodySchema }),
     asyncHandler(ScenesController.updateJobScene),
 );
 router.delete(
     '/jobs/:jobId/scenes/:sceneIndex',
+    requireLocalAccess,
     validateRequest({ params: sceneParamsSchema }),
     asyncHandler(ScenesController.deleteScene),
 );
 router.post(
     '/jobs/:jobId/scenes/:sceneIndex/refine',
+    requireLocalAccess,
     validateRequest({ params: sceneParamsSchema, body: refineSceneBodySchema }),
     asyncHandler(ScenesController.refineSceneWithAI),
 );
 router.post(
     '/jobs/:jobId/critique',
+    requireLocalAccess,
     validateRequest({ params: jobIdParamsSchema, body: critiqueBodySchema }),
     asyncHandler(EditorController.critiqueJob),
 );
 router.post(
     '/jobs/:jobId/revise',
+    requireLocalAccess,
     validateRequest({ params: jobIdParamsSchema, body: reviseBodySchema }),
     asyncHandler(EditorController.reviseJobCtrl),
 );
 router.post(
     '/jobs/:jobId/restitch',
+    requireLocalAccess,
     validateRequest({ params: jobIdParamsSchema, body: restitchBodySchema }),
     asyncHandler(EditorController.restitchJob),
 );
@@ -112,21 +120,25 @@ router.post(
 );
 router.post(
     '/jobs/:jobId/confirm',
+    requireLocalAccess,
     validateRequest({ params: jobIdParamsSchema }),
     asyncHandler(JobsController.confirmJobRender),
 );
 router.post(
     '/jobs/:jobId/cancel',
+    requireLocalAccess,
     validateRequest({ params: jobIdParamsSchema }),
     asyncHandler(JobsController.cancelJobController),
 );
 router.post(
     '/jobs/:jobId/retry',
+    requireLocalAccess,
     validateRequest({ params: jobIdParamsSchema }),
     asyncHandler(JobsController.retryJobController),
 );
 router.post(
     '/jobs',
+    requireLocalAccess,
     createJobLimiter,
     validateRequest({ body: startJobBodySchema }),
     asyncHandler(JobsController.startJobController),

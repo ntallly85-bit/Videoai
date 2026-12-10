@@ -11,6 +11,14 @@ export const getJobStatus = (req: Request, res: Response) => {
     res.json({ success: true, data: mediaAppService.buildJobResponse(job, req) });
 };
 
+export const listJobs = (req: Request, res: Response) => {
+    const jobs = jobStore
+        .all()
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+        .map((job) => mediaAppService.buildJobResponse(job, req));
+    res.json({ success: true, data: jobs });
+};
+
 export const confirmJobRender = async (req: Request, res: Response) => {
     const result = await pipelineAppService.continueJobToRender(String(req.params.jobId));
     res.json({

@@ -611,3 +611,35 @@ export async function retryJob(jobId: string): Promise<{ alreadyQueued: boolean;
     });
     return { alreadyQueued: false, mode: 'generate' };
 }
+
+/**
+ * Re-queue persisted work after a process restart. JobStore marks interrupted
+ * work as pending; this bridge reconnects it to the in-memory worker queue.
+ */
+function recoverPersistedJobs(): void {
+    for (const job of jobStore.all()) {
+        if (job.status !== 'pending' || !job.request) continue;
+
+        try {
+            if (job.phase === 'render' && hasSceneData(job.id)) {
+                jobStore.set(job.id, {
+                    status: 'awaiting_review',
+                    phase: 'review',
+                    progress: Math.max(job.progress, 70),
+                    message: 'Recovered assets. Final render has been re-queued.',
+                    error: undefined,
+                    cancelRequested: false,
+                });
+                void continueJobToRender(job.id).catch((error) => {
+                    markJobFailed(job.id, 'Unable to recover the render after application restart.', error, 'render');
+                });
+            } else {
+                queueGeneration(job.id);
+            }
+        } catch (error) {
+            markJobFailed(job.id, 'Unable to recover the job after application restart.', error, job.phase);
+        }
+    }
+}
+
+recoverPersistedJobs();

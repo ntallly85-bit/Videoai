@@ -17,6 +17,7 @@ const scriptField   = document.getElementById('script');
 const titleField    = document.getElementById('title');
 const scriptMetrics = document.getElementById('script-metrics');
 const narratorMode  = document.getElementById('narratorMode');
+const generateStartBtn = document.getElementById('generate-start-btn');
 
 const addMediaBtn    = document.getElementById('add-media-btn');
 const assetGallery   = document.getElementById('asset-gallery');

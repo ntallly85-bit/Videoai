@@ -231,18 +231,18 @@ export class JobStore {
             const interruptedAt = job.updatedAt || job.startTime;
             const message =
                 phase === 'render' && hasSceneData(job)
-                    ? 'Application restarted before rendering finished. Retry to continue.'
-                    : 'Application restarted before generation finished. Retry to continue.';
+                    ? 'Application restarted before rendering finished. Recovery queued.'
+                    : 'Application restarted before generation finished. Recovery queued.';
 
             this.jobs.set(id, {
                 ...job,
-                status: 'failed',
+                status: 'pending',
                 phase,
                 message,
-                error: 'Job interrupted by application restart.',
+                error: undefined,
                 errorDetails: `Job was last updated at ${new Date(interruptedAt).toISOString()} before the process exited.`,
                 cancelRequested: false,
-                endTime: now,
+                endTime: undefined,
                 updatedAt: now,
             });
             changed = true;

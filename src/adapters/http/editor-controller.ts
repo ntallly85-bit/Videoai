@@ -11,24 +11,17 @@
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
-import { resolveProjectPath } from '../../shared/runtime/paths';
-
-function workspaceRootFor(jobId: string): string {
-    return resolveProjectPath('workspace', 'jobs', jobId);
-}
-function outputFor(jobId: string): string {
-    return resolveProjectPath('output', jobId);
-}
+import { resolveJobStorage } from '../../infrastructure/persistence/job-storage-resolver';
 
 /** Critique a rendered MP4 (Director's Critique). */
 export const critiqueJob = async (req: Request, res: Response) => {
     const jobId = String(req.params.jobId);
+    const storage = resolveJobStorage(jobId);
     const mp4Path = (req.body as any)?.mp4Path as string | undefined;
-    const wsRoot = workspaceRootFor(jobId);
-    const planPath = path.join(wsRoot, 'plan.json');
+    const planPath = storage.planPath;
     let mp4 = mp4Path;
     if (!mp4 || !fs.existsSync(mp4)) {
-        const outDir = outputFor(jobId);
+        const outDir = storage.outputDir;
         if (fs.existsSync(outDir)) {
             const cands = fs.readdirSync(outDir).filter((f) => f.endsWith('.mp4') && !f.includes('scene_'));
             if (cands.length) mp4 = path.join(outDir, cands[0]);
@@ -58,7 +51,8 @@ export const reviseJobCtrl = async (req: Request, res: Response) => {
     let report;
     try {
         if (body.autoCritique) {
-            const outDir = outputFor(jobId);
+            const storage = resolveJobStorage(jobId);
+            const outDir = storage.outputDir;
             const cands = fs.existsSync(outDir)
                 ? fs.readdirSync(outDir).filter((f) => f.endsWith('.mp4') && !f.includes('scene_'))
                 : [];
@@ -67,7 +61,7 @@ export const reviseJobCtrl = async (req: Request, res: Response) => {
                 return;
             }
             const mp4 = path.join(outDir, cands[0]);
-            report = await critiqueAndRevise(jobId, mp4, path.join(workspaceRootFor(jobId), 'plan.json'), body.notes || 'auto-critique fixes');
+            report = await critiqueAndRevise(jobId, mp4, resolveJobStorage(jobId).planPath, body.notes || 'auto-critique fixes');
         } else {
             report = await reviseJob(jobId, body.notes || 'manual revision', body.hints ?? [], {
                 scope: body.scope,
@@ -120,8 +114,9 @@ export const restitchJob = async (req: Request, res: Response) => {
     const jobId = String(req.params.jobId);
     const body = req.body as any;
     const { restitchMaster } = await import('../../agentic/operations/restitch.js');
-    const wsRoot = workspaceRootFor(jobId);
-    const outDir = outputFor(jobId);
+    const storage = resolveJobStorage(jobId);
+    const wsRoot = storage.workspaceDir;
+    const outDir = storage.outputDir;
     const master = body.masterMp4 || (fs.existsSync(outDir)
         ? (fs.readdirSync(outDir).find((f) => f.endsWith('.mp4') && !f.includes('scene_')) || '')
         : '');
@@ -134,7 +129,7 @@ export const restitchJob = async (req: Request, res: Response) => {
         return;
     }
     const out = path.join(outDir, `${path.basename(master, '.mp4')}_r${body.sceneNumber}.mp4`);
-    const rep = await restitchMaster(master, body.sceneClip, path.join(wsRoot, 'plan.json'), body.sceneNumber, out);
+    const rep = await restitchMaster(master, body.sceneClip, storage.planPath, body.sceneNumber, out);
     if (!rep.ok) {
         res.status(500).json({ success: false, error: rep.detail });
         return;

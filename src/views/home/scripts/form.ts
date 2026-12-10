@@ -4,6 +4,13 @@ export function formLogic(): string {
 
 form?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (generateStartBtn?.disabled) return;
+    const originalStartText = generateStartBtn?.textContent || '';
+    if (generateStartBtn) {
+        generateStartBtn.disabled = true;
+        generateStartBtn.setAttribute('aria-busy', 'true');
+        generateStartBtn.textContent = 'Starting...';
+    }
     setMessage(status, 'Starting render...', false);
     const payload = {
         title: document.getElementById('title').value,
@@ -38,6 +45,12 @@ form?.addEventListener('submit', async (e) => {
         window.location.href = json.data.statusPageUrl;
     } catch (err) {
         setMessage(status, err instanceof Error ? err.message : 'Unable to start render.', false);
+    } finally {
+        if (generateStartBtn) {
+            generateStartBtn.disabled = false;
+            generateStartBtn.removeAttribute('aria-busy');
+            generateStartBtn.textContent = originalStartText;
+        }
     }
 });
 
