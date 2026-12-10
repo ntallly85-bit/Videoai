@@ -762,7 +762,9 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
 
         function scenePreviewUrl(scene) {
             const localPath = scene && scene.visual && scene.visual.localPath;
-            return localPath ? '/api/fs/view?path=' + encodeURIComponent(localPath) : '';
+            if (localPath) return '/api/fs/view?path=' + encodeURIComponent(localPath);
+            const remoteUrl = scene && scene.visual && scene.visual.url;
+            return remoteUrl && !String(remoteUrl).startsWith('local://') ? String(remoteUrl) : '';
         }
 
         function renderLivePreview(sceneList, data) {

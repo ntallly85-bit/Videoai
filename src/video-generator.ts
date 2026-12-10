@@ -327,6 +327,19 @@ export async function generateVideo(
         const visualsFound = visuals.filter((v) => v !== null).length;
         const step3Time = Date.now() - step3Start;
 
+        // Publish a partial manifest so the dashboard can preview visuals while
+        // voiceover generation and final scene assembly are still running.
+        const partialSceneData = {
+            scenes: parsed.scenes.map((scene, index) => ({
+                ...scene,
+                visual: visuals[index],
+            })),
+            totalDuration: parsed.scenes.reduce((total, scene) => total + (Number(scene.duration) || 0), 0),
+            partial: true,
+            updatedAt: new Date().toISOString(),
+        };
+        fs.writeFileSync(path.join(outputDir, 'scene-data.json'), JSON.stringify(partialSceneData, null, 2));
+
         // STEP 4: Generate Voiceovers
         const step4Start = Date.now();
         reportProgress('audio', 55, 'Generating voiceovers');
