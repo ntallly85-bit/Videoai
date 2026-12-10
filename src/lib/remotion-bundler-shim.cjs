@@ -11,8 +11,11 @@
 'use strict';
 
 const path = require('path');
+// postinstall replaces @remotion/bundler's main entry with this shim and keeps
+// the original beside it as `index.js.orig`. Loading `index.js` here would
+// recurse back into the shim and expose an empty module on desktop/Linux.
 const realBundler = path.join(
-  __dirname, '..', '..', 'node_modules', '@remotion', 'bundler', 'dist', 'index.js'
+  __dirname, '..', '..', 'node_modules', '@remotion', 'bundler', 'dist', 'index.js.orig'
 );
 const isAndroid =
   process.platform === 'android' ||
