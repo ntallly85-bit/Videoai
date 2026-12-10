@@ -84,6 +84,7 @@ router.post('/ai/ollama/discover', requireLocalAccess, validateRequest({ body: z
 router.get('/ai/director/settings', requireLocalAccess, DirectorController.getDirectorSettings);
 router.patch('/ai/director/settings', requireLocalAccess, validateRequest({ body: directorSettingsUpdateSchema }), DirectorController.updateDirectorSettings);
 router.post('/ai/director/preview', requireLocalAccess, validateRequest({ body: directorPreviewBodySchema }), asyncHandler(DirectorController.previewDirector));
+router.get('/ai/director/analytics', requireLocalAccess, DirectorController.getDirectorAnalytics);
 router.get('/setup/status', asyncHandler(SetupController.getStatus));
 router.get('/overview', requireLocalAccess, asyncHandler(DashboardController.getOverview));
 router.get('/device', requireLocalAccess, asyncHandler(DashboardController.getDevice));

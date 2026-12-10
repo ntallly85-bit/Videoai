@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { aiProviderService } from '../../services/ai-provider.service.js';
 import { directorSettingsService } from '../../services/director-settings.service.js';
 import { directorPreviewService } from '../../services/director-preview.service.js';
+import { directorAnalyticsService } from '../../services/director-analytics.service.js';
 
 function settingsPayload() {
     const runtime = directorSettingsService.resolve();
@@ -38,4 +39,10 @@ export const updateDirectorSettings = (req: Request, res: Response) => {
 export const previewDirector = async (req: Request, res: Response) => {
     const result = await directorPreviewService.preview(req.body);
     res.json({ success: true, data: result });
+};
+
+export const getDirectorAnalytics = (req: Request, res: Response) => {
+    const rawLimit = Number(req.query.limit ?? 20);
+    const limit = Number.isFinite(rawLimit) ? Math.round(rawLimit) : 20;
+    res.json({ success: true, data: directorAnalyticsService.report(limit) });
 };

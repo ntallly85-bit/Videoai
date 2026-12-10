@@ -13,6 +13,7 @@ import { motionSpecFromScene } from './motion-spec.js';
 import type { Plan } from '../types.js';
 import { aiProviderService } from '../../services/ai-provider.service.js';
 import { directorSettingsService } from '../../services/director-settings.service.js';
+import { directorAnalyticsService } from '../../services/director-analytics.service.js';
 
 export interface TimelineArtifacts {
     timeline: ReturnType<typeof compilePlanToTimeline>;
@@ -63,6 +64,9 @@ export async function buildTimelineArtifactsAsync(
     manifest: { assets: { durationSec?: number; localPath: string; audioPath?: string }[] } | null = null,
     opts: Parameters<typeof buildTimelineArtifacts>[2] = {},
 ): Promise<TimelineArtifacts | null> {
+    const startedAt = Date.now();
+    let directionStats = { received: 0, applied: 0, invalid: 0 };
+    let usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | undefined;
     try {
         const timeline = compilePlanToTimeline(plan, manifest, opts);
         const { pass, issues } = validateTimeline(timeline);
@@ -74,6 +78,7 @@ export async function buildTimelineArtifactsAsync(
         const beats = await directScenesAsync(texts, {
             hookFirst: settings.hookFirst,
             variablePacing: settings.variablePacing,
+            onDirectionStats: (stats) => { directionStats = { received: stats.received, applied: stats.applied, invalid: stats.invalid }; },
             llmDirection: runtime.mode === 'ai'
                 ? async (sceneTexts) => {
                     try {
@@ -82,6 +87,7 @@ export async function buildTimelineArtifactsAsync(
                             { role: 'system', content: `You are a video director. Return JSON only: {"scenes":[{"sceneIndex":0,"beat":"hook|build|payoff|bridge","shotSize":"wide|medium|closeup|extreme-closeup","cameraMove":"static|push-in|pull-out|pan-left|pan-right|kenburns|parallax","pacingSec":4,"reasoning":"short"}]}. Write reasoning in ${language}. Include one item per scene when possible.` },
                             { role: 'user', content: JSON.stringify({ language: settings.directionLanguage, scenes: sceneTexts.map((text, sceneIndex) => ({ sceneIndex, text })) }) },
                         ], runtime.provider.id);
+                        usage = response.usage;
                         const raw = response.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
                         const parsed = JSON.parse(raw) as { scenes?: unknown };
                         if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
@@ -97,6 +103,17 @@ export async function buildTimelineArtifactsAsync(
                 : undefined,
         });
         const motions = plan.scenes.map((s, i) => motionSpecFromScene(s as never, beats[i] as never, i));
+        directorAnalyticsService.record({
+            at: new Date().toISOString(), durationMs: Date.now() - startedAt,
+            mode: aiApplied ? 'ai' : 'heuristic',
+            providerId: runtime.mode === 'ai' ? runtime.provider.id : undefined,
+            providerName: runtime.mode === 'ai' ? runtime.provider.name : undefined,
+            model: runtime.mode === 'ai' ? runtime.provider.model : undefined,
+            sceneCount: plan.scenes.length, directionsReceived: directionStats.received,
+            directionsApplied: directionStats.applied, invalidDirections: directionStats.invalid,
+            fallback: runtime.mode === 'ai' && !aiApplied, error: aiApplied ? undefined : aiError,
+            promptTokens: usage?.promptTokens, completionTokens: usage?.completionTokens, totalTokens: usage?.totalTokens,
+        });
         return {
             timeline,
             valid: pass,
@@ -112,7 +129,13 @@ export async function buildTimelineArtifactsAsync(
                 at: new Date().toISOString(),
             },
         };
-    } catch {
+    } catch (error) {
+        directorAnalyticsService.record({
+            at: new Date().toISOString(), durationMs: Date.now() - startedAt, mode: 'heuristic',
+            sceneCount: plan.scenes.length, directionsReceived: directionStats.received,
+            directionsApplied: directionStats.applied, invalidDirections: directionStats.invalid,
+            fallback: true, error: error instanceof Error ? error.message : String(error),
+        });
         return buildTimelineArtifacts(plan, manifest, opts);
     }
 }

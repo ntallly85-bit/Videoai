@@ -47,7 +47,7 @@ function parseContent(provider: AiProviderRecord, json: any): string {
     return String(json?.choices?.[0]?.message?.content || '');
 }
 
-async function request(provider: AiProviderRecord, messages: ProviderChatMessage[], apiKey?: string): Promise<{ content: string; model: string }> {
+async function request(provider: AiProviderRecord, messages: ProviderChatMessage[], apiKey?: string): Promise<{ content: string; model: string; usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } }> {
     const url = endpoint(provider);
     const body = provider.kind === 'ollama'
         ? { model: provider.model, messages, stream: false }
@@ -61,7 +61,12 @@ async function request(provider: AiProviderRecord, messages: ProviderChatMessage
     const json = await response.json();
     const content = parseContent(provider, json);
     if (!content) throw new Error(`${provider.name} returned an empty response.`);
-    return { content, model: provider.model };
+    const usage = json?.usage ? {
+        promptTokens: Number.isFinite(Number(json.usage.prompt_tokens)) ? Number(json.usage.prompt_tokens) : undefined,
+        completionTokens: Number.isFinite(Number(json.usage.completion_tokens)) ? Number(json.usage.completion_tokens) : undefined,
+        totalTokens: Number.isFinite(Number(json.usage.total_tokens)) ? Number(json.usage.total_tokens) : undefined,
+    } : undefined;
+    return { content, model: provider.model, usage };
 }
 
 export class AiProviderService {
@@ -71,7 +76,7 @@ export class AiProviderService {
     update(id: string, patch: Parameters<typeof aiProviderRepository.update>[1]) { return aiProviderRepository.update(id, patch); }
     remove(id: string) { return aiProviderRepository.remove(id); }
 
-    async chat(messages: ProviderChatMessage[], providerId?: string): Promise<{ content: string; model: string; providerId: string }> {
+    async chat(messages: ProviderChatMessage[], providerId?: string): Promise<{ content: string; model: string; providerId: string; usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } }> {
         const provider = providerId ? aiProviderRepository.get(providerId) : this.selectProvider();
         if (!provider || !provider.enabled) throw new Error('No enabled default AI provider is configured.');
         const result = await request(provider, messages, provider.encryptedApiKey ? aiProviderRepository.secret(provider.id) : undefined);

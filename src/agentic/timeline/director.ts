@@ -30,6 +30,7 @@ export interface DirectorOpts {
     llmHook?: (texts: string[]) => Promise<number | null>;
     /** Optional structured LLM direction. Invalid or partial values are ignored per scene. */
     llmDirection?: (texts: string[]) => Promise<Partial<DirectorBeat>[]>;
+    onDirectionStats?: (stats: { received: number; applied: number; invalid: number }) => void;
 }
 
 const HOOK_RE =
@@ -135,11 +136,15 @@ export async function directScenesAsync(texts: string[], opts: DirectorOpts = {}
         }
     }
     if (opts.llmDirection) {
+        let received = 0;
+        let applied = 0;
+        let invalid = 0;
         try {
             const directions = await opts.llmDirection(texts);
+            received = directions.length;
             for (const direction of directions) {
                 const index = Number(direction.sceneIndex);
-                if (!Number.isInteger(index) || index < 0 || index >= beats.length) continue;
+                if (!Number.isInteger(index) || index < 0 || index >= beats.length) { invalid += 1; continue; }
                 const current = beats[index];
                 const next: DirectorBeat = {
                     ...current,
@@ -150,9 +155,13 @@ export async function directScenesAsync(texts: string[], opts: DirectorOpts = {}
                     reasoning: typeof direction.reasoning === 'string' && direction.reasoning.trim() ? `${current.reasoning} +llm:${direction.reasoning.trim().slice(0, 160)}` : current.reasoning,
                 };
                 beats[index] = next;
+                applied += 1;
             }
         } catch {
             /* heuristic stands */
+            invalid += 1;
+        } finally {
+            opts.onDirectionStats?.({ received, applied, invalid });
         }
     }
     return beats;
