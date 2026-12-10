@@ -3,12 +3,10 @@ export function utilityFunctions(): string {
 // ─── Utility Functions ─────────────────────────────────────────────────────────
 
 function setMessage(element, text, isSuccess) {
+    if (!element) return;
     element.hidden = false;
     element.textContent = text;
     element.classList.toggle('success', Boolean(isSuccess));
-    if (element.id === 'form-status' && form) {
-        window.scrollTo({ top: form.offsetTop - 20, behavior: 'smooth' });
-    }
 }
 
 function estimateWordCount(text) {
@@ -17,7 +15,7 @@ function estimateWordCount(text) {
 
 function estimateSceneCount(text) {
     const visualCount = (text.match(/\\[visual:/ig) || []).length;
-    const paragraphCount = text.split(/\\n+/).map((line) => line.trim()).filter(Boolean).length;
+    const paragraphCount = text.split(/\\n+/).map(function (line) { return line.trim(); }).filter(Boolean).length;
     return Math.max(visualCount, Math.min(Math.max(paragraphCount, 1), 12));
 }
 
@@ -27,14 +25,20 @@ function estimateDurationSeconds(text) {
 }
 
 function updateScriptMetrics() {
-    const text = scriptField.value || '';
+    const field = document.getElementById('script');
+    const metrics = document.getElementById('script-metrics');
+    if (!field || !metrics) return;
+    const text = field.value || '';
     const words = estimateWordCount(text);
     const scenes = estimateSceneCount(text);
     const seconds = estimateDurationSeconds(text);
-    scriptMetrics.innerHTML =
-        '<span class="helper-badge">' + words + ' words</span>' +
-        '<span class="helper-badge">~' + scenes + ' scenes</span>' +
-        '<span class="helper-badge">~' + seconds + ' sec est.</span>';
+    const format = function (value) { return Number(value).toLocaleString('ar-EG'); };
+    metrics.innerHTML =
+        '<span class="helper-badge">' + format(words) + ' كلمة</span>' +
+        '<span class="metric-dot">·</span>' +
+        '<span class="helper-badge">~' + format(scenes) + ' مشهد</span>' +
+        '<span class="metric-dot">·</span>' +
+        '<span class="helper-badge">~' + format(seconds) + ' ثانية</span>';
 }
 `;
 }

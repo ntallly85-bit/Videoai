@@ -6,9 +6,9 @@ export function librarySection(cards: string): string {
     <section id="recent-videos" class="panel">
         <div class="panel-head">
             <div>
-                <span class="eyebrow">Library</span>
-                <h2>Completed archives</h2>
-                <p class="muted">All your history is saved here automatically.</p>
+                <span class="eyebrow">المكتبة</span>
+                <h2>أرشيف الفيديوهات</h2>
+                <p class="muted">يُحفظ كل فيديو مكتمل هنا تلقائيًا.</p>
             </div>
         </div>
         <div class="cards">${cards}</div>

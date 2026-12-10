@@ -26,9 +26,11 @@ export interface HtmlOptions {
     canonical?: string;
     cspNonce?: string;
     description?: string;
+    dir?: 'ltr' | 'rtl';
     imageUrl?: string | null;
     jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
     keywords?: string;
+    lang?: string;
     ogType?: string;
     robots?: string;
 }

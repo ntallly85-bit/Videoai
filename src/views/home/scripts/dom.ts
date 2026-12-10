@@ -18,6 +18,13 @@ const titleField    = document.getElementById('title');
 const scriptMetrics = document.getElementById('script-metrics');
 const narratorMode  = document.getElementById('narratorMode');
 const generateStartBtn = document.getElementById('generate-start-btn');
+const generateBtnLabel = document.getElementById('generate-btn-label');
+
+const errorModal     = document.getElementById('generate-error-modal');
+const errorTitle     = document.getElementById('generate-error-title');
+const errorMessage   = document.getElementById('generate-error-message');
+const errorRetryBtn  = document.getElementById('generate-retry-btn');
+const errorCloseBtn  = document.getElementById('generate-error-close');
 
 const addMediaBtn    = document.getElementById('add-media-btn');
 const assetGallery   = document.getElementById('asset-gallery');
