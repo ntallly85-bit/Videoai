@@ -22,7 +22,9 @@ import { motionSpecFromScene, toXfade, easeAt, gradeToEq, toRemotionProps } from
 import { critiqueVision, visionPass } from './critique-vision.js';
 import { planRestitch, rerenderRanges } from './restitch-partial.js';
 import { resolveProxyDims, segmentKey, proxyFfmpegArgs, finalFfmpegArgs } from './proxy.js';
-import { buildTimelineArtifacts } from './integrate.js';
+import { buildTimelineArtifacts, buildTimelineArtifactsAsync } from './integrate.js';
+import { directorSettingsService } from '../../services/director-settings.service.js';
+import { aiProviderService } from '../../services/ai-provider.service.js';
 
 const plan = {
     jobId: 'test_job',
@@ -183,5 +185,66 @@ describe('critique-vision + restitch + proxy + integrate', () => {
         assert.ok(proxyFfmpegArgs().length > 0 && finalFfmpegArgs().length > 0);
         const art = buildTimelineArtifacts(plan as never, null, {});
         assert.ok(art && art.timeline.tracks.length === 6 && art.beats.length === 3 && art.motions.length === 3);
+    });
+
+    it('applies structured AI direction through the configured provider', async () => {
+        const originalResolve = directorSettingsService.resolve;
+        const originalChat = aiProviderService.chat;
+        directorSettingsService.resolve = () =>
+            ({
+                mode: 'ai',
+                settings: {
+                    enabled: true,
+                    providerId: 'ai_test',
+                    hookFirst: true,
+                    variablePacing: true,
+                    directionLanguage: 'ar',
+                    updatedAt: new Date().toISOString(),
+                },
+                provider: { id: 'ai_test', name: 'Fake', model: 'fake-model', enabled: true },
+            }) as never;
+        aiProviderService.chat = (async () => ({
+            content: JSON.stringify({
+                scenes: [{ sceneIndex: 0, shotSize: 'closeup', cameraMove: 'push-in', pacingSec: 6, reasoning: 'اختبار' }],
+            }),
+            model: 'fake-model',
+            providerId: 'ai_test',
+        })) as typeof aiProviderService.chat;
+        try {
+            const art = await buildTimelineArtifactsAsync(plan as never, null, {});
+            assert.equal(art?.director?.mode, 'ai');
+            assert.equal(art?.director?.providerName, 'Fake');
+            assert.equal(art?.beats[0].shotSize, 'closeup');
+            assert.equal(art?.beats[0].pacingSec, 6);
+        } finally {
+            directorSettingsService.resolve = originalResolve;
+            aiProviderService.chat = originalChat;
+        }
+    });
+
+    it('keeps deterministic artifacts when AI direction is disabled', async () => {
+        const originalResolve = directorSettingsService.resolve;
+        directorSettingsService.resolve = () =>
+            ({
+                mode: 'heuristic',
+                settings: {
+                    enabled: false,
+                    providerId: null,
+                    hookFirst: true,
+                    variablePacing: true,
+                    directionLanguage: 'ar',
+                    updatedAt: new Date().toISOString(),
+                },
+                provider: null,
+                reason: 'AI direction is disabled.',
+            }) as never;
+        try {
+            const art = await buildTimelineArtifactsAsync(plan as never, null, {});
+            assert.equal(art?.director?.mode, 'heuristic');
+            assert.equal(art?.beats.length, 3);
+            assert.ok(art?.timeline.tracks.length === 6);
+        } finally {
+            directorSettingsService.resolve = originalResolve;
+        }
     });
 });

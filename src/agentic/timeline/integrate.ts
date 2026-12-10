@@ -12,6 +12,7 @@ import { directScenes, directScenesAsync } from './director.js';
 import { motionSpecFromScene } from './motion-spec.js';
 import type { Plan } from '../types.js';
 import { aiProviderService } from '../../services/ai-provider.service.js';
+import { directorSettingsService } from '../../services/director-settings.service.js';
 
 export interface TimelineArtifacts {
     timeline: ReturnType<typeof compilePlanToTimeline>;
@@ -19,6 +20,14 @@ export interface TimelineArtifacts {
     issues: string[];
     beats: ReturnType<typeof directScenes>;
     motions: ReturnType<typeof motionSpecFromScene>[];
+    director?: {
+        mode: 'ai' | 'heuristic';
+        providerId?: string;
+        providerName?: string;
+        model?: string;
+        reason?: string;
+        at: string;
+    };
 }
 
 /** Build timeline + director + motion artifacts from a Plan. Pure, never throws. */
@@ -56,23 +65,50 @@ export async function buildTimelineArtifactsAsync(
         const timeline = compilePlanToTimeline(plan, manifest, opts);
         const { pass, issues } = validateTimeline(timeline);
         const texts = plan.scenes.map((s) => s.voiceoverText ?? '');
+        const runtime = directorSettingsService.resolve();
+        let aiApplied = false;
+        let aiError: string | undefined;
         const beats = await directScenesAsync(texts, {
-            hookFirst: true,
-            variablePacing: true,
-            llmDirection: async (sceneTexts) => {
-                let provider;
-                try { provider = aiProviderService.selectProvider(); } catch { return []; }
-                const response = await aiProviderService.chat([
-                    { role: 'system', content: 'You are a video director. Return JSON only: {"scenes":[{"sceneIndex":0,"beat":"hook|build|payoff|bridge","shotSize":"wide|medium|closeup|extreme-closeup","cameraMove":"static|push-in|pull-out|pan-left|pan-right|kenburns|parallax","pacingSec":4,"reasoning":"short"}]}. Include one item per scene when possible.' },
-                    { role: 'user', content: JSON.stringify({ language: 'ar', scenes: sceneTexts.map((text, sceneIndex) => ({ sceneIndex, text })) }) },
-                ], provider.id);
-                const raw = response.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-                const parsed = JSON.parse(raw) as { scenes?: unknown };
-                return Array.isArray(parsed.scenes) ? parsed.scenes as Partial<ReturnType<typeof directScenes>[number]>[] : [];
-            },
+            hookFirst: runtime.settings.hookFirst,
+            variablePacing: runtime.settings.variablePacing,
+            llmDirection: runtime.mode === 'ai'
+                ? async (sceneTexts) => {
+                    try {
+                        const language = runtime.settings.directionLanguage === 'en' ? 'English' : 'Arabic';
+                        const response = await aiProviderService.chat([
+                            { role: 'system', content: `You are a video director. Return JSON only: {"scenes":[{"sceneIndex":0,"beat":"hook|build|payoff|bridge","shotSize":"wide|medium|closeup|extreme-closeup","cameraMove":"static|push-in|pull-out|pan-left|pan-right|kenburns|parallax","pacingSec":4,"reasoning":"short"}]}. Write reasoning in ${language}. Include one item per scene when possible.` },
+                            { role: 'user', content: JSON.stringify({ language: runtime.settings.directionLanguage, scenes: sceneTexts.map((text, sceneIndex) => ({ sceneIndex, text })) }) },
+                        ], runtime.provider.id);
+                        const raw = response.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+                        const parsed = JSON.parse(raw) as { scenes?: unknown };
+                        if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
+                            throw new Error('The AI director returned no scene directions.');
+                        }
+                        aiApplied = true;
+                        return parsed.scenes as Partial<ReturnType<typeof directScenes>[number]>[];
+                    } catch (error) {
+                        aiError = error instanceof Error ? error.message : String(error);
+                        throw error;
+                    }
+                }
+                : undefined,
         });
         const motions = plan.scenes.map((s, i) => motionSpecFromScene(s as never, beats[i] as never, i));
-        return { timeline, valid: pass, issues, beats, motions };
+        return {
+            timeline,
+            valid: pass,
+            issues,
+            beats,
+            motions,
+            director: {
+                mode: aiApplied ? 'ai' : 'heuristic',
+                providerId: runtime.mode === 'ai' ? runtime.provider.id : undefined,
+                providerName: runtime.mode === 'ai' ? runtime.provider.name : undefined,
+                model: runtime.mode === 'ai' ? runtime.provider.model : undefined,
+                reason: aiApplied ? undefined : runtime.mode === 'heuristic' ? runtime.reason : aiError,
+                at: new Date().toISOString(),
+            },
+        };
     } catch {
         return buildTimelineArtifacts(plan, manifest, opts);
     }
@@ -90,6 +126,7 @@ export function persistTimelineArtifacts(workspaceRoot: string, artifacts: Timel
                 {
                     beats: artifacts.beats,
                     motions: artifacts.motions,
+                    director: artifacts.director,
                     valid: artifacts.valid,
                     issues: artifacts.issues,
                 },

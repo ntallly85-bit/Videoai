@@ -219,6 +219,8 @@ test('api-routes registers all expected routes', async () => {
         { method: 'POST', path: '/ai/providers/:id/test' },
         { method: 'GET', path: '/ai/providers/:id/models' },
         { method: 'POST', path: '/ai/ollama/discover' },
+        { method: 'GET', path: '/ai/director/settings' },
+        { method: 'PATCH', path: '/ai/director/settings' },
         { method: 'POST', path: '/video-download/process' },
         { method: 'POST', path: '/social-download/process' },
         { method: 'GET', path: '/free-video/sources' },

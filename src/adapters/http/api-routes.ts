@@ -6,6 +6,7 @@ import { requireLocalAccess } from '../../middleware/local-only';
 import { createMemoryRateLimiter } from '../../middleware/rate-limit';
 import * as AiController from './ai-controller';
 import * as AiProvidersController from './ai-providers-controller';
+import * as DirectorController from './director-controller';
 import * as FilesController from './files-controller';
 import * as JobsController from './jobs-controller';
 import * as ScenesController from './scenes-controller';
@@ -24,6 +25,7 @@ import {
     generateScriptBodySchema,
     aiProviderBodySchema,
     aiProviderUpdateSchema,
+    directorSettingsUpdateSchema,
     jobIdParamsSchema,
     listJobsQuerySchema,
     catalogIdParamsSchema,
@@ -78,6 +80,8 @@ router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params:
 router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));
 router.get('/ai/providers/:id/models', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.listModels));
 router.post('/ai/ollama/discover', requireLocalAccess, validateRequest({ body: z.object({ baseUrl: z.string().trim().url().max(500).optional() }).strict() }), asyncHandler(AiProvidersController.discoverOllama));
+router.get('/ai/director/settings', requireLocalAccess, DirectorController.getDirectorSettings);
+router.patch('/ai/director/settings', requireLocalAccess, validateRequest({ body: directorSettingsUpdateSchema }), DirectorController.updateDirectorSettings);
 router.get('/setup/status', asyncHandler(SetupController.getStatus));
 router.get('/overview', requireLocalAccess, asyncHandler(DashboardController.getOverview));
 router.get('/device', requireLocalAccess, asyncHandler(DashboardController.getDevice));

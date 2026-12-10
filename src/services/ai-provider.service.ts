@@ -87,19 +87,39 @@ export class AiProviderService {
 
     async discoverOllama(baseUrl = process.env.OLLAMA_URL || process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434') {
         const normalized = normalizeBaseUrl(baseUrl);
-        const response = await fetch(`${normalized}/api/tags`);
-        if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
-        const json = await response.json();
-        const models = Array.isArray(json?.models) ? json.models.map((m: any) => String(m.name || '')).filter(Boolean) : [];
         const existing = this.list().find((provider) => provider.kind === 'ollama' && provider.baseUrl.replace(/\/$/, '') === normalized);
+        let json: any;
+        try {
+            const response = await fetch(`${normalized}/api/tags`);
+            if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
+            json = await response.json();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (existing) {
+                this.update(existing.id, { status: 'failed', lastError: message.slice(0, 500), lastTestAt: new Date().toISOString() });
+            }
+            throw error;
+        }
+        const models = Array.isArray(json?.models) ? json.models.map((m: any) => String(m.name || '')).filter(Boolean) : [];
+        if (models.length === 0) {
+            return { reachable: true, baseUrl: normalized, models, provider: existing ?? null };
+        }
         const selectedModel = models.includes(process.env.OLLAMA_SCRIPT_MODEL || '')
             ? process.env.OLLAMA_SCRIPT_MODEL!
             : models.includes('qwen2.5:0.5b') ? 'qwen2.5:0.5b' : models[0] || 'qwen2.5:0.5b';
         const provider = existing
             ? this.update(existing.id, { model: selectedModel, models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined })
-            : this.create({ name: 'Ollama (Local)', kind: 'ollama', baseUrl: normalized, model: selectedModel, enabled: true, isDefault: false });
+            : this.create({ name: this.uniqueOllamaName(), kind: 'ollama', baseUrl: normalized, model: selectedModel, enabled: true, isDefault: false });
         const created = !existing ? this.list().find((item) => item.id === provider.id) : undefined;
         return { reachable: true, baseUrl: normalized, models, provider: created ? this.update(created.id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined }) : provider };
+    }
+
+    private uniqueOllamaName(): string {
+        const names = new Set(this.list().map((provider) => provider.name));
+        if (!names.has('Ollama (Local)')) return 'Ollama (Local)';
+        let index = 2;
+        while (names.has(`Ollama (Local ${index})`)) index += 1;
+        return `Ollama (Local ${index})`;
     }
 
     async test(id: string): Promise<{ ok: boolean; model: string; error?: string }> {

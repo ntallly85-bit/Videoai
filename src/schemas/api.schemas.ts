@@ -180,6 +180,16 @@ export const aiProviderBodySchema = z
 
 export const aiProviderUpdateSchema = aiProviderBodySchema.partial().strict();
 
+export const directorSettingsUpdateSchema = z
+    .object({
+        enabled: z.boolean().optional(),
+        providerId: z.string().trim().max(200).nullable().optional(),
+        hookFirst: z.boolean().optional(),
+        variablePacing: z.boolean().optional(),
+        directionLanguage: z.enum(['ar', 'en']).optional(),
+    })
+    .strict();
+
 // ─── Editor operations (Gap I: drive the assistant from HTTP/UI) ───
 
 export const critiqueBodySchema = z
