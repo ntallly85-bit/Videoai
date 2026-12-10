@@ -5,6 +5,7 @@ import type { PipelineResult } from '../agentic/types.js';
 import type { AgenticWorkspace } from '../agentic/management/workspace.js';
 import { resolveProjectPath, resolvePublicFilePath, resolveWorkspacePath } from '../shared/runtime/paths.js';
 import type { RenderContext, Renderer } from './index.js';
+import { ffmpegPath } from '../lib/ffmpeg.js';
 
 type LegacyScene = {
     sceneNumber?: number;
@@ -70,7 +71,7 @@ export class FfmpegRenderer implements Renderer {
     readonly kind = 'ffmpeg' as const;
 
     canRun(): boolean {
-        return true;
+        try { ffmpegPath(); return true; } catch { return false; }
     }
 
     async render(context: RenderContext): Promise<string> {

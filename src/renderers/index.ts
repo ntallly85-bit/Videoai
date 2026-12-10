@@ -35,9 +35,13 @@ export function resolveRendererKind(): RendererKind {
 export async function renderJobVideo(context: RenderContext): Promise<string | void> {
     if (resolveRendererKind() === 'ffmpeg') {
         const { FfmpegRenderer } = await import('./ffmpeg-renderer.js');
-        return new FfmpegRenderer().render(context);
+        const renderer = new FfmpegRenderer();
+        if (!await renderer.canRun()) throw new Error('FFmpeg renderer is unavailable. Install ffmpeg or set FFMPEG_BIN.');
+        return renderer.render(context);
     }
 
     const { RemotionRenderer } = await import('./remotion-renderer.js');
-    return new RemotionRenderer().render(context);
+    const renderer = new RemotionRenderer();
+    if (!await renderer.canRun()) throw new Error('Remotion renderer is unavailable on this platform.');
+    return renderer.render(context);
 }
