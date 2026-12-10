@@ -9,6 +9,7 @@ import {
     StoredJobRequest,
 } from '../../shared/contracts/job.contract';
 import { resolveProjectPath, resolveWorkspacePath } from '../../shared/runtime/paths';
+import { jobProgressBus } from './job-progress-bus';
 
 const JOBS_FILE = resolveWorkspacePath('cache', 'jobs.json');
 
@@ -274,6 +275,7 @@ export class JobStore {
 
         this.jobs.set(id, updated);
         this.save();
+        jobProgressBus.publish(updated);
         return updated;
     }
 

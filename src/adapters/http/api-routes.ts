@@ -66,6 +66,11 @@ router.post(
 router.get('/jobs', asyncHandler(JobsController.listJobs));
 router.get('/jobs/:jobId', validateRequest({ params: jobIdParamsSchema }), asyncHandler(JobsController.getJobStatus));
 router.get(
+    '/jobs/:jobId/events',
+    validateRequest({ params: jobIdParamsSchema }),
+    JobsController.streamJobEvents,
+);
+router.get(
     '/jobs/:jobId/scenes',
     validateRequest({ params: jobIdParamsSchema }),
     asyncHandler(ScenesController.getJobScenes),

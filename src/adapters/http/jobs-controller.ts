@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { pipelineAppService } from '../../application/pipeline-app.service';
 import { mediaAppService } from '../../application/media-app.service';
 import { jobStore } from '../../infrastructure/persistence/job-store';
+import { jobProgressBus, type JobProgressEvent } from '../../infrastructure/persistence/job-progress-bus';
 import { getRequestLogger } from '../../middleware/request-context';
 import { PipelineJobRequest } from '../../shared/contracts/job.contract';
 import { getJobOrThrow } from './api-helpers';
@@ -17,6 +18,41 @@ export const listJobs = (req: Request, res: Response) => {
         .sort((left, right) => right.updatedAt - left.updatedAt)
         .map((job) => mediaAppService.buildJobResponse(job, req));
     res.json({ success: true, data: jobs });
+};
+
+export const streamJobEvents = (req: Request, res: Response) => {
+    const jobId = String(req.params.jobId);
+    const job = jobStore.get(jobId);
+    if (!job) {
+        res.status(404).json({ success: false, error: 'Job not found.' });
+        return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (event: JobProgressEvent) => {
+        res.write(`event: job-progress\ndata: ${JSON.stringify(event)}\n\n`);
+    };
+    writeEvent({
+        jobId: job.id,
+        status: job.status,
+        phase: job.phase,
+        progress: job.progress,
+        message: job.message,
+        timestamp: new Date(job.updatedAt || Date.now()).toISOString(),
+    });
+
+    const unsubscribe = jobProgressBus.subscribe(jobId, writeEvent);
+    const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15_000);
+    req.on('close', () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+    });
 };
 
 export const confirmJobRender = async (req: Request, res: Response) => {
