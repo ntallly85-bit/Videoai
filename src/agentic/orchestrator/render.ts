@@ -15,6 +15,7 @@ import { buildPaletteFilter, resolveCaptionFont, needsComplexScriptShaping, reso
 import type { PipelineResult } from './types.js';
 import { AGENTIC_OUTPUT_DIR } from '../management/workspace.js';
 import { logInfo, logWarn, logError } from '../../shared/logging/runtime-logging.js';
+import { ffmpegPath } from '../../lib/ffmpeg.js';
 
 /* eslint-disable no-control-regex -- intentional: the \x00-\x1F\x7F char-class
    strips control characters from logged ffmpeg args (log-injection defense,
@@ -403,7 +404,7 @@ export async function renderAgenticSlideshow(
         gpu?: boolean;
     } = {},
 ): Promise<string> {
-    const ffmpeg: string = require('ffmpeg-static');
+    const ffmpeg: string = ffmpegPath();
     const { execFile, spawn } = require('child_process');
 
     const FONT_FILE = (() => {
@@ -893,7 +894,7 @@ else vfArgs.push(`${videoMap}null[vig]`);
                     if (!fs.existsSync(ph)) {
                         try {
                             const { execFileSync } = require('child_process');
-                            const ff: string = require('ffmpeg-static');
+                            const ff: string = ffmpegPath();
                             // Bright warm gradient (NOT solid navy): a dark flat
                             // color collapses to near-black after the cinematic
                             // grade (eq contrast 1.12, brightness -0.03) + vignette,

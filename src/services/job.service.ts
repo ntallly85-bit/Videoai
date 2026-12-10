@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { generateVideo } from '../video-generator';
-import { renderVideo } from '../render';
+import { renderJobVideo } from '../renderers';
 import { JobPhase, JobRequestOptions, JobStatus } from '../shared/contracts/job.contract';
 import { resolveProjectPath } from '../shared/runtime/paths';
 import { jobStore } from '../infrastructure/persistence/job-store';
@@ -280,7 +280,9 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
     });
 
     const opts = getStoredRequest(jobId).options ?? {};
-    await renderVideo(outputDir, {
+    await renderJobVideo({
+        outputDir,
+        options: opts,
         shouldCancel: () => isCancelRequested(jobId),
         exportCaptions: opts.exportCaptions,
         captionCueMode: opts.captionMode === 'word' ? 'word' : 'sentence',
