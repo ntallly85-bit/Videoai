@@ -329,7 +329,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         <div><strong>سجل الأحداث</strong><div id="job-event-log" class="job-event-log" aria-live="polite"><p>في انتظار أول تحديث من الخادم...</p></div></div>
         <div class="job-detail-grid">
             <div><strong>تقدم المشاهد</strong><div id="scene-progress-list" class="scene-progress-list"><div class="muted">ستظهر المشاهد عند بدء تجهيزها.</div></div></div>
-            <div><strong>الملفات والناتج</strong><div id="job-artifact-list" class="job-artifact-list"><div class="muted">لم ينتج ملف بعد.</div></div></div>
+            <div><strong>الملفات والناتج</strong><div id="job-artifact-list" class="job-artifact-list"><div class="muted">لم ينتج ملف بعد.</div></div><div id="job-quality" class="muted" style="margin-top:10px">الفحص النهائي سيظهر بعد الرندر.</div></div>
         </div>
     </section>
 
@@ -388,6 +388,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         let draggedIdx = -1;
         let currentJob = null;
         let lastSceneFetchAt = 0;
+        let lastQualityFetchAt = 0;
         const audioPlayer = new Audio();
         let lastSceneHash = '';
 
@@ -578,6 +579,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             currentJob = data;
             setStatusMessage(currentJob);
             renderJobArtifacts(currentJob);
+            if (currentJob.status === 'completed' || currentJob.stage === 'verification') loadJobQuality();
             updateEditorState(currentJob);
             refreshActions(currentJob);
             if (currentJob.status === 'processing' || currentJob.status === 'awaiting_review' || currentJob.status === 'completed') {
@@ -744,6 +746,21 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             container.innerHTML = paths.slice(0, 8).map(function (file, index) {
                 return '<div class="job-artifact"><span>' + (index === 0 && artifacts.outputPath ? 'الناتج النهائي' : 'ملف مرحلة') + '</span><code>' + escapeHtml(String(file)) + '</code></div>';
             }).join('');
+        }
+
+        async function loadJobQuality() {
+            if (Date.now() - lastQualityFetchAt < 2000) return;
+            lastQualityFetchAt = Date.now();
+            const element = document.getElementById('job-quality');
+            if (!element) return;
+            try {
+                const json = await requestJson('/api/jobs/' + jobId + '/quality');
+                const quality = json.data || {};
+                element.textContent = quality.valid ? '✓ فحص الملف ناجح — ' + (quality.width || '?') + '×' + (quality.height || '?') + '، ' + Number(quality.durationSec || 0).toFixed(1) + ' ثانية' : '✕ فشل فحص الملف: ' + (quality.reason || 'ملف غير صالح');
+                element.style.color = quality.valid ? 'var(--success)' : 'var(--error)';
+            } catch (error) {
+                element.textContent = 'لم يكتمل فحص الجودة بعد.';
+            }
         }
 
         document.getElementById('confirm-render').addEventListener('click', async () => {
