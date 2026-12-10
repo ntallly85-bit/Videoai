@@ -51,6 +51,7 @@ function updateFieldStatus(id, saved) {
 // ─── Setup Status Board ─────────────────────────────────────────────────────────
 
 function renderSetupStatus(data) {
+    if (!setupReadiness) return;
     const items = [
         ['Pexels API', data.hasPexelsKey, 'Needed for the strongest video search'],
         ['Voice engine', data.voiceGenerationReady, data.voiceEngineMessage || 'Needed for narration'],
@@ -81,7 +82,7 @@ async function loadSetupStatus() {
 
 // ─── Setup Form Submission ──────────────────────────────────────────────────────
 
-setupForm.addEventListener('submit', async (e) => {
+setupForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const payload = {};
     ['pexels', 'pixabay', 'gemini'].forEach(id => {

@@ -2,14 +2,52 @@ import { VideoRecord, SetupStatus } from '../../types/server.types';
 import { LOCALE_TO_LANGUAGE_NAME } from '../../constants/config';
 import { escapeHtml } from '../layout.view';
 
+const ARABIC_LANGUAGE_NAMES: Record<string, string> = {
+    arabic: 'العربية',
+    english: 'الإنجليزية',
+    french: 'الفرنسية',
+    german: 'الألمانية',
+    spanish: 'الإسبانية',
+    italian: 'الإيطالية',
+    turkish: 'التركية',
+    hindi: 'الهندية',
+    urdu: 'الأردية',
+    chinese: 'الصينية',
+    japanese: 'اليابانية',
+    korean: 'الكورية',
+    russian: 'الروسية',
+    portuguese: 'البرتغالية',
+    dutch: 'الهولندية',
+    polish: 'البولندية',
+    swedish: 'السويدية',
+    danish: 'الدنماركية',
+    norwegian: 'النرويجية',
+    finnish: 'الفنلندية',
+    greek: 'اليونانية',
+    czech: 'التشيكية',
+    romanian: 'الرومانية',
+    hungarian: 'المجرية',
+    ukrainian: 'الأوكرانية',
+    indonesian: 'الإندونيسية',
+    malay: 'الماليزية',
+    thai: 'التايلاندية',
+    vietnamese: 'الفيتنامية',
+    hebrew: 'العبرية',
+    persian: 'الفارسية',
+};
+
+function orientationLabel(orientation: string): string {
+    return orientation === 'landscape' ? 'أفقي' : 'عمودي';
+}
+
 // ─── Helper: Build video library cards ─────────────────────────────────────────
 
 export function buildVideoCards(videos: VideoRecord[]): string {
     if (videos.length === 0) {
         return `
             <div class="empty-state">
-                <h3>No completed videos yet</h3>
-                <p class="muted">Your finished videos will appear here automatically after the first render.</p>
+                <h3>لا توجد فيديوهات مكتملة بعد</h3>
+                <p class="muted">ستظهر فيديوهاتك المكتملة هنا تلقائيًا بعد أول عملية رندر.</p>
             </div>`;
     }
 
@@ -20,10 +58,10 @@ export function buildVideoCards(videos: VideoRecord[]): string {
             <div class="thumb"${video.thumbnailUrl ? ` style="background-image:url('${video.thumbnailUrl}')"` : ''}></div>
             <div class="card-body">
                 <h3>${escapeHtml(video.title)}</h3>
-                <p class="muted">${escapeHtml(video.orientation)} - ${video.fileSizeMB} MB</p>
+                <p class="muted">${orientationLabel(video.orientation)} - ${video.fileSizeMB} ميجابايت</p>
                 <div class="row">
-                    ${video.durationSeconds ? `<span class="pill">${Math.round(video.durationSeconds)} sec</span>` : ''}
-                    <span class="pill">${escapeHtml(new Date(video.createdAt).toLocaleString())}</span>
+                    ${video.durationSeconds ? `<span class="pill">${Math.round(video.durationSeconds)} ثانية</span>` : ''}
+                    <span class="pill">${escapeHtml(new Date(video.createdAt).toLocaleString('ar-EG'))}</span>
                 </div>
             </div>
         </a>`,
@@ -63,9 +101,9 @@ export function buildRecentCards(videos: VideoRecord[]): string {
 // ─── Helper: Build select options ──────────────────────────────────────────────
 
 export function buildMusicOptions(musicFiles: string[]): string {
-    const options = ['<option value="">No music</option>'];
+    const options = ['<option value="">بدون موسيقى</option>'];
     if (musicFiles.length === 0) {
-        options.push('<option value="" disabled>No music found in input/bgm</option>');
+        options.push('<option value="" disabled>لا توجد ملفات موسيقى في input/bgm</option>');
         return options.join('');
     }
     musicFiles.forEach((file) => {
@@ -75,9 +113,9 @@ export function buildMusicOptions(musicFiles: string[]): string {
 }
 
 export function buildVoiceOptions(voiceFiles: string[]): string {
-    const options = ['<option value="">Select an audio file</option>'];
+    const options = ['<option value="">اختر ملفًا صوتيًا</option>'];
     if (voiceFiles.length === 0) {
-        options.push('<option value="" disabled>No recordings found in input/voice</option>');
+        options.push('<option value="" disabled>لا توجد تسجيلات في input/voice</option>');
         return options.join('');
     }
     voiceFiles.forEach((file) => {
@@ -89,7 +127,7 @@ export function buildVoiceOptions(voiceFiles: string[]): string {
 export function buildLanguageOptions(voicesList: Record<string, { male: string[]; female: string[] }>): string {
     return Object.keys(voicesList)
         .map((lang) => {
-            const langName = LOCALE_TO_LANGUAGE_NAME[lang] || lang.charAt(0).toUpperCase() + lang.slice(1);
+            const langName = ARABIC_LANGUAGE_NAMES[lang] || LOCALE_TO_LANGUAGE_NAME[lang] || lang.charAt(0).toUpperCase() + lang.slice(1);
             return `<option value="${lang}">${langName}</option>`;
         })
         .join('');

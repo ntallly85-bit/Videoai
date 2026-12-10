@@ -54,6 +54,9 @@ export function serializeJsonLd(
 export function layout(title: string, body: string, options: HtmlOptions = {}, script = ''): string {
     const description = options.description || DEFAULT_SITE_DESCRIPTION;
     const keywords = options.keywords || DEFAULT_SITE_KEYWORDS;
+    const lang = options.lang || 'en';
+    const dir = options.dir || 'ltr';
+    const ogLocale = lang === 'ar' ? 'ar_AR' : 'en_US';
     const robots = options.robots || 'index,follow,max-image-preview:large';
     const ogType = options.ogType || 'website';
     const canonical = options.canonical ? `<link rel="canonical" href="${escapeHtml(options.canonical)}">` : '';
@@ -66,19 +69,20 @@ export function layout(title: string, body: string, options: HtmlOptions = {}, s
     const nonceAttribute = options.cspNonce ? ` nonce="${escapeHtml(options.cspNonce)}"` : '';
 
     return `<!doctype html>
-<html lang="en">
+<html lang="${escapeHtml(lang)}" dir="${escapeHtml(dir)}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${escapeHtml(title)}</title>
     <link rel="icon" type="image/png" href="/logo.png">
     <link rel="manifest" href="/manifest.json">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="AVG">
-    <meta property="og:locale" content="en_US">
+    <meta name="apple-mobile-web-app-title" content="VideoAI">
+    <meta property="og:locale" content="${ogLocale}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Outfit:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"${nonceAttribute}></script>
 
     <!-- SEO Meta -->
@@ -280,6 +284,7 @@ body::before {
     transition: color 0.15s ease;
 }
 .nav-link:hover { color: var(--brand-strong); }
+.nav-optional { display: inline-flex; }
 
 .nav-badge {
     background: var(--brand-soft);
@@ -288,7 +293,7 @@ body::before {
     border-radius: 999px;
     font-size: 0.7rem;
     font-weight: 700;
-    margin-left: 8px;
+    margin-inline-start: 8px;
     border: 1px solid rgba(79, 70, 229, 0.2);
 }
 
@@ -302,6 +307,8 @@ main {
     padding: 32px 20px 56px;
     position: relative;
 }
+
+body:has(#generate-dock) main { padding-bottom: 120px; }
 
 section { margin-bottom: 22px; }
 a { color: inherit; }
@@ -698,11 +705,13 @@ textarea { min-height: 250px; resize: vertical; }
     overflow: hidden;
     box-shadow: 0 40px 100px rgba(0,0,0,.4);
     border: 1px solid var(--line);
+    direction: rtl;
+    font-family: 'Cairo', 'Inter', system-ui, sans-serif;
 }
 
 .browser-sidebar {
     background: var(--surface-soft);
-    border-right: 1px solid var(--line);
+    border-inline-end: 1px solid var(--line);
     padding: 20px 0;
     display: flex;
     flex-direction: column;
@@ -758,6 +767,8 @@ textarea { min-height: 250px; resize: vertical; }
     border: 1px solid var(--line);
     flex: 1;
     color: var(--ink);
+    direction: ltr;
+    text-align: left;
 }
 .browser-list { flex: 1; overflow-y: auto; padding: 12px; }
 
@@ -780,8 +791,8 @@ textarea { min-height: 250px; resize: vertical; }
     border-radius: 6px;
     background: var(--surface-soft);
 }
-.browser-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.browser-size { font-size: 12px; color: var(--muted); text-align: right; }
+.browser-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+.browser-size { font-size: 12px; color: var(--muted); text-align: left; }
 
 .browser-footer {
     padding: 18px;
@@ -885,6 +896,13 @@ textarea { min-height: 250px; resize: vertical; }
     h1 { font-size: 2.15rem; }
     .small-card { grid-template-columns: 1fr; }
     .script-toolbar, .panel-head, .info-row { align-items: flex-start; }
+    .top-nav { padding: 8px 12px; }
+    .nav-content { gap: 10px; }
+    .nav-brand { font-size: 1rem; gap: 7px; }
+    .nav-brand img { height: 28px !important; }
+    .nav-links { gap: 10px; }
+    .nav-links .nav-optional { display: none; }
+    .nav-link { font-size: 0.82rem; }
 }
 </style>
 </head>
@@ -895,15 +913,15 @@ textarea { min-height: 250px; resize: vertical; }
     <div class="nav-content">
         <a href="/" class="nav-brand">
             <img src="/logo.png" alt="Logo" style="height:32px; width:auto; border-radius:6px;">
-            Automated Video Gen
+            VideoAI
         </a>
         <div class="nav-links">
-            <a href="/" class="nav-link"><i data-lucide="home" style="width:18px;height:18px;vertical-align:middle;margin-right:4px;"></i> Home</a>
-            <a href="/video-download" class="nav-link"><i data-lucide="download" style="width:18px;height:18px;vertical-align:middle;margin-right:4px;"></i> Video Download</a>
-            <a href="/#workspace" class="nav-link"><i data-lucide="plus-circle" style="width:18px;height:18px;vertical-align:middle;margin-right:4px;"></i> Workspace</a>
-            <a href="/#recent-videos" class="nav-link"><i data-lucide="library" style="width:18px;height:18px;vertical-align:middle;margin-right:4px;"></i> Library</a>
-            <a href="https://github.com/itsPremkumar/Automated-Video-Generator" target="_blank" class="nav-link" style="display:flex;align-items:center;">
-                <i data-lucide="github" style="width:18px;height:18px;margin-right:6px;"></i> GitHub <span class="nav-badge">v${APP_VERSION}</span>
+            <a href="/" class="nav-link"><i data-lucide="home" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الرئيسية</a>
+            <a href="/video-download" class="nav-link nav-optional"><i data-lucide="download" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> تنزيل الفيديو</a>
+            <a href="/#workspace" class="nav-link"><i data-lucide="plus-circle" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الاستوديو</a>
+            <a href="/#recent-videos" class="nav-link nav-optional"><i data-lucide="library" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> المكتبة</a>
+            <a href="https://github.com/itsPremkumar/Automated-Video-Generator" target="_blank" class="nav-link nav-optional" style="align-items:center;">
+                <i data-lucide="github" style="width:18px;height:18px;margin-inline-end:6px;"></i> GitHub <span class="nav-badge">v${APP_VERSION}</span>
             </a>
             <button id="theme-toggle" class="button secondary" style="padding: 0; border-radius: 50%; width: 40px; height: 40px;" aria-label="Toggle Theme">
                 <i data-lucide="sun" id="theme-icon-light" style="display:none; width:20px; height:20px;"></i>

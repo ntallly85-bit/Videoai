@@ -1,8 +1,6 @@
 import { Request } from 'express';
 import {
     AVAILABLE_VOICES,
-    HELLO_WORLD_TITLE,
-    HELLO_WORLD_SCRIPT,
     DEFAULT_SITE_DESCRIPTION,
     PROJECT_NAME,
     PROJECT_REPOSITORY_URL,
@@ -14,17 +12,12 @@ import { absoluteUrl } from '../../shared/http/public-url';
 
 import {
     buildVideoCards,
-    buildRecentCards,
     buildMusicOptions,
     buildVoiceOptions,
     buildLanguageOptions,
-    buildSetupSummary,
 } from './helpers';
 
-import { heroSection } from './components/hero.component';
-import { setupSection } from './components/setup.component';
 import { workspaceSection } from './components/workspace.component';
-import { tipsSection } from './components/tips.component';
 import { librarySection } from './components/library.component';
 import { browserModalComponent } from './components/browser-modal.component';
 
@@ -33,23 +26,27 @@ import { assembleHomeScript } from './scripts/index';
 export function homePage(
     req: Request,
     videos: VideoRecord[],
-    setup: SetupStatus,
+    _setup: SetupStatus,
     musicFiles: string[],
     voiceFiles: string[],
     cspNonce?: string,
 ): string {
     const defaultOgImage = absoluteUrl(req, '/og-image.svg');
     const voicesList = AVAILABLE_VOICES as Record<string, { male: string[]; female: string[] }>;
-    const totalVoicePresets = Object.values(voicesList).reduce(
-        (count, group) => count + group.male.length + group.female.length,
-        0,
-    );
-    const defaultTitle = videos.length === 0 ? HELLO_WORLD_TITLE : '';
-    const defaultScript = videos.length === 0 ? HELLO_WORLD_SCRIPT : '';
+    const defaultTitle = videos.length === 0 ? 'الروبوت الصغير وأول لوحة رسم' : '';
+    const defaultScript = videos.length === 0
+        ? `[Visual: مدينة عربية في الصباح الباكر]
+يبدأ الروبوت الصغير يومه بحثًا عن صديق يشاركه اللعب.
+
+[Visual: حديقة مليئة بالأطفال]
+تتغير رحلته عندما يلتقي بطفلة تحب الرسم وتقرر تعليمه كيف يرسم ابتسامة.
+
+[Visual: سماء برتقالية عند الغروب]
+يعود الروبوت إلى بيته وهو يحمل أول لوحة رسمها بيده.`
+        : '';
 
     // Build reusable fragments
     const cards = buildVideoCards(videos);
-    const recentCards = buildRecentCards(videos);
     const musicOptions = buildMusicOptions(musicFiles);
     const voiceOptions = buildVoiceOptions(voiceFiles);
     const languageOptions = buildLanguageOptions(voicesList);
@@ -64,26 +61,23 @@ export function homePage(
             ]),
         ),
     );
-    const setupSummary = buildSetupSummary(setup);
 
     // Assemble components
     const body = `
-        ${heroSection(videos.length, totalVoicePresets, setupSummary)}
-        ${setupSection(setupSummary)}
         ${workspaceSection(defaultTitle, defaultScript, musicOptions, voiceOptions, languageOptions)}
-        ${tipsSection(recentCards)}
         ${librarySection(cards)}
         ${browserModalComponent()}
     `;
 
     // Final page layout
     return layout(
-        'Free Automated Video Generator | Open-Source Remotion Text-to-Video Tool',
+        'استوديو إنشاء الفيديو | VideoAI',
         body,
         {
             canonical: absoluteUrl(req, '/'),
             cspNonce,
-            description: DEFAULT_SITE_DESCRIPTION,
+            description: 'استوديو خفيف لتحويل فكرة مكتوبة إلى فيديو قصير جاهز للنشر، مع خيارات الصوت والستايل والترجمة.',
+            dir: 'rtl',
             imageUrl: videos[0]?.thumbnailUrl || defaultOgImage,
             jsonLd: [
                 {
@@ -132,6 +126,7 @@ export function homePage(
                 },
             ],
             keywords: DEFAULT_SITE_KEYWORDS,
+            lang: 'ar',
             ogType: 'website',
         },
         assembleHomeScript(voicesJson),

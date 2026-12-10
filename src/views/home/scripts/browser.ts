@@ -84,11 +84,11 @@ async function loadSidebar() {
         if (homeJson.success) {
             const h = homeJson.data;
             const items = [
-                { name: 'Home', path: h.home, icon: '🏠' },
-                { name: 'Desktop', path: h.desktop, icon: '🖥️' },
-                { name: 'Downloads', path: h.downloads, icon: '⬇️' },
-                { name: 'Videos', path: h.videos, icon: '🎬' },
-                { name: 'Pictures', path: h.pictures, icon: '🖼️' }
+                { name: 'الرئيسية', path: h.home, icon: '🏠' },
+                { name: 'سطح المكتب', path: h.desktop, icon: '🖥️' },
+                { name: 'التنزيلات', path: h.downloads, icon: '⬇️' },
+                { name: 'الفيديوهات', path: h.videos, icon: '🎬' },
+                { name: 'الصور', path: h.pictures, icon: '🖼️' }
             ];
             if (quickAccessList) {
                 quickAccessList.innerHTML = items.map(i => 
@@ -101,12 +101,12 @@ async function loadSidebar() {
         const drivesJson = await drivesRes.json();
         if (drivesJson.success && drivesList) {
             drivesList.innerHTML = '';
-            (drivesJson.data || []).forEach((d: string) => {
+            (drivesJson.data || []).forEach((d) => {
                 const el = document.createElement('div');
                 el.className = 'sidebar-item';
                 el.dataset.path = d;
                 el.innerHTML = '<span>💽</span> ';
-                el.appendChild(document.createTextNode(d + ' Drive'));
+                el.appendChild(document.createTextNode('قرص ' + d));
                 drivesList.appendChild(el);
             });
         }
@@ -117,7 +117,7 @@ async function loadSidebar() {
 
 async function loadPath(path = '') {
     if (!browserList) return;
-    browserList.innerHTML = '<div class="muted" style="padding:20px">Loading...</div>';
+    browserList.innerHTML = '<div class="muted" style="padding:20px">جارٍ التحميل...</div>';
     try {
         const res = await fetch('/api/fs/ls?path=' + encodeURIComponent(path));
         const json = await res.json();
@@ -129,7 +129,7 @@ async function loadPath(path = '') {
         browserList.innerHTML = '';
 
         if (data.items.length === 0) {
-            browserList.innerHTML = '<div class="empty-state" style="margin:20px"><p class="muted">This folder is empty.</p></div>';
+            browserList.innerHTML = '<div class="empty-state" style="margin:20px"><p class="muted">هذا المجلد فارغ.</p></div>';
             return;
         }
 
@@ -159,13 +159,13 @@ async function loadPath(path = '') {
             div.innerHTML = 
                 '<span class="browser-icon">' + iconHtml + '</span>' +
                 '<span class="browser-name">' + item.name + '</span>' +
-                '<span class="browser-size">' + (item.isDir ? '' : 'File') + '</span>';
+                '<span class="browser-size">' + (item.isDir ? '' : 'ملف') + '</span>';
 
             browserList.appendChild(div);
         });
     } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        browserList.innerHTML = '<div class="status" style="margin:20px"><strong>Error:</strong> </div>';
+        browserList.innerHTML = '<div class="status" style="margin:20px"><strong>خطأ:</strong> </div>';
         browserList.lastElementChild?.appendChild(document.createTextNode(msg));
     }
 }
@@ -194,7 +194,7 @@ async function pickFile(path) {
         }
         closeSystemBrowser();
     } catch (e) {
-        alert('Pick failed: ' + e.message);
+        alert('تعذّر اختيار الملف: ' + e.message);
     }
 }
 
@@ -212,8 +212,8 @@ function addAssetToGallery(data) {
     div.innerHTML = 
         previewHtml + 
         '<div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + data.filename + '</div>' +
-        '<div class="tag-copy" title="Click to insert into script">' + data.tag + '</div>' +
-        '<div class="delete-btn" title="Remove asset">✕</div>';
+        '<div class="tag-copy" title="اضغط لإدخاله في القصة">' + data.tag + '</div>' +
+        '<div class="delete-btn" title="حذف الوسيط">✕</div>';
     
     div.querySelector('.delete-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -234,7 +234,7 @@ function addAssetToGallery(data) {
 }
 
 async function deleteAsset(filename, element) {
-    if (!confirm('Are you sure you want to permanently delete this asset?')) return;
+    if (!confirm('هل تريد حذف هذا الوسيط نهائيًا؟')) return;
     
     try {
         const res = await fetch('/api/fs/assets/' + encodeURIComponent(filename), {
@@ -244,11 +244,11 @@ async function deleteAsset(filename, element) {
         if (json.success) {
             element.remove();
         } else {
-            alert('Failed to delete asset: ' + json.error);
+            alert('تعذّر حذف الوسيط: ' + json.error);
         }
     } catch (e) {
         console.error('Delete failed', e);
-        alert('Failed to delete asset. Check console for details.');
+        alert('تعذّر حذف الوسيط. راجع سجل المتصفح للتفاصيل.');
     }
 }
 
