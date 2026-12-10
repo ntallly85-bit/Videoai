@@ -29,6 +29,12 @@ export function dashboardPage(_req: Request, cspNonce?: string): string {
       <div class="dashboard-card"><span class="muted">Completed</span><strong id="metric-completed">—</strong></div>
       <div class="dashboard-card"><span class="muted">Device</span><strong id="metric-device">—</strong></div>
     </section>
+    <section class="dashboard-grid" aria-label="Production libraries">
+      <a class="dashboard-card" href="/#workspace"><span class="muted">Projects</span><strong id="metric-projects">—</strong></a>
+      <a class="dashboard-card" href="/#workspace"><span class="muted">Templates</span><strong id="metric-templates">—</strong></a>
+      <a class="dashboard-card" href="/#workspace"><span class="muted">Characters</span><strong id="metric-characters">—</strong></a>
+      <a class="dashboard-card" href="/#workspace"><span class="muted">Channels</span><strong id="metric-channels">—</strong></a>
+    </section>
     <section class="dashboard-columns">
       <div class="panel glass" style="padding:24px;"><h2>Recent jobs</h2><div id="dashboard-jobs"><p class="muted">Loading jobs...</p></div></div>
       <div class="panel glass" style="padding:24px;"><h2>Device checks</h2><div id="dashboard-device"><p class="muted">Loading device status...</p></div></div>
@@ -49,6 +55,10 @@ export function dashboardPage(_req: Request, cspNonce?: string): string {
           document.getElementById('metric-processing').textContent = (counts.processing || 0) + (counts.pending || 0);
           document.getElementById('metric-completed').textContent = counts.completed || 0;
           document.getElementById('metric-device').textContent = overview.data.device.overall;
+          document.getElementById('metric-projects').textContent = overview.data.catalogs.projects;
+          document.getElementById('metric-templates').textContent = overview.data.catalogs.templates;
+          document.getElementById('metric-characters').textContent = overview.data.catalogs.characters;
+          document.getElementById('metric-channels').textContent = overview.data.catalogs.channels;
           document.getElementById('dashboard-jobs').innerHTML = (jobs.data || []).map((job) => '<div class="dashboard-job"><div><strong>' + escapeText(job.title || job.id) + '</strong><div class="muted">' + escapeText(job.message || '') + '</div></div><span class="eyebrow">' + escapeText(job.status) + '</span></div>').join('') || '<p class="muted">No jobs yet.</p>';
           document.getElementById('dashboard-device').innerHTML = (device.data.checks || []).map((check) => '<p><strong>' + escapeText(check.name) + '</strong><br><span class="muted">' + escapeText(check.status) + ' — ' + escapeText(check.detail) + '</span></p>').join('');
         } catch (error) {

@@ -2,6 +2,38 @@ export function formLogic(): string {
     return `
 // ─── Generate Video Form Submission ─────────────────────────────────────────────
 
+const catalogFields = [
+    ['projectId', '/api/projects', 'No project selected'],
+    ['templateId', '/api/templates', 'No template selected'],
+    ['characterId', '/api/characters', 'No character selected'],
+    ['channelId', '/api/channels', 'No channel selected']
+];
+
+async function loadCatalogs() {
+    const status = document.getElementById('catalog-status');
+    try {
+        const responses = await Promise.all(catalogFields.map(([, endpoint]) => fetch(endpoint)));
+        const payloads = await Promise.all(responses.map((response) => response.json()));
+        if (payloads.some((payload) => !payload.success)) throw new Error('Catalog API failed');
+        catalogFields.forEach(([fieldId], index) => {
+            const select = document.getElementById(fieldId);
+            if (!select) return;
+            payloads[index].data.forEach((record) => {
+                const option = document.createElement('option');
+                option.value = record.id;
+                option.textContent = record.name + (record.platform ? ' (' + record.platform + ')' : '');
+                select.appendChild(option);
+            });
+        });
+        if (status) status.textContent = 'Production profiles loaded.';
+    } catch (error) {
+        if (status) status.textContent = 'Profiles unavailable. You can continue without selecting one.';
+        console.error('Failed to load catalog profiles:', error);
+    }
+}
+
+loadCatalogs();
+
 form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (generateStartBtn?.disabled) return;
@@ -21,6 +53,10 @@ form?.addEventListener('submit', async (e) => {
         personalAudio: document.getElementById('narratorMode').value === 'personal' ? document.getElementById('personalAudio').value : undefined,
         backgroundMusic: document.getElementById('backgroundMusic').value,
         defaultVideo: document.getElementById('defaultVideo').value,
+        projectId: document.getElementById('projectId')?.value || undefined,
+        templateId: document.getElementById('templateId')?.value || undefined,
+        characterId: document.getElementById('characterId')?.value || undefined,
+        channelId: document.getElementById('channelId')?.value || undefined,
         showText: document.getElementById('showText').checked,
         skipReview: !document.getElementById('enableReview').checked,
         textConfig: {

@@ -101,6 +101,10 @@ function normalizeRequest(value: unknown): StoredJobRequest | undefined {
             defaultVideo: typeof options.defaultVideo === 'string' ? options.defaultVideo : undefined,
             skipReview: options.skipReview === true,
             textConfig: normalizeTextConfig(options.textConfig),
+            projectId: typeof options.projectId === 'string' ? options.projectId : undefined,
+            templateId: typeof options.templateId === 'string' ? options.templateId : undefined,
+            characterId: typeof options.characterId === 'string' ? options.characterId : undefined,
+            channelId: typeof options.channelId === 'string' ? options.channelId : undefined,
         } satisfies JobRequestOptions,
     };
 }

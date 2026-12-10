@@ -48,6 +48,10 @@ export const pipelineJobRequestSchema = z
         exportCaptions: z.boolean().optional(),
         // Sidecar cue mode: 'sentence' (default) or 'word' (karaoke timing).
         captionMode: z.enum(['sentence', 'word']).optional(),
+        projectId: safeFilenameSchema.optional(),
+        templateId: safeFilenameSchema.optional(),
+        characterId: safeFilenameSchema.optional(),
+        channelId: safeFilenameSchema.optional(),
     })
     .strict();
 
@@ -74,6 +78,10 @@ export type JobRequestOptions = {
     textConfig?: JobTextConfig;
     exportCaptions?: boolean;
     captionMode?: 'sentence' | 'word';
+    projectId?: string;
+    templateId?: string;
+    characterId?: string;
+    channelId?: string;
 };
 
 export type StoredJobRequest = {

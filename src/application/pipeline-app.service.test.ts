@@ -32,6 +32,10 @@ test('PipelineAppService.createJob normalizes defaults and delegates to shared j
         backgroundMusic: '',
         showText: true,
         skipReview: false,
+        projectId: 'project_demo',
+        templateId: 'template_demo',
+        characterId: 'character_demo',
+        channelId: 'channel_demo',
     });
 
     assert.equal(result.title, 'Demo Video');
@@ -40,6 +44,10 @@ test('PipelineAppService.createJob normalizes defaults and delegates to shared j
     assert.equal(captured.title, 'Demo Video');
     assert.equal(captured.options.language, 'english');
     assert.equal(captured.options.showText, true);
+    assert.equal(captured.options.projectId, 'project_demo');
+    assert.equal(captured.options.templateId, 'template_demo');
+    assert.equal(captured.options.characterId, 'character_demo');
+    assert.equal(captured.options.channelId, 'channel_demo');
 });
 
 test('PipelineAppService.waitForJobCompletion resolves terminal job state', async () => {

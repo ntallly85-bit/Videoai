@@ -57,6 +57,10 @@ export class PipelineAppService {
             defaultVideo: request.defaultVideo || DEFAULT_FALLBACK_VIDEO,
             showText: request.showText !== false,
             textConfig: request.textConfig,
+            projectId: request.projectId,
+            templateId: request.templateId,
+            characterId: request.characterId,
+            channelId: request.channelId,
             skipReview: !!request.skipReview,
         });
 
@@ -80,6 +84,10 @@ export class PipelineAppService {
             defaultVideo: request.defaultVideo || DEFAULT_FALLBACK_VIDEO,
             showText: request.showText !== false,
             textConfig: request.textConfig,
+            projectId: request.projectId,
+            templateId: request.templateId,
+            characterId: request.characterId,
+            channelId: request.channelId,
             skipReview: true,
         });
 

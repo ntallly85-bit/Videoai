@@ -3,6 +3,7 @@ import os from 'os';
 import { jobStore } from '../../infrastructure/persistence/job-store';
 import { runHealthCheck } from '../../services/health.service';
 import { mediaAppService } from '../../application/media-app.service';
+import { catalogAppService } from '../../application/catalog-app.service';
 
 export const getOverview = (req: Request, res: Response) => {
     const jobs = jobStore.all();
@@ -18,6 +19,12 @@ export const getOverview = (req: Request, res: Response) => {
         data: {
             jobs: { total: jobs.length, byStatus },
             videos: { published: publishedVideos.length },
+            catalogs: {
+                projects: catalogAppService.projects.all().length,
+                templates: catalogAppService.templates.all().length,
+                characters: catalogAppService.characters.all().length,
+                channels: catalogAppService.channels.all().length,
+            },
             device: { overall: health.overall, platform: process.platform, arch: process.arch },
             updatedAt: new Date().toISOString(),
         },

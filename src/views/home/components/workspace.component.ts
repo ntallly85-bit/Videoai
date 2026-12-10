@@ -125,6 +125,25 @@ export function workspaceSection(
                             <option value="landscape">Landscape (16:9)</option>
                         </select>
                     </div>
+                    <div class="field-grid two-up">
+                        <div class="field">
+                            <label for="projectId">Project</label>
+                            <select id="projectId"><option value="">No project selected</option></select>
+                        </div>
+                        <div class="field">
+                            <label for="templateId">Template</label>
+                            <select id="templateId"><option value="">No template selected</option></select>
+                        </div>
+                        <div class="field">
+                            <label for="characterId">Character</label>
+                            <select id="characterId"><option value="">No character selected</option></select>
+                        </div>
+                        <div class="field">
+                            <label for="channelId">Channel profile</label>
+                            <select id="channelId"><option value="">No channel selected</option></select>
+                        </div>
+                    </div>
+                    <p id="catalog-status" class="field-help" role="status">Loading project and production profiles...</p>
                     <div class="field">
                         <label>Narrator Mode</label>
                         <select id="narratorMode">
