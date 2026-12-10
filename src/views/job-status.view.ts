@@ -15,6 +15,24 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         .job-progress-meta { display:flex; justify-content:space-between; align-items:center; font-weight:700; color:var(--muted); font-size:14px; }
         .job-progress-meta strong { color: var(--ink); }
         .job-progress-label { color: var(--brand); font-weight: 800; }
+        .job-stage-panel { margin-top: 24px; display: grid; gap: 16px; }
+        .job-stage-track { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+        .job-stage { position: relative; padding: 14px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-soft); text-align: center; color: var(--muted); }
+        .job-stage::after { content: ''; position: absolute; top: 23px; left: -9px; width: 9px; height: 2px; background: var(--line); }
+        .job-stage:first-child::after { display: none; }
+        .job-stage .stage-dot { display: block; width: 12px; height: 12px; margin: 0 auto 8px; border-radius: 50%; background: var(--line-strong); }
+        .job-stage strong { display: block; font-size: 12px; color: var(--ink); }
+        .job-stage small { display: block; margin-top: 4px; font-size: 10px; }
+        .job-stage.active { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+        .job-stage.active .stage-dot { background: var(--brand); box-shadow: 0 0 0 5px var(--brand-soft); }
+        .job-stage.done { border-color: var(--success); }
+        .job-stage.done .stage-dot { background: var(--success); }
+        .job-stage.failed { border-color: var(--error); background: rgba(239,68,68,.08); }
+        .job-stage.failed .stage-dot { background: var(--error); }
+        .job-event-log { max-height: 190px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: #0f172a; color: #dbeafe; font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .job-event-log p { margin: 0; border-bottom: 1px solid rgba(255,255,255,.08); padding: 3px 0; }
+        .job-event-log p:last-child { border-bottom: 0; }
+        @media (max-width: 700px) { .job-stage-track { grid-template-columns: 1fr; gap: 7px; } .job-stage::after { top: -8px; left: 50%; width: 2px; height: 8px; } .job-stage:first-child::after { display: none; } }
         
         .studio-header { 
             margin-bottom: 40px; 
@@ -294,6 +312,15 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         </div>
     </section>
 
+    <section class="panel glass job-stage-panel" aria-label="Job production timeline">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div><span class="eyebrow">Live production</span><h2 style="margin:8px 0 0">مراحل إنشاء الفيديو</h2></div>
+            <span id="job-stage-caption" class="muted">جارٍ تجهيز المهمة...</span>
+        </div>
+        <div id="job-stage-track" class="job-stage-track"></div>
+        <div><strong>سجل الأحداث</strong><div id="job-event-log" class="job-event-log" aria-live="polite"><p>في انتظار أول تحديث من الخادم...</p></div></div>
+    </section>
+
     <section id="editor-section" class="panel glass" hidden style="border: 2px solid var(--brand); padding: 48px; margin-top: 40px">
         <div class="studio-header">
             <div>
@@ -393,6 +420,53 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                 errorDetail.style.display = 'none';
                 errorDetail.textContent = '';
             }
+            renderStageTimeline(data);
+            appendJobEvent(data);
+        }
+
+        const stageDefinitions = [
+            { id: 'queue', label: 'الاستلام', help: 'في الطابور' },
+            { id: 'plan', label: 'التخطيط', help: 'تحليل القصة' },
+            { id: 'assets', label: 'الوسائط والصوت', help: 'صور وفيديو وصوت' },
+            { id: 'render', label: 'الرندر', help: 'بناء MP4' },
+            { id: 'done', label: 'النتيجة', help: 'فحص وتسليم' }
+        ];
+        let lastEventSignature = '';
+        function currentStageIndex(data) {
+            if (data.status === 'completed') return 4;
+            if (data.status === 'failed' || data.status === 'cancelled') return data.phase === 'render' ? 3 : 2;
+            if (data.phase === 'render') return 3;
+            if (data.phase === 'review') return 2;
+            if (data.status === 'processing' && Number(data.progress) >= 8) return 1;
+            return 0;
+        }
+        function renderStageTimeline(data) {
+            const track = document.getElementById('job-stage-track');
+            if (!track) return;
+            const active = currentStageIndex(data);
+            const failed = data.status === 'failed' || data.status === 'cancelled';
+            track.innerHTML = stageDefinitions.map(function (stage, index) {
+                let className = index < active ? 'job-stage done' : index === active ? 'job-stage active' : 'job-stage';
+                if (failed && index === active) className = 'job-stage failed';
+                return '<div class="' + className + '"><span class="stage-dot"></span><strong>' + stage.label + '</strong><small>' + stage.help + '</small></div>';
+            }).join('');
+            const caption = document.getElementById('job-stage-caption');
+            if (caption) caption.textContent = data.status === 'completed' ? 'اكتملت العملية' : data.status === 'failed' ? 'توقفت بسبب خطأ' : (data.message || 'جارٍ العمل');
+        }
+        function appendJobEvent(data) {
+            const log = document.getElementById('job-event-log');
+            if (!log) return;
+            const signature = [data.status, data.phase, data.progress, data.message, data.error].join('|');
+            if (signature === lastEventSignature) return;
+            lastEventSignature = signature;
+            if (log.children.length === 1 && log.textContent.includes('في انتظار أول')) log.innerHTML = '';
+            const entry = document.createElement('p');
+            const stamp = new Date().toLocaleTimeString();
+            entry.textContent = '[' + stamp + '] ' + (data.message || data.status || 'تحديث');
+            if (data.error) entry.textContent += ' — ' + data.error;
+            log.appendChild(entry);
+            while (log.children.length > 30) log.removeChild(log.firstElementChild);
+            log.scrollTop = log.scrollHeight;
         }
 
         function formatStageLabel(data) {
