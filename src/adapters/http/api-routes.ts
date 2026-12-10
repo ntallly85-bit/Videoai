@@ -85,6 +85,12 @@ router.get(
     validateRequest({ params: jobIdParamsSchema }),
     asyncHandler(ScenesController.getJobScenes),
 );
+router.get(
+    '/jobs/:jobId/quality',
+    requireLocalAccess,
+    validateRequest({ params: jobIdParamsSchema }),
+    asyncHandler(ScenesController.getJobQuality),
+);
 router.post(
     '/jobs/:jobId/scenes/reorder',
     requireLocalAccess,

@@ -6,6 +6,10 @@ export const getJobScenes = (req: Request, res: Response) => {
     res.json({ success: true, data: sceneAppService.getJobScenes(String(req.params.jobId)) });
 };
 
+export const getJobQuality = (req: Request, res: Response) => {
+    res.json({ success: true, data: sceneAppService.getJobQuality(String(req.params.jobId)) });
+};
+
 export const updateJobScene = async (req: Request, res: Response) => {
     const updatedScene = await sceneAppService.updateScene(
         String(req.params.jobId),

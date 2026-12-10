@@ -103,6 +103,29 @@ function findReusableArtifact(scenesDir: string, expected: Record<string, string
 }
 
 export class SceneAppService {
+    getJobQuality(jobId: string) {
+        const storage = resolveJobStorage(jobId);
+        const candidates = [
+            path.join(storage.outputDir, 'final.mp4'),
+            path.join(storage.workspaceDir, 'render', 'final.mp4'),
+        ];
+        const outputPath = candidates.find((candidate) => fs.existsSync(candidate)) || findRenderedMp4(storage.outputDir);
+        if (!outputPath) {
+            return { valid: false, reason: 'No rendered MP4 was found.', outputPath: null };
+        }
+
+        try {
+            const probe = probeVideo(outputPath);
+            return { valid: true, reason: null, outputPath, ...probe };
+        } catch (error) {
+            return {
+                valid: false,
+                reason: error instanceof Error ? error.message : 'MP4 validation failed.',
+                outputPath,
+            };
+        }
+    }
+
     getJobScenes(jobId: string) {
         const outputDir = getJobOutputDir(jobId);
         return readSceneData(outputDir).scenes;

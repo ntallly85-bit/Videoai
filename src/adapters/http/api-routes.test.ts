@@ -83,6 +83,7 @@ test('api-routes registers all expected routes', async () => {
     mock.module('./scenes-controller', {
         namedExports: {
             getJobScenes: () => {},
+            getJobQuality: () => {},
             reorderScenes: () => {},
             updateJobScene: () => {},
             renderJobScene: () => {},
@@ -163,6 +164,7 @@ test('api-routes registers all expected routes', async () => {
         { method: 'GET', path: '/jobs/:jobId/logs' },
         { method: 'GET', path: '/jobs/:jobId/events' },
         { method: 'GET', path: '/jobs/:jobId/scenes' },
+        { method: 'GET', path: '/jobs/:jobId/quality' },
         { method: 'POST', path: '/jobs/:jobId/scenes/reorder' },
         { method: 'POST', path: '/jobs/:jobId/scenes/:sceneIndex' },
         { method: 'POST', path: '/jobs/:jobId/scenes/:sceneIndex/render' },
