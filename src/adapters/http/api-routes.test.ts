@@ -9,6 +9,15 @@ test('api-routes registers all expected routes', async () => {
         'generateScriptBodySchema',
         'jobIdParamsSchema',
         'listJobsQuerySchema',
+        'catalogIdParamsSchema',
+        'projectBodySchema',
+        'projectUpdateBodySchema',
+        'templateBodySchema',
+        'templateUpdateBodySchema',
+        'characterBodySchema',
+        'characterUpdateBodySchema',
+        'channelBodySchema',
+        'channelUpdateBodySchema',
         'listFilesQuerySchema',
         'pickFileBodySchema',
         'refineSceneBodySchema',
@@ -112,6 +121,14 @@ test('api-routes registers all expected routes', async () => {
     mock.module('./dashboard-controller', {
         namedExports: { getOverview: () => {}, getDevice: () => {} },
     });
+    mock.module('./catalog-controller', {
+        namedExports: {
+            listProjects: () => {}, createProject: () => {}, getProject: () => {}, updateProject: () => {}, deleteProject: () => {},
+            listTemplates: () => {}, createTemplate: () => {}, getTemplate: () => {}, updateTemplate: () => {}, deleteTemplate: () => {},
+            listCharacters: () => {}, createCharacter: () => {}, getCharacter: () => {}, updateCharacter: () => {}, deleteCharacter: () => {},
+            listChannels: () => {}, createChannel: () => {}, getChannel: () => {}, updateChannel: () => {}, deleteChannel: () => {},
+        },
+    });
 
     // Schemas
     const schemaExports: Record<string, unknown> = {};
@@ -158,6 +175,26 @@ test('api-routes registers all expected routes', async () => {
         { method: 'GET', path: '/setup/status' },
         { method: 'GET', path: '/overview' },
         { method: 'GET', path: '/device' },
+        { method: 'GET', path: '/projects' },
+        { method: 'POST', path: '/projects' },
+        { method: 'GET', path: '/projects/:id' },
+        { method: 'PATCH', path: '/projects/:id' },
+        { method: 'DELETE', path: '/projects/:id' },
+        { method: 'GET', path: '/templates' },
+        { method: 'POST', path: '/templates' },
+        { method: 'GET', path: '/templates/:id' },
+        { method: 'PATCH', path: '/templates/:id' },
+        { method: 'DELETE', path: '/templates/:id' },
+        { method: 'GET', path: '/characters' },
+        { method: 'POST', path: '/characters' },
+        { method: 'GET', path: '/characters/:id' },
+        { method: 'PATCH', path: '/characters/:id' },
+        { method: 'DELETE', path: '/characters/:id' },
+        { method: 'GET', path: '/channels' },
+        { method: 'POST', path: '/channels' },
+        { method: 'GET', path: '/channels/:id' },
+        { method: 'PATCH', path: '/channels/:id' },
+        { method: 'DELETE', path: '/channels/:id' },
         { method: 'POST', path: '/setup/env' },
         { method: 'GET', path: '/jobs' },
         { method: 'GET', path: '/jobs/:jobId' },

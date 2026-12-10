@@ -73,6 +73,33 @@ export const listJobsQuerySchema = z
     })
     .strict();
 
+export const catalogIdParamsSchema = z
+    .object({ id: z.string().trim().min(3).max(160).regex(/^[a-zA-Z0-9_-]+$/, 'Invalid catalog ID.') })
+    .strict();
+
+const catalogName = z.string().trim().min(1).max(120);
+const catalogDescription = z.string().trim().max(2000).optional();
+
+export const projectBodySchema = z.object({ name: catalogName, description: catalogDescription, archived: z.boolean().default(false) }).strict();
+export const projectUpdateBodySchema = projectBodySchema.partial().strict();
+export const templateBodySchema = z.object({
+    name: catalogName,
+    description: catalogDescription,
+    script: z.string().trim().min(1).max(20000),
+    orientation: z.enum(['portrait', 'landscape']).default('portrait'),
+    tags: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
+}).strict();
+export const templateUpdateBodySchema = templateBodySchema.partial().strict();
+export const characterBodySchema = z.object({ name: catalogName, description: catalogDescription, voice: z.string().trim().max(120).optional() }).strict();
+export const characterUpdateBodySchema = characterBodySchema.partial().strict();
+export const channelBodySchema = z.object({
+    name: catalogName,
+    platform: z.enum(['youtube', 'tiktok', 'instagram', 'facebook']),
+    handle: z.string().trim().max(120).optional(),
+    enabled: z.boolean().default(true),
+}).strict();
+export const channelUpdateBodySchema = channelBodySchema.partial().strict();
+
 export const videoIdParamsSchema = z
     .object({
         videoId: z

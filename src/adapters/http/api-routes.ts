@@ -15,6 +15,7 @@ import * as SocialDownloadController from './social-download-controller';
 import * as FreeVideoController from './free-video-controller';
 import * as EditorController from './editor-controller';
 import * as DashboardController from './dashboard-controller';
+import * as CatalogController from './catalog-controller';
 import {
     assetFilenameParamsSchema,
     critiqueBodySchema,
@@ -22,6 +23,15 @@ import {
     generateScriptBodySchema,
     jobIdParamsSchema,
     listJobsQuerySchema,
+    catalogIdParamsSchema,
+    projectBodySchema,
+    projectUpdateBodySchema,
+    templateBodySchema,
+    templateUpdateBodySchema,
+    characterBodySchema,
+    characterUpdateBodySchema,
+    channelBodySchema,
+    channelUpdateBodySchema,
     listFilesQuerySchema,
     pickFileBodySchema,
     refineSceneBodySchema,
@@ -61,6 +71,30 @@ router.get('/voices', asyncHandler(AiController.getVoices));
 router.get('/setup/status', asyncHandler(SetupController.getStatus));
 router.get('/overview', requireLocalAccess, asyncHandler(DashboardController.getOverview));
 router.get('/device', requireLocalAccess, asyncHandler(DashboardController.getDevice));
+
+router.get('/projects', requireLocalAccess, CatalogController.listProjects);
+router.post('/projects', requireLocalAccess, validateRequest({ body: projectBodySchema }), CatalogController.createProject);
+router.get('/projects/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.getProject);
+router.patch('/projects/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: projectUpdateBodySchema }), CatalogController.updateProject);
+router.delete('/projects/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.deleteProject);
+
+router.get('/templates', requireLocalAccess, CatalogController.listTemplates);
+router.post('/templates', requireLocalAccess, validateRequest({ body: templateBodySchema }), CatalogController.createTemplate);
+router.get('/templates/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.getTemplate);
+router.patch('/templates/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: templateUpdateBodySchema }), CatalogController.updateTemplate);
+router.delete('/templates/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.deleteTemplate);
+
+router.get('/characters', requireLocalAccess, CatalogController.listCharacters);
+router.post('/characters', requireLocalAccess, validateRequest({ body: characterBodySchema }), CatalogController.createCharacter);
+router.get('/characters/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.getCharacter);
+router.patch('/characters/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: characterUpdateBodySchema }), CatalogController.updateCharacter);
+router.delete('/characters/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.deleteCharacter);
+
+router.get('/channels', requireLocalAccess, CatalogController.listChannels);
+router.post('/channels', requireLocalAccess, validateRequest({ body: channelBodySchema }), CatalogController.createChannel);
+router.get('/channels/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.getChannel);
+router.patch('/channels/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: channelUpdateBodySchema }), CatalogController.updateChannel);
+router.delete('/channels/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.deleteChannel);
 router.post(
     '/setup/env',
     requireLocalAccess,
