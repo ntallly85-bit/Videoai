@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
+import { execFileSync } from 'child_process';
 import { deleteJobScene, reorderJobScenes, updateSceneInJob } from '../infrastructure/pipeline/scene-editor';
 import { resolveJobStorage } from '../infrastructure/persistence/job-storage-resolver';
 import { NotFoundError } from '../lib/errors';
@@ -45,6 +46,62 @@ function findRenderedMp4(root: string): string | undefined {
     return undefined;
 }
 
+function fingerprint(value: unknown): string {
+    return createHash('sha256').update(JSON.stringify(value ?? '')).digest('hex').slice(0, 16);
+}
+
+function resolveFfprobe(): string {
+    const envBin = process.env.FFPROBE_BIN;
+    if (envBin && fs.existsSync(envBin)) return envBin;
+    if (process.env.PREFIX) {
+        const termuxBin = path.join(process.env.PREFIX, 'bin', 'ffprobe');
+        if (fs.existsSync(termuxBin)) return termuxBin;
+    }
+    const bundled = require('ffprobe-static') as { path?: string } | string;
+    const bundledPath = typeof bundled === 'string' ? bundled : bundled.path;
+    if (bundledPath && fs.existsSync(bundledPath)) return bundledPath;
+    return 'ffprobe';
+}
+
+type ProbedVideo = { durationSec: number; width: number; height: number; hasAudio: boolean };
+
+function probeVideo(file: string): ProbedVideo {
+    const raw = execFileSync(resolveFfprobe(), [
+        '-v', 'error', '-show_entries', 'stream=codec_type,width,height:format=duration', '-of', 'json', file,
+    ], { encoding: 'utf8', timeout: 15000 });
+    const parsed = JSON.parse(raw) as { streams?: { codec_type?: string; width?: number; height?: number }[]; format?: { duration?: string } };
+    const streams = parsed.streams || [];
+    const video = streams.find((stream) => stream.codec_type === 'video');
+    const durationSec = Number(parsed.format?.duration || 0);
+    if (!video || !Number.isFinite(durationSec) || durationSec <= 0 || !video.width || !video.height) {
+        throw new Error('ffprobe could not validate the rendered scene video.');
+    }
+    return {
+        durationSec,
+        width: video.width,
+        height: video.height,
+        hasAudio: streams.some((stream) => stream.codec_type === 'audio'),
+    };
+}
+
+function findReusableArtifact(scenesDir: string, expected: Record<string, string>) {
+    if (!fs.existsSync(scenesDir)) return undefined;
+    for (const entry of fs.readdirSync(scenesDir)) {
+        if (!entry.endsWith('.mp4.json')) continue;
+        try {
+            const manifest = JSON.parse(fs.readFileSync(path.join(scenesDir, entry), 'utf8')) as Record<string, unknown>;
+            const matches = Object.entries(expected).every(([key, value]) => manifest[key] === value);
+            const outputPath = typeof manifest.outputPath === 'string' ? manifest.outputPath : '';
+            if (!matches || !outputPath || !fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) continue;
+            const probe = probeVideo(outputPath);
+            return { ...manifest, ...probe, reused: true };
+        } catch {
+            // A stale or invalid manifest is ignored and replaced by a new render.
+        }
+    }
+    return undefined;
+}
+
 export class SceneAppService {
     getJobScenes(jobId: string) {
         const outputDir = getJobOutputDir(jobId);
@@ -78,11 +135,22 @@ export class SceneAppService {
         const storage = resolveJobStorage(jobId);
         const data = readSceneData(storage.outputDir);
         const scene = getSceneOrThrow(data.scenes, sceneIndex);
+        const rendererKind = resolveRendererKind();
+        const scenesDir = path.join(storage.workspaceDir, 'render', 'scenes');
+        const expected = {
+            sceneId: `scene-${sceneIndex + 1}`,
+            assetFingerprint: fingerprint(scene.visual ?? scene.localAsset),
+            voiceFingerprint: fingerprint(scene.audioPath ?? scene.voiceConfig),
+            scriptFingerprint: fingerprint(scene.voiceoverText),
+            rendererKind,
+        };
+        const reusable = findReusableArtifact(scenesDir, expected);
+        if (reusable) return reusable;
+
         const version = String(Date.now());
         const tempParent = resolveProjectPath('workspace', 'tmp');
         fs.mkdirSync(tempParent, { recursive: true });
         const tempRoot = fs.mkdtempSync(path.join(tempParent, `scene-render-${storage.publicId}-`));
-        const scenesDir = path.join(storage.workspaceDir, 'render', 'scenes');
         const outputPath = path.join(scenesDir, `scene_${sceneIndex + 1}_v${version}.mp4`);
 
         try {
@@ -102,20 +170,30 @@ export class SceneAppService {
 
             fs.mkdirSync(scenesDir, { recursive: true });
             fs.copyFileSync(source, outputPath);
-            const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value ?? '')).digest('hex').slice(0, 16);
+            const probe = probeVideo(outputPath);
+            const expectedDurationSec = Number(scene.duration) || 4;
+            if (Math.abs(probe.durationSec - expectedDurationSec) > Math.max(0.5, expectedDurationSec * 0.25)) {
+                throw new Error(`Rendered scene duration mismatch: expected ${expectedDurationSec}s, got ${probe.durationSec.toFixed(3)}s.`);
+            }
             const manifest = {
-                sceneId: `scene-${sceneIndex + 1}`,
+                ...expected,
                 sceneVersion: version,
-                assetFingerprint: hash(scene.visual ?? scene.localAsset),
-                voiceFingerprint: hash(scene.audioPath ?? scene.voiceConfig),
-                scriptFingerprint: hash(scene.voiceoverText),
-                rendererKind: resolveRendererKind(),
                 outputPath,
-                durationSec: Number(scene.duration) || 4,
+                expectedDurationSec,
+                ...probe,
+                reused: false,
                 validatedAt: new Date().toISOString(),
             };
             fs.writeFileSync(`${outputPath}.json`, JSON.stringify(manifest, null, 2));
             return manifest;
+        } catch (error) {
+            try {
+                if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+                if (fs.existsSync(`${outputPath}.json`)) fs.unlinkSync(`${outputPath}.json`);
+            } catch {
+                // Preserve the original rendering or validation error.
+            }
+            throw error;
         } finally {
             fs.rmSync(tempRoot, { recursive: true, force: true });
         }
