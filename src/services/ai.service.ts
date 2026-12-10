@@ -4,6 +4,7 @@ import { BadRequestError, ServiceUnavailableError } from '../lib/errors';
 import { appLogger } from '../lib/logger';
 import { generateContent as ollamaGenerateContent } from '../lib/ollama-client';
 import { ensureOllamaReady } from '../lib/ollama-bootstrap';
+import { aiProviderService } from './ai-provider.service.js';
 
 export interface ScriptGenerationResult {
     title: string;
@@ -145,6 +146,24 @@ async function generateViaOllama(systemInstruction: string, prompt: string): Pro
 }
 
 export async function generateScriptFromPrompt(prompt: string): Promise<ScriptGenerationResult> {
+    const configuredProvider = aiProviderService.list().find((provider) => provider.enabled && provider.isDefault);
+    if (configuredProvider) {
+        const systemInstruction = `You are an expert video script director. Return only JSON with a short title and a script. Divide the script into scenes using [Visual: concise search keywords] tags. Do not add speaker labels.`;
+        try {
+            const response = await aiProviderService.chat(
+                [
+                    { role: 'system', content: systemInstruction },
+                    { role: 'user', content: `Write a video script about: ${prompt}` },
+                ],
+                configuredProvider.id,
+            );
+            const parsed = parseJsonPayload<{ title?: string; script?: string }>(response.content, 'The configured AI provider returned invalid JSON.');
+            return { title: parsed.title || 'Untitled AI Script', script: parsed.script || response.content };
+        } catch (error) {
+            aiLogger.warn('ai.provider_request_failed', { provider: configuredProvider.name }, error);
+            return { title: prompt.slice(0, 60) || 'Untitled', script: `[Visual: ${prompt.slice(0, 80)}]\n${prompt}` };
+        }
+    }
     const useOllama = AI_PROVIDER === 'ollama';
 
     if (useOllama) {

@@ -156,6 +156,30 @@ export const generateScriptBodySchema = z
     })
     .strict();
 
+export const aiProviderKindSchema = z.enum([
+    'ollama',
+    'gemini',
+    'groq',
+    'openrouter',
+    'cloudflare',
+    'sambanova',
+    'openai-compatible',
+]);
+
+export const aiProviderBodySchema = z
+    .object({
+        name: z.string().trim().min(1).max(120),
+        kind: aiProviderKindSchema,
+        baseUrl: z.string().trim().url().max(500),
+        model: z.string().trim().min(1).max(200),
+        apiKey: z.string().max(1000).optional(),
+        enabled: z.boolean().optional().default(true),
+        isDefault: z.boolean().optional().default(false),
+    })
+    .strict();
+
+export const aiProviderUpdateSchema = aiProviderBodySchema.partial().strict();
+
 // ─── Editor operations (Gap I: drive the assistant from HTTP/UI) ───
 
 export const critiqueBodySchema = z

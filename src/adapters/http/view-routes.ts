@@ -5,6 +5,7 @@ const router = Router();
 
 router.get('/', ViewController.renderHome);
 router.get('/dashboard', ViewController.renderDashboard);
+router.get('/ai-providers', ViewController.renderAiProviders);
 router.get('/jobs', ViewController.renderDashboard);
 router.get('/video-download', ViewController.renderVideoDownload);
 router.get('/videos/:videoId', ViewController.renderWatch);

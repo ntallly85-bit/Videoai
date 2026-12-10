@@ -9,6 +9,7 @@ import { PROJECT_NAME, BRAND_COLOR } from '../../constants/config';
 import { absoluteUrl } from '../../shared/http/public-url';
 import { resolveProjectPath } from '../../shared/runtime/paths';
 import { dashboardPage } from '../../views/dashboard.view';
+import { aiProvidersPage } from '../../views/ai-providers.view';
 
 export const renderHome = (req: Request, res: Response) => {
     const { videos, setupStatus, musicFiles, voiceFiles } = portalAppService.getHomePageData(req);
@@ -17,6 +18,10 @@ export const renderHome = (req: Request, res: Response) => {
 
 export const renderDashboard = (req: Request, res: Response) => {
     res.type('html').send(dashboardPage(req, res.locals.cspNonce));
+};
+
+export const renderAiProviders = (req: Request, res: Response) => {
+    res.type('html').send(aiProvidersPage(req, res.locals.cspNonce));
 };
 
 export const renderWatch = (req: Request, res: Response) => {

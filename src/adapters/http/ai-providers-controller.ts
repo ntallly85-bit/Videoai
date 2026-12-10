@@ -1,0 +1,31 @@
+import { Request, Response } from 'express';
+import { aiProviderService } from '../../services/ai-provider.service.js';
+
+export const listProviders = (_req: Request, res: Response) => {
+    res.json({ success: true, data: aiProviderService.list() });
+};
+
+export const createProvider = (req: Request, res: Response) => {
+    const provider = aiProviderService.create(req.body);
+    res.status(201).json({ success: true, data: provider });
+};
+
+export const updateProvider = (req: Request, res: Response) => {
+    const provider = aiProviderService.update(String(req.params.id), req.body);
+    res.json({ success: true, data: provider });
+};
+
+export const deleteProvider = (req: Request, res: Response) => {
+    aiProviderService.remove(String(req.params.id));
+    res.json({ success: true });
+};
+
+export const testProvider = async (req: Request, res: Response) => {
+    const result = await aiProviderService.test(String(req.params.id));
+    res.status(result.ok ? 200 : 502).json({ success: result.ok, data: result, error: result.error });
+};
+
+export const listModels = async (req: Request, res: Response) => {
+    const models = await aiProviderService.listModels(String(req.params.id));
+    res.json({ success: true, data: models });
+};

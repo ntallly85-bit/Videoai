@@ -5,6 +5,7 @@ import { asyncHandler, validateRequest } from '../../lib/validation';
 import { requireLocalAccess } from '../../middleware/local-only';
 import { createMemoryRateLimiter } from '../../middleware/rate-limit';
 import * as AiController from './ai-controller';
+import * as AiProvidersController from './ai-providers-controller';
 import * as FilesController from './files-controller';
 import * as JobsController from './jobs-controller';
 import * as ScenesController from './scenes-controller';
@@ -21,6 +22,8 @@ import {
     critiqueBodySchema,
     editorOpBodySchema,
     generateScriptBodySchema,
+    aiProviderBodySchema,
+    aiProviderUpdateSchema,
     jobIdParamsSchema,
     listJobsQuerySchema,
     catalogIdParamsSchema,
@@ -68,6 +71,12 @@ router.get(
     asyncHandler(VideosController.getVideoById),
 );
 router.get('/voices', asyncHandler(AiController.getVoices));
+router.get('/ai/providers', requireLocalAccess, AiProvidersController.listProviders);
+router.post('/ai/providers', requireLocalAccess, validateRequest({ body: aiProviderBodySchema }), AiProvidersController.createProvider);
+router.patch('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: aiProviderUpdateSchema }), AiProvidersController.updateProvider);
+router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.deleteProvider);
+router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));
+router.get('/ai/providers/:id/models', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.listModels));
 router.get('/setup/status', asyncHandler(SetupController.getStatus));
 router.get('/overview', requireLocalAccess, asyncHandler(DashboardController.getOverview));
 router.get('/device', requireLocalAccess, asyncHandler(DashboardController.getDevice));
