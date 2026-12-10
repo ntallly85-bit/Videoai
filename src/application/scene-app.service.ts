@@ -102,6 +102,16 @@ function findReusableArtifact(scenesDir: string, expected: Record<string, string
     return undefined;
 }
 
+export function sceneArtifactKey(scene: Record<string, unknown>, sceneIndex: number, rendererKind: string): Record<string, string> {
+    return {
+        sceneId: `scene-${sceneIndex + 1}`,
+        assetFingerprint: fingerprint(scene.visual ?? scene.localAsset),
+        voiceFingerprint: fingerprint(scene.audioPath ?? scene.voiceConfig),
+        scriptFingerprint: fingerprint(scene.voiceoverText),
+        rendererKind,
+    };
+}
+
 export class SceneAppService {
     getJobQuality(jobId: string) {
         const storage = resolveJobStorage(jobId);
@@ -160,13 +170,7 @@ export class SceneAppService {
         const scene = getSceneOrThrow(data.scenes, sceneIndex);
         const rendererKind = resolveRendererKind();
         const scenesDir = path.join(storage.workspaceDir, 'render', 'scenes');
-        const expected = {
-            sceneId: `scene-${sceneIndex + 1}`,
-            assetFingerprint: fingerprint(scene.visual ?? scene.localAsset),
-            voiceFingerprint: fingerprint(scene.audioPath ?? scene.voiceConfig),
-            scriptFingerprint: fingerprint(scene.voiceoverText),
-            rendererKind,
-        };
+        const expected = sceneArtifactKey(scene, sceneIndex, rendererKind);
         const reusable = findReusableArtifact(scenesDir, expected);
         if (reusable) return reusable;
 
