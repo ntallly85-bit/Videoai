@@ -27,7 +27,7 @@ export function workspaceSection(
             </div>
         </div>
 
-        <form id="generate-form" class="studio-grid" onsubmit="return false">
+        <form id="generate-form" class="studio-grid">
             <!-- Status Message (spans all columns) -->
             <div id="form-status" class="status" style="grid-column:1 / -1; margin-bottom:10px" hidden></div>
 
