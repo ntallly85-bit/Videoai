@@ -5,6 +5,7 @@ import { renderJobVideo } from '../renderers';
 import { JobPhase, JobRequestOptions, JobStatus } from '../shared/contracts/job.contract';
 import { resolveProjectPath } from '../shared/runtime/paths';
 import { jobStore } from '../infrastructure/persistence/job-store';
+import { resolveJobStorage } from '../infrastructure/persistence/job-storage-resolver';
 import { findVideoFile, sanitizeFolderTitle } from './video.service';
 import { DEFAULT_FALLBACK_VIDEO, MAX_CONCURRENT_JOBS } from '../constants/config';
 import { ConflictError, NotFoundError } from '../lib/errors';
@@ -94,16 +95,12 @@ function ensurePublicId(jobId: string): string {
 
 function getOutputDir(jobId: string): string {
     const job = getJobOrThrow(jobId);
-    if (job.publicId) {
-        return resolveProjectPath('output', job.publicId);
-    }
-
     if (job.outputPath) {
         return path.dirname(job.outputPath);
     }
 
-    const publicId = ensurePublicId(jobId);
-    return resolveProjectPath('output', publicId);
+    if (!job.publicId) ensurePublicId(jobId);
+    return resolveJobStorage(jobId).outputDir;
 }
 
 function hasSceneData(jobId: string): boolean {

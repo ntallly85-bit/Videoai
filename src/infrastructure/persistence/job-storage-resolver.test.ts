@@ -23,6 +23,8 @@ test('resolver keeps jobId and publicId distinct for legacy jobs', () => {
         assert.equal(resolved.publicId, 'published-video');
         assert.match(resolved.outputDir, /output[\\/]published-video$/);
         assert.match(resolved.sceneDataPath, /scene-data\.json$/);
+        assert.match(resolved.metadataFile, /scene-data\.json$/);
+        assert.match(resolved.renderDir, /output[\\/]published-video$/);
     } finally {
         get.mock.restore();
     }
@@ -39,4 +41,8 @@ test('resolver falls back to the job reference for unknown agentic jobs', () => 
     } finally {
         get.mock.restore();
     }
+});
+
+test('resolver rejects traversal in a job reference before touching storage', () => {
+    assert.throws(() => resolveJobStorage('../outside'), /Path traversal is not allowed/);
 });

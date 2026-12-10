@@ -11,12 +11,17 @@ export interface ResolvedJobStorage {
     kind: JobStorageKind;
     outputDir: string;
     workspaceDir: string;
+    renderDir: string;
+    metadataFile: string;
     planPath: string;
     sceneDataPath: string;
+    directorPath: string;
 }
 
 function existingDirectory(...candidates: string[]): string | undefined {
-    return candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isDirectory());
+    return candidates.find((candidate) => {
+        try { return fs.existsSync(candidate) && fs.statSync(candidate).isDirectory(); } catch { return false; }
+    });
 }
 
 /**
@@ -34,7 +39,7 @@ export function resolveJobStorage(jobId: string): ResolvedJobStorage {
 
     const outputDir = existingDirectory(legacyOutputDir, jobOutputDir) || legacyOutputDir;
     const workspaceDir = existingDirectory(agenticWorkspaceDir, legacyWorkspaceDir) || agenticWorkspaceDir;
-    const hasAgenticFiles = fs.existsSync(path.join(agenticWorkspaceDir, 'plan.json'));
+    const hasAgenticFiles = fs.existsSync(path.join(agenticWorkspaceDir, 'plan.json')) || fs.existsSync(path.join(agenticWorkspaceDir, 'job.json'));
     const hasLegacyFiles = fs.existsSync(path.join(legacyOutputDir, 'scene-data.json'));
 
     let kind: JobStorageKind = 'unknown';
@@ -48,7 +53,10 @@ export function resolveJobStorage(jobId: string): ResolvedJobStorage {
         kind,
         outputDir,
         workspaceDir,
+        renderDir: hasAgenticFiles ? path.join(workspaceDir, 'render') : outputDir,
+        metadataFile: hasAgenticFiles ? path.join(workspaceDir, 'job.json') : path.join(outputDir, 'scene-data.json'),
         planPath: path.join(workspaceDir, 'plan.json'),
         sceneDataPath: path.join(outputDir, 'scene-data.json'),
+        directorPath: path.join(workspaceDir, 'director.json'),
     };
 }
