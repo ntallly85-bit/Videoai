@@ -94,6 +94,13 @@ export type JobState =
     'pending' | 'processing' | 'awaiting_review' | 'cancelling' | 'cancelled' | 'completed' | 'failed';
 export type JobPhase = 'generate' | 'review' | 'render' | 'completed';
 
+export type JobCheckpoint = {
+    phase: JobPhase;
+    savedAt: number;
+    artifactPaths?: string[];
+    artifactFingerprint?: string;
+};
+
 export type JobStatus = {
     id: string;
     title?: string;
@@ -110,6 +117,7 @@ export type JobStatus = {
     endTime?: number;
     cancelRequested: boolean;
     retryCount: number;
+    checkpoint?: JobCheckpoint;
     request?: StoredJobRequest;
 };
 

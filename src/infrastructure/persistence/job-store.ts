@@ -7,6 +7,7 @@ import {
     JobStatus,
     JobTextConfig,
     StoredJobRequest,
+    JobCheckpoint,
 } from '../../shared/contracts/job.contract';
 import { resolveProjectPath, resolveWorkspacePath } from '../../shared/runtime/paths';
 import { jobProgressBus } from './job-progress-bus';
@@ -105,8 +106,16 @@ function normalizeRequest(value: unknown): StoredJobRequest | undefined {
             templateId: typeof options.templateId === 'string' ? options.templateId : undefined,
             characterId: typeof options.characterId === 'string' ? options.characterId : undefined,
             channelId: typeof options.channelId === 'string' ? options.channelId : undefined,
-        } satisfies JobRequestOptions,
+    } satisfies JobRequestOptions,
     };
+}
+
+function normalizeCheckpoint(value: unknown): JobCheckpoint | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const raw = value as Record<string, unknown>;
+    if (!isJobPhase(raw.phase) || typeof raw.savedAt !== 'number' || !Number.isFinite(raw.savedAt)) return undefined;
+    const artifactPaths = Array.isArray(raw.artifactPaths) ? raw.artifactPaths.filter((item): item is string => typeof item === 'string').slice(0, 100) : undefined;
+    return { phase: raw.phase, savedAt: raw.savedAt, artifactPaths, artifactFingerprint: typeof raw.artifactFingerprint === 'string' ? raw.artifactFingerprint.slice(0, 200) : undefined };
 }
 
 function resolveJobOutputDir(job: Pick<JobStatus, 'publicId' | 'outputPath'>): string | null {
@@ -178,6 +187,7 @@ function normalizeJobRecord(value: unknown): JobStatus | null {
             typeof raw.retryCount === 'number' && Number.isFinite(raw.retryCount) && raw.retryCount >= 0
                 ? Math.floor(raw.retryCount)
                 : 0,
+        checkpoint: normalizeCheckpoint(raw.checkpoint),
         request: normalizeRequest(raw.request),
     };
 }
