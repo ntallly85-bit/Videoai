@@ -12,6 +12,23 @@ export const getJobStatus = (req: Request, res: Response) => {
     res.json({ success: true, data: mediaAppService.buildJobResponse(job, req) });
 };
 
+export const getJobLogs = (req: Request, res: Response) => {
+    const job = getJobOrThrow(String(req.params.jobId), (id) => jobStore.get(id));
+    res.json({
+        success: true,
+        data: {
+            jobId: job.id,
+            status: job.status,
+            phase: job.phase,
+            message: job.message,
+            error: job.error || null,
+            errorDetails: job.errorDetails || null,
+            retryCount: job.retryCount,
+            updatedAt: new Date(job.updatedAt).toISOString(),
+        },
+    });
+};
+
 export const listJobs = (req: Request, res: Response) => {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const page = Number(req.query.page) || 1;

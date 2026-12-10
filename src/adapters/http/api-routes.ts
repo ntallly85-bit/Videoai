@@ -70,6 +70,12 @@ router.post(
 router.get('/jobs', validateRequest({ query: listJobsQuerySchema }), asyncHandler(JobsController.listJobs));
 router.get('/jobs/:jobId', validateRequest({ params: jobIdParamsSchema }), asyncHandler(JobsController.getJobStatus));
 router.get(
+    '/jobs/:jobId/logs',
+    requireLocalAccess,
+    validateRequest({ params: jobIdParamsSchema }),
+    asyncHandler(JobsController.getJobLogs),
+);
+router.get(
     '/jobs/:jobId/events',
     validateRequest({ params: jobIdParamsSchema }),
     JobsController.streamJobEvents,
