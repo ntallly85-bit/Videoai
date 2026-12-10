@@ -6,6 +6,7 @@ import { requireLocalAccess } from '../../middleware/local-only';
 import { createMemoryRateLimiter } from '../../middleware/rate-limit';
 import * as AiController from './ai-controller';
 import * as AiProvidersController from './ai-providers-controller';
+import * as ElevenLabsController from './elevenlabs-controller';
 import * as DirectorController from './director-controller';
 import * as FilesController from './files-controller';
 import * as JobsController from './jobs-controller';
@@ -52,6 +53,7 @@ import {
     viewFileQuerySchema,
     saveToBodySchema,
     socialDownloadBodySchema,
+    elevenLabsCredentialSchema,
 } from '../../schemas/api.schemas';
 
 const router = Router();
@@ -76,6 +78,11 @@ router.get(
 router.get('/voices', asyncHandler(AiController.getVoices));
 router.get('/ai/providers', requireLocalAccess, AiProvidersController.listProviders);
 router.post('/ai/providers', requireLocalAccess, validateRequest({ body: aiProviderBodySchema }), AiProvidersController.createProvider);
+router.get('/tts/elevenlabs', requireLocalAccess, ElevenLabsController.status);
+router.put('/tts/elevenlabs', requireLocalAccess, validateRequest({ body: elevenLabsCredentialSchema }), ElevenLabsController.save);
+router.delete('/tts/elevenlabs', requireLocalAccess, ElevenLabsController.remove);
+router.post('/tts/elevenlabs/test', requireLocalAccess, asyncHandler(ElevenLabsController.test));
+router.get('/tts/elevenlabs/voices', requireLocalAccess, asyncHandler(ElevenLabsController.voices));
 router.patch('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: aiProviderUpdateSchema }), AiProvidersController.updateProvider);
 router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.deleteProvider);
 router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));

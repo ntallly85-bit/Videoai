@@ -54,6 +54,10 @@ export const updateEnvBodySchema = z
         message: 'At least one environment value must be provided.',
     });
 
+export const elevenLabsCredentialSchema = z.object({
+    apiKey: z.string().trim().min(1).max(300),
+}).strict();
+
 export const jobIdParamsSchema = z
     .object({
         jobId: z

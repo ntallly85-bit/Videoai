@@ -8,6 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo, logWarn } from '../../../shared/logging/runtime-logging.js';
+import { secureCredentialRepository } from '../../../infrastructure/persistence/secure-credential-repository.js';
 
 export interface ElevenLabsVoice {
     voice_id: string;
@@ -27,23 +28,29 @@ export interface ElevenLabsOptions {
 }
 
 const API_BASE = 'https://api.elevenlabs.io/v1';
+const CREDENTIAL_ID = 'tts.elevenlabs.apiKey';
 const DEFAULT_MODEL = 'eleven_multilingual_v2';
 const DEFAULT_VOICE = '21m00Tcm4TlvDq8ikWAM'; // Rachel
 
 /** Check if ElevenLabs is configured */
 export function isElevenLabsConfigured(): boolean {
-    return !!process.env.ELEVENLABS_API_KEY;
+    return Boolean(getApiKey());
 }
 
 /** Get API key from env */
 function getApiKey(): string {
-    return process.env.ELEVENLABS_API_KEY || '';
+    try { return secureCredentialRepository.get(CREDENTIAL_ID) || process.env.ELEVENLABS_API_KEY || ''; }
+    catch { return process.env.ELEVENLABS_API_KEY || ''; }
+}
+
+function getApiBase(): string {
+    return process.env.ELEVENLABS_API_BASE_URL?.trim() || API_BASE;
 }
 
 /** Get list of available voices */
 export async function getVoices(): Promise<ElevenLabsVoice[]> {
     try {
-        const res = await fetch(`${API_BASE}/voices`, {
+        const res = await fetch(`${getApiBase()}/voices`, {
             headers: { 'xi-api-key': getApiKey() },
         });
 
@@ -66,10 +73,22 @@ export async function getVoices(): Promise<ElevenLabsVoice[]> {
     }
 }
 
+export async function checkConnection(): Promise<{ ok: boolean; status: number; error?: string }> {
+    if (!getApiKey()) return { ok: false, status: 400, error: 'ElevenLabs API key is not configured.' };
+    try {
+        const res = await fetch(`${getApiBase()}/user`, { headers: { 'xi-api-key': getApiKey() } });
+        return res.ok
+            ? { ok: true, status: res.status }
+            : { ok: false, status: res.status, error: `ElevenLabs rejected the key (${res.status}).` };
+    } catch (error: any) {
+        return { ok: false, status: 502, error: `ElevenLabs connection failed: ${error?.message || error}` };
+    }
+}
+
 /** Preview a voice (generate short sample) */
 export async function previewVoice(voiceId: string = DEFAULT_VOICE): Promise<string> {
     try {
-        const res = await fetch(`${API_BASE}/voices/${voiceId}/samples`, {
+        const res = await fetch(`${getApiBase()}/voices/${voiceId}/samples`, {
             headers: { 'xi-api-key': getApiKey() },
         });
 
@@ -100,7 +119,7 @@ export async function synthesize(
     logInfo(`[ELEVENLABS] Synthesizing with voice ${voiceId}, model ${model}`);
 
     try {
-        const res = await fetch(`${API_BASE}/text-to-speech/${voiceId}`, {
+        const res = await fetch(`${getApiBase()}/text-to-speech/${voiceId}`, {
             method: 'POST',
             headers: {
                 'xi-api-key': getApiKey(),
