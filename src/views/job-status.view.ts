@@ -39,6 +39,13 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         .scene-progress-card .scene-state.pending { color: var(--muted); }
         .job-artifact { align-items: flex-start; flex-direction: column; }
         .job-artifact code { max-width: 100%; overflow-wrap: anywhere; color: var(--brand); font-size: 11px; }
+        .live-preview-panel { margin-top: 24px; display: grid; gap: 14px; }
+        .live-preview-screen { min-height: 260px; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line); background: #0f172a; display: grid; place-items: center; position: relative; }
+        .live-preview-screen img, .live-preview-screen video { width: 100%; height: min(52vw, 430px); min-height: 260px; object-fit: contain; background: #0f172a; }
+        .live-preview-empty { padding: 60px 20px; text-align: center; color: #cbd5e1; }
+        .live-preview-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .live-preview-controls .button { min-width: 92px; }
+        .live-preview-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         @media (max-width: 700px) { .job-detail-grid { grid-template-columns: 1fr; } }
         @media (max-width: 700px) { .job-stage-track { grid-template-columns: 1fr; gap: 7px; } .job-stage::after { top: -8px; left: 50%; width: 2px; height: 8px; } .job-stage:first-child::after { display: none; } }
         
@@ -320,6 +327,19 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         </div>
     </section>
 
+    <section class="panel glass live-preview-panel" aria-label="Live scene preview">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div><span class="eyebrow">Live preview</span><h2 style="margin:8px 0 0">معاينة المشاهد أثناء الإنشاء</h2></div>
+            <span id="live-preview-status" class="muted">بانتظار أول وسيط...</span>
+        </div>
+        <div id="live-preview-screen" class="live-preview-screen"><div class="live-preview-empty">ستظهر الصورة أو الفيديو فور توفره أثناء الرندر.</div></div>
+        <div class="live-preview-controls">
+            <button type="button" id="live-preview-prev" class="button secondary small" disabled>السابق</button>
+            <strong id="live-preview-caption" class="live-preview-caption muted">لا يوجد مشهد متاح بعد</strong>
+            <button type="button" id="live-preview-next" class="button secondary small" disabled>التالي</button>
+        </div>
+    </section>
+
     <section class="panel glass job-stage-panel" aria-label="Job production timeline">
         <div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
             <div><span class="eyebrow">Live production</span><h2 style="margin:8px 0 0">مراحل إنشاء الفيديو</h2></div>
@@ -389,6 +409,8 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         let currentJob = null;
         let lastSceneFetchAt = 0;
         let lastQualityFetchAt = 0;
+        let livePreviewIndex = 0;
+        let livePreviewTimer = null;
         const audioPlayer = new Audio();
         let lastSceneHash = '';
 
@@ -579,6 +601,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             currentJob = data;
             setStatusMessage(currentJob);
             renderJobArtifacts(currentJob);
+            renderLivePreview(scenes, currentJob);
             if (currentJob.status === 'completed' || currentJob.stage === 'verification') loadJobQuality();
             updateEditorState(currentJob);
             refreshActions(currentJob);
@@ -694,7 +717,10 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             applyJobData(Object.assign({}, currentJob || {}, event));
         });
 
-        window.addEventListener('pagehide', () => jobViewModel.unsubscribe());
+        window.addEventListener('pagehide', () => {
+            jobViewModel.unsubscribe();
+            if (livePreviewTimer) clearInterval(livePreviewTimer);
+        });
 
         function refreshActions(data) {
              renderPrimaryActions(data);
@@ -710,6 +736,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                     scenes = json.data;
                     lastSceneHash = hash;
                     renderSceneProgress(scenes);
+                    renderLivePreview(scenes, currentJob);
                     renderTimeline();
                 }
             } catch (error) {
@@ -732,6 +759,69 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                 return '<div class="scene-progress-card"><span><strong>مشهد ' + (index + 1) + '</strong> — ' + escapeHtml(summary || 'قيد التجهيز') + '</span><span class="scene-state ' + (complete ? '' : 'pending') + '">' + (complete ? 'جاهز' : (visualReady ? 'بانتظار الصوت' : 'بانتظار الوسائط')) + '</span></div>';
             }).join('');
         }
+
+        function scenePreviewUrl(scene) {
+            const localPath = scene && scene.visual && scene.visual.localPath;
+            return localPath ? '/api/fs/view?path=' + encodeURIComponent(localPath) : '';
+        }
+
+        function renderLivePreview(sceneList, data) {
+            const screen = document.getElementById('live-preview-screen');
+            const caption = document.getElementById('live-preview-caption');
+            const status = document.getElementById('live-preview-status');
+            const prev = document.getElementById('live-preview-prev');
+            const next = document.getElementById('live-preview-next');
+            if (!screen || !caption || !status || !prev || !next) return;
+
+            if (data && data.status === 'completed' && data.videoUrl) {
+                screen.innerHTML = '<video src="' + escapeHtml(data.videoUrl) + '" controls autoplay muted loop playsinline></video>';
+                caption.textContent = 'الفيديو النهائي';
+                status.textContent = 'المعاينة النهائية جاهزة';
+                prev.disabled = true;
+                next.disabled = true;
+                if (livePreviewTimer) { clearInterval(livePreviewTimer); livePreviewTimer = null; }
+                return;
+            }
+
+            const available = (sceneList || []).filter((scene) => scenePreviewUrl(scene));
+            if (!available.length) {
+                screen.innerHTML = '<div class="live-preview-empty">ستظهر الصورة أو الفيديو فور توفره أثناء الرندر.</div>';
+                caption.textContent = 'لا يوجد مشهد متاح بعد';
+                status.textContent = data && data.message ? data.message : 'بانتظار أول وسيط...';
+                prev.disabled = true;
+                next.disabled = true;
+                if (livePreviewTimer) { clearInterval(livePreviewTimer); livePreviewTimer = null; }
+                return;
+            }
+
+            livePreviewIndex = Math.max(0, Math.min(livePreviewIndex, available.length - 1));
+            const scene = available[livePreviewIndex];
+            const url = scenePreviewUrl(scene);
+            const isVideo = scene.visual && scene.visual.type === 'video';
+            screen.innerHTML = isVideo
+                ? '<video src="' + escapeHtml(url) + '" autoplay muted loop playsinline controls></video>'
+                : '<img src="' + escapeHtml(url) + '" alt="معاينة المشهد ' + (livePreviewIndex + 1) + '">';
+            caption.textContent = 'مشهد ' + (livePreviewIndex + 1) + ' من ' + (sceneList || []).length;
+            status.textContent = data && data.stage ? 'المرحلة الحالية: ' + data.stage : 'معاينة الوسائط المتاحة';
+            prev.disabled = available.length < 2;
+            next.disabled = available.length < 2;
+
+            if (!livePreviewTimer && available.length > 1) {
+                livePreviewTimer = setInterval(function () {
+                    livePreviewIndex = (livePreviewIndex + 1) % available.length;
+                    renderLivePreview(sceneList, currentJob);
+                }, 5000);
+            }
+        }
+
+        document.getElementById('live-preview-prev').addEventListener('click', () => {
+            livePreviewIndex = Math.max(0, livePreviewIndex - 1);
+            renderLivePreview(scenes, currentJob);
+        });
+        document.getElementById('live-preview-next').addEventListener('click', () => {
+            livePreviewIndex += 1;
+            renderLivePreview(scenes, currentJob);
+        });
 
         function renderJobArtifacts(data) {
             const container = document.getElementById('job-artifact-list');
