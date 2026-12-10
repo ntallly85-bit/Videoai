@@ -255,7 +255,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
 
     const body = `
     ${styles}
-    <section class="hero-surface">
+    <section id="job-status" class="hero-surface">
         <div class="hero-grid">
             <div class="stack">
                 <span class="eyebrow">Project Hub</span>

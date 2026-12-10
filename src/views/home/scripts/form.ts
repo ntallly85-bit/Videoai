@@ -78,7 +78,9 @@ form?.addEventListener('submit', async (e) => {
         if (!res.ok || !json.success) {
             throw new Error(json.error || 'Unable to start render.');
         }
-        window.location.href = json.data.statusPageUrl;
+        const statusUrl = new URL(json.data.statusPageUrl, window.location.origin);
+        statusUrl.hash = 'job-status';
+        window.location.href = statusUrl.toString();
     } catch (err) {
         setMessage(status, err instanceof Error ? err.message : 'Unable to start render.', false);
     } finally {
