@@ -82,6 +82,12 @@ router.post(
     validateRequest({ params: sceneParamsSchema, body: updateSceneBodySchema }),
     asyncHandler(ScenesController.updateJobScene),
 );
+router.post(
+    '/jobs/:jobId/scenes/:sceneIndex/render',
+    requireLocalAccess,
+    validateRequest({ params: sceneParamsSchema }),
+    asyncHandler(ScenesController.renderJobScene),
+);
 router.delete(
     '/jobs/:jobId/scenes/:sceneIndex',
     requireLocalAccess,

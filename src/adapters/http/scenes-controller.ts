@@ -38,3 +38,11 @@ export const refineSceneWithAI = async (req: Request, res: Response) => {
     );
     res.json({ success: true, data: updatedScene });
 };
+
+export const renderJobScene = async (req: Request, res: Response) => {
+    const artifact = await sceneAppService.renderScene(
+        String(req.params.jobId),
+        toSceneIndex(String(req.params.sceneIndex)),
+    );
+    res.json({ success: true, data: artifact });
+};
