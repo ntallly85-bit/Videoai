@@ -544,6 +544,48 @@ export function workspaceSection(
                             <div id="ai-provider-status" class="inline-status" role="status"></div>
                         </div>
                     </details>
+
+                    <details class="option-sheet" id="services-sheet">
+                        <summary>
+                            <span class="option-icon" aria-hidden="true">🔐</span>
+                            <span class="option-copy">
+                                <strong>خدمات الإنتاج والمفاتيح</strong>
+                                <small id="services-summary">ElevenLabs والوسائط والذكاء الاصطناعي</small>
+                            </span>
+                            <span class="option-chevron" aria-hidden="true">⌄</span>
+                        </summary>
+                        <div class="option-body">
+                            <div class="subtle-box">
+                                <div class="subtle-box-title"><span>ElevenLabs</span><span id="eleven-status" class="field-help">جارٍ التحقق...</span></div>
+                                <div class="field">
+                                    <label for="eleven-api-key">مفتاح ElevenLabs</label>
+                                    <input id="eleven-api-key" type="password" autocomplete="new-password" placeholder="لا يتم عرضه بعد الحفظ">
+                                </div>
+                                <div class="quick-actions">
+                                    <button type="button" id="eleven-save" class="chip-button">حفظ مشفّر</button>
+                                    <button type="button" id="eleven-test" class="chip-button">اختبار الاتصال</button>
+                                    <button type="button" id="eleven-remove" class="chip-button">حذف</button>
+                                </div>
+                            </div>
+                            <div class="subtle-box">
+                                <div class="subtle-box-title"><span>مصادر الوسائط ومساعد النص</span><span class="field-help">تُحفظ في إعدادات الخادم</span></div>
+                                <div class="field">
+                                    <label for="service-pexels">Pexels API Key</label>
+                                    <input id="service-pexels" type="password" autocomplete="new-password" placeholder="اختياري للبحث عن الفيديوهات">
+                                </div>
+                                <div class="field">
+                                    <label for="service-pixabay">Pixabay API Key</label>
+                                    <input id="service-pixabay" type="password" autocomplete="new-password" placeholder="اختياري كمصدر احتياطي">
+                                </div>
+                                <div class="field">
+                                    <label for="service-gemini">Gemini API Key</label>
+                                    <input id="service-gemini" type="password" autocomplete="new-password" placeholder="اختياري لمساعد النص">
+                                </div>
+                                <button type="button" id="services-save" class="chip-button">حفظ مفاتيح الخدمات</button>
+                            </div>
+                            <div id="services-status" class="inline-status" role="status"></div>
+                        </div>
+                    </details>
                 </div>
 
                 <div class="generate-dock" id="generate-dock">

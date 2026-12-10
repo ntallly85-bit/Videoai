@@ -242,6 +242,86 @@ providerSaveButton?.addEventListener('click', async function () {
 
 loadProviders();
 
+const elevenKeyInput = studioGet('eleven-api-key');
+const elevenStatus = studioGet('eleven-status');
+const servicesStatus = studioGet('services-status');
+
+function servicesMessage(message, ok) {
+    if (!servicesStatus) return;
+    servicesStatus.textContent = message;
+    servicesStatus.classList.toggle('success', !!ok);
+}
+
+async function loadServiceStatus() {
+    try {
+        const [setupResponse, elevenResponse] = await Promise.all([
+            fetch('/api/setup/status', { cache: 'no-store' }),
+            fetch('/api/tts/elevenlabs', { cache: 'no-store' })
+        ]);
+        const setupJson = await setupResponse.json();
+        const elevenJson = await elevenResponse.json();
+        const setup = setupJson.data || {};
+        if (elevenStatus) elevenStatus.textContent = elevenJson.data?.hasApiKey ? 'مفتاح محفوظ' : 'غير مضبوط';
+        if (servicesStatus) servicesStatus.textContent = [
+            setup.hasPexelsKey ? 'Pexels جاهز' : 'Pexels غير مضبوط',
+            setup.hasPixabayKey ? 'Pixabay جاهز' : 'Pixabay غير مضبوط',
+            setup.hasGeminiKey ? 'Gemini جاهز' : 'Gemini غير مضبوط'
+        ].join(' · ');
+    } catch (error) { servicesMessage(error instanceof Error ? error.message : 'تعذر تحميل حالة الخدمات', false); }
+}
+
+studioGet('eleven-save')?.addEventListener('click', async function () {
+    const key = elevenKeyInput ? elevenKeyInput.value.trim() : '';
+    if (!key) { servicesMessage('أدخل مفتاح ElevenLabs أولًا.', false); return; }
+    try {
+        const response = await fetch('/api/tts/elevenlabs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKey: key }) });
+        const json = await response.json();
+        if (!response.ok || !json.success) throw new Error(json.error || 'تعذر حفظ مفتاح ElevenLabs');
+        if (elevenKeyInput) elevenKeyInput.value = '';
+        if (elevenStatus) elevenStatus.textContent = 'مفتاح محفوظ ومشفّر';
+        servicesMessage('تم حفظ مفتاح ElevenLabs مشفّرًا.', true);
+    } catch (error) { servicesMessage(error instanceof Error ? error.message : 'تعذر حفظ المفتاح', false); }
+});
+
+studioGet('eleven-test')?.addEventListener('click', async function () {
+    servicesMessage('جارٍ اختبار اتصال ElevenLabs...', true);
+    try {
+        const response = await fetch('/api/tts/elevenlabs/test', { method: 'POST' });
+        const json = await response.json();
+        if (!response.ok || !json.success) throw new Error(json.error || 'فشل اتصال ElevenLabs');
+        servicesMessage('اتصال ElevenLabs ناجح.', true);
+    } catch (error) { servicesMessage(error instanceof Error ? error.message : 'فشل الاتصال', false); }
+});
+
+studioGet('eleven-remove')?.addEventListener('click', async function () {
+    try {
+        const response = await fetch('/api/tts/elevenlabs', { method: 'DELETE' });
+        const json = await response.json();
+        if (!response.ok || !json.success) throw new Error(json.error || 'تعذر حذف المفتاح');
+        if (elevenStatus) elevenStatus.textContent = 'غير مضبوط';
+        servicesMessage('تم حذف مفتاح ElevenLabs.', true);
+    } catch (error) { servicesMessage(error instanceof Error ? error.message : 'تعذر الحذف', false); }
+});
+
+studioGet('services-save')?.addEventListener('click', async function () {
+    const payload = {};
+    [['service-pexels', 'PEXELS_API_KEY'], ['service-pixabay', 'PIXABAY_API_KEY'], ['service-gemini', 'GEMINI_API_KEY']].forEach(function (entry) {
+        const value = studioValue(entry[0]).trim();
+        if (value) payload[entry[1]] = value;
+    });
+    if (!Object.keys(payload).length) { servicesMessage('أدخل مفتاح خدمة واحدًا على الأقل.', false); return; }
+    try {
+        const response = await fetch('/api/setup/env', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const json = await response.json();
+        if (!response.ok || !json.success) throw new Error(json.error || 'تعذر حفظ مفاتيح الخدمات');
+        ['service-pexels', 'service-pixabay', 'service-gemini'].forEach(function (id) { const field = studioGet(id); if (field) field.value = ''; });
+        servicesMessage('تم حفظ مفاتيح الخدمات على الخادم.', true);
+        loadServiceStatus();
+    } catch (error) { servicesMessage(error instanceof Error ? error.message : 'تعذر حفظ المفاتيح', false); }
+});
+
+loadServiceStatus();
+
 async function loadCatalogs() {
     const statusElement = studioGet('catalog-status');
     try {
