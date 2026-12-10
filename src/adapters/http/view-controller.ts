@@ -8,10 +8,15 @@ import { portalAppService } from '../../application/portal-app.service';
 import { PROJECT_NAME, BRAND_COLOR } from '../../constants/config';
 import { absoluteUrl } from '../../shared/http/public-url';
 import { resolveProjectPath } from '../../shared/runtime/paths';
+import { dashboardPage } from '../../views/dashboard.view';
 
 export const renderHome = (req: Request, res: Response) => {
     const { videos, setupStatus, musicFiles, voiceFiles } = portalAppService.getHomePageData(req);
     res.type('html').send(homePage(req, videos, setupStatus, musicFiles, voiceFiles, res.locals.cspNonce));
+};
+
+export const renderDashboard = (req: Request, res: Response) => {
+    res.type('html').send(dashboardPage(req, res.locals.cspNonce));
 };
 
 export const renderWatch = (req: Request, res: Response) => {

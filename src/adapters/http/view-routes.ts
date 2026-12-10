@@ -4,6 +4,8 @@ import * as ViewController from './view-controller';
 const router = Router();
 
 router.get('/', ViewController.renderHome);
+router.get('/dashboard', ViewController.renderDashboard);
+router.get('/jobs', ViewController.renderDashboard);
 router.get('/video-download', ViewController.renderVideoDownload);
 router.get('/videos/:videoId', ViewController.renderWatch);
 router.get('/jobs/:jobId', ViewController.renderJob);
