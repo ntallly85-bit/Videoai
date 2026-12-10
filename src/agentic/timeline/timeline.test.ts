@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { compilePlanToTimeline, validateTimeline, rippleDeleteScene, retimeScene, cutPoints } from './timeline.js';
-import { directScenes, energyCurve, cutHint } from './director.js';
+import { directScenes, directScenesAsync, energyCurve, cutHint } from './director.js';
 import {
     relevanceScore,
     aestheticScore,
@@ -66,6 +66,18 @@ describe('director', () => {
         assert.ok(beats.every((b) => b.energy >= 0 && b.energy <= 1));
         assert.deepEqual(energyCurve(beats).length, 3);
         assert.ok(cutHint(beats[0]).maxHoldSec > 0);
+    });
+    it('applies valid structured AI direction and ignores invalid fields', async () => {
+        const beats = await directScenesAsync(['hook text', 'build text'], {
+            llmDirection: async () => [
+                { sceneIndex: 0, shotSize: 'closeup', cameraMove: 'push-in', pacingSec: 6, reasoning: 'focus' },
+                { sceneIndex: 99, shotSize: 'invalid' as never },
+            ],
+        });
+        assert.equal(beats[0].shotSize, 'closeup');
+        assert.equal(beats[0].cameraMove, 'push-in');
+        assert.equal(beats[0].pacingSec, 6);
+        assert.equal(beats.length, 2);
     });
 });
 

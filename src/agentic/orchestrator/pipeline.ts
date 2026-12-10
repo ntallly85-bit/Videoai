@@ -585,8 +585,8 @@ export async function runAgenticPipeline(
     // ADVANCED (timeline IR): persist timeline.json + director.json best-effort.
     // Additive observability — never blocks pipeline on failure.
     try {
-        const { buildTimelineArtifacts, persistTimelineArtifacts } = await import('../timeline/integrate.js');
-        const artifacts = buildTimelineArtifacts(plan as never, null, {
+        const { buildTimelineArtifactsAsync, persistTimelineArtifacts } = await import('../timeline/integrate.js');
+        const artifacts = await buildTimelineArtifactsAsync(plan as never, null, {
             jCutSec: (req as { jCutSec?: number }).jCutSec ?? 0.4,
             crossfadeSec: (req as { crossfadeSec?: number }).crossfadeSec ?? 0.5,
         });

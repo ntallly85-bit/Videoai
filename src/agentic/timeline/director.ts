@@ -28,6 +28,8 @@ export interface DirectorOpts {
     variablePacing?: boolean;
     /** Optional LLM rerank: (texts) => bestHookIndex */
     llmHook?: (texts: string[]) => Promise<number | null>;
+    /** Optional structured LLM direction. Invalid or partial values are ignored per scene. */
+    llmDirection?: (texts: string[]) => Promise<Partial<DirectorBeat>[]>;
 }
 
 const HOOK_RE =
@@ -127,6 +129,27 @@ export async function directScenesAsync(texts: string[], opts: DirectorOpts = {}
                     energy: clamp(beats[picked].energy + 0.1, 0, 1),
                     reasoning: beats[picked].reasoning + ' +llm-hook',
                 };
+            }
+        } catch {
+            /* heuristic stands */
+        }
+    }
+    if (opts.llmDirection) {
+        try {
+            const directions = await opts.llmDirection(texts);
+            for (const direction of directions) {
+                const index = Number(direction.sceneIndex);
+                if (!Number.isInteger(index) || index < 0 || index >= beats.length) continue;
+                const current = beats[index];
+                const next: DirectorBeat = {
+                    ...current,
+                    beat: direction.beat && ['hook', 'build', 'payoff', 'bridge'].includes(direction.beat) ? direction.beat : current.beat,
+                    shotSize: direction.shotSize && ['wide', 'medium', 'closeup', 'extreme-closeup'].includes(direction.shotSize) ? direction.shotSize : current.shotSize,
+                    cameraMove: direction.cameraMove && ['static', 'push-in', 'pull-out', 'pan-left', 'pan-right', 'kenburns', 'parallax'].includes(direction.cameraMove) ? direction.cameraMove : current.cameraMove,
+                    pacingSec: typeof direction.pacingSec === 'number' ? clamp(direction.pacingSec, 2, 8) : current.pacingSec,
+                    reasoning: typeof direction.reasoning === 'string' && direction.reasoning.trim() ? `${current.reasoning} +llm:${direction.reasoning.trim().slice(0, 160)}` : current.reasoning,
+                };
+                beats[index] = next;
             }
         } catch {
             /* heuristic stands */
