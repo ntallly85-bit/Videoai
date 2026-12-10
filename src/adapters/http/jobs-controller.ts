@@ -41,6 +41,10 @@ export const listJobs = (req: Request, res: Response) => {
     const total = filteredJobs.length;
     const start = (page - 1) * pageSize;
     const jobs = filteredJobs.slice(start, start + pageSize);
+    const counts = jobStore.all().reduce<Record<string, number>>((summary, job) => {
+        summary[job.status] = (summary[job.status] || 0) + 1;
+        return summary;
+    }, {});
     res.json({
         success: true,
         data: jobs,
@@ -49,6 +53,7 @@ export const listJobs = (req: Request, res: Response) => {
             pageSize,
             total,
             totalPages: Math.ceil(total / pageSize),
+            counts,
         },
     });
 };
@@ -67,6 +72,7 @@ export const streamJobEvents = (req: Request, res: Response) => {
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
+    res.write('retry: 3000\n\n');
 
     const writeEvent = (event: JobProgressEvent) => {
         res.write(`event: job-progress\ndata: ${JSON.stringify(event)}\n\n`);
