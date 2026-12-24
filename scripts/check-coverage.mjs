@@ -7,9 +7,8 @@
 //
 // The "all files | line% | branch% | funcs%" summary row is parsed; the line
 // percentage is compared against MIN_LINE_COVERAGE (default 80). Keeping the
-// floor slightly below the current ~82% means a genuine regression (not
-// harmless refactors) turns CI red, satisfying the empirical-proof bar that
-// production changes must not silently erode coverage.
+// floor slightly below the level the suite actually measures (~76.35% in CI)
+// means a genuine regression, not a harmless refactor, turns CI red.
 
 import { readFileSync } from 'node:fs';
 
