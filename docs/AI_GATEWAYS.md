@@ -13,10 +13,13 @@ instead of provider HTTP directly.
 
 ## UI
 
-- `/ai-providers` — full manager: gateway and direct tabs, routing policy, usage stats,
-  credentials, model discovery, connection test, image smoke test, visual identity.
+- `/ai-providers` — full manager, opening on the **direct provider catalog (116 presets)**
+  with search and category filters; the gateway tab holds the five routing gateways. Also
+  includes routing policy, usage stats, credentials, model discovery, connection test,
+  image smoke test, and visual identity. Choosing a catalog card pre-fills the add form.
 - `/settings#gateways` — the same manager embedded in the Settings Center, scoped to the
-  gateway group, next to the global rotation policy.
+  gateway group, next to the global rotation policy. It links to the full catalog for direct
+  providers.
 
 Both screens use `src/views/components/ai-provider-manager.ts`; there is no second
 implementation to keep in sync.

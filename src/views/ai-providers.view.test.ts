@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Request } from 'express';
 import { aiProvidersPage } from './ai-providers.view.js';
+import { PROVIDER_PRESETS } from '../lib/ai/provider-catalog.js';
 
 test('AI providers page includes director controls and Ollama discovery', () => {
     const html = aiProvidersPage({} as Request, 'test-nonce');
@@ -27,4 +28,14 @@ test('AI providers page exposes identity and adapter inputs', () => {
     assert.match(html, /name="imageAdapter"/);
     assert.match(html, /JSON\.parse\(/);
     assert.match(html, /IMAGE_ADAPTERS_JSON/);
+});
+
+test('AI providers page exposes the full searchable provider catalog', () => {
+    const html = aiProvidersPage({} as Request, 'test-nonce');
+    assert.ok(PROVIDER_PRESETS.length >= 70, `expected at least 70 presets, got ${PROVIDER_PRESETS.length}`);
+    assert.match(html, new RegExp(`المزوّدات المباشرة \\(${PROVIDER_PRESETS.length}\\)`));
+    assert.match(html, /pm-catalog-grid/);
+    assert.match(html, /pm-catalog-search/);
+    assert.match(html, /data-catalog-filter="image"/);
+    assert.match(html, /data-panel="direct">/);
 });

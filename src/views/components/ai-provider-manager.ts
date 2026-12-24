@@ -9,8 +9,8 @@ export function providerManagerMarkup(group: ProviderGroup): string {
     const title = group === 'gateways' ? 'بوابات الذكاء الاصطناعي' : 'المزوّدات المباشرة';
     const hint =
         group === 'gateways'
-            ? 'FreeLLMAPI وOmniRoute وFreeLLMAPI Extended وFree LLM Gateway وfreellmpool — بوابات تجميع وتوجيه عبر /v1.'
-            : 'Ollama وOpenAI-compatible وGemini وGroq وOpenRouter وغيرها — اتصال مباشر بمزوّد واحد.';
+            ? '5 بوابات تجميع وتوجيه عبر /v1. للمزوّدات المباشرة (أكثر من 100) افتح <a href="/ai-providers#direct">دليل المزوّدين</a>.'
+            : 'أكثر من 100 مزوّد مباشر: Ollama وOpenAI-compatible وGemini وGroq وOpenRouter وغيرها. اختر من الدليل ثم أضف مفتاحك.';
     return `
     <section class="provider-manager" data-provider-group="${group}">
         <div class="pm-head">
@@ -22,6 +22,23 @@ export function providerManagerMarkup(group: ProviderGroup): string {
                 <button type="button" class="secondary pm-refresh">تحديث</button>
                 <button type="button" class="pm-open-add">+ إضافة</button>
             </div>
+        </div>
+
+        <div class="pm-catalog">
+            <div class="pm-catalog-bar">
+                <h4 style="margin:0">دليل المزوّدين <span class="pm-catalog-count muted"></span></h4>
+                <input class="pm-catalog-search" type="search" placeholder="ابحث بالاسم أو العنوان..." aria-label="بحث في المزوّدين">
+            </div>
+            <div class="pm-catalog-filters" role="group" aria-label="تصفية المزوّدين">
+                <button type="button" class="pm-filter active" data-catalog-filter="all">الكل</button>
+                <button type="button" class="pm-filter" data-catalog-filter="text">نص</button>
+                <button type="button" class="pm-filter" data-catalog-filter="local">محلي</button>
+                <button type="button" class="pm-filter" data-catalog-filter="image">صور</button>
+                <button type="button" class="pm-filter" data-catalog-filter="audio">صوت</button>
+                <button type="button" class="pm-filter" data-catalog-filter="video">فيديو</button>
+            </div>
+            <div class="pm-catalog-grid" aria-live="polite"></div>
+            <p class="pm-catalog-empty muted" hidden>لا يوجد مزوّد مطابق. جرّب بحثًا آخر.</p>
         </div>
 
         <form class="pm-add" hidden style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-top:14px;padding:14px;border:1px dashed var(--line-strong);border-radius:16px">
@@ -81,6 +98,34 @@ export function providerManagerScript(): string {
     var RESULTS = {};
     var GATEWAY_KINDS = ['freellmapi', 'freellmapi-extended', 'omniroute', 'free-llm-gateway', 'freellmpool'];
     function isGateway(kind) { return GATEWAY_KINDS.indexOf(kind) >= 0; }
+    var CATEGORY_LABELS = { all: 'الكل', text: 'نص', local: 'محلي', image: 'صور', audio: 'صوت', video: 'فيديو', gateway: 'بوابة' };
+    function catalogCategory(preset) {
+        if (isGateway(preset.id)) return 'gateway';
+        return CATEGORY_LABELS[preset.group] ? preset.group : 'text';
+    }
+    function renderCatalog(root, group) {
+        var grid = root.querySelector('.pm-catalog-grid');
+        if (!grid) return;
+        var count = root.querySelector('.pm-catalog-count');
+        var empty = root.querySelector('.pm-catalog-empty');
+        var query = (root._catalogQuery || '').trim().toLowerCase();
+        var filter = root._catalogFilter || 'all';
+        var items = (root._catalog || []).filter(function (preset) {
+            if (!preset || !preset.id) return false;
+            if (group === 'gateways' ? !isGateway(preset.id) : isGateway(preset.id)) return false;
+            if (query && (preset.label || '').toLowerCase().indexOf(query) < 0 && (preset.defaultBaseUrl || '').toLowerCase().indexOf(query) < 0) return false;
+            return filter === 'all' || catalogCategory(preset) === filter;
+        }).sort(function (a, b) { return String(a.label || '').localeCompare(String(b.label || ''), 'ar'); });
+        if (count) count.textContent = '(' + items.length + ')';
+        if (empty) empty.hidden = items.length > 0;
+        grid.innerHTML = items.map(function (preset) {
+            return '<button type="button" class="pm-catalog-item" data-catalog-kind="' + esc(preset.id) + '" title="' + esc(preset.defaultBaseUrl || '') + '">' +
+                '<span class="pm-catalog-name">' + esc(preset.label || preset.id) + '</span>' +
+                '<span class="pm-cat-tag">' + esc(CATEGORY_LABELS[catalogCategory(preset)] || catalogCategory(preset)) + '</span>' +
+                '<small>' + esc(preset.defaultModel || '—') + '</small>' +
+            '</button>';
+        }).join('');
+    }
 
     function esc(value) {
         return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
@@ -283,6 +328,39 @@ export function providerManagerScript(): string {
             applyPreset(root, presetFor(event.target.value));
         });
 
+        root._catalog = [];
+        root._catalogFilter = 'all';
+        root._catalogQuery = '';
+        var catalogSource = group === 'gateways'
+            ? api('/api/ai/providers/presets').then(function (data) {
+                return (data.presets || []).filter(function (preset) { return isGateway(preset.kind); }).map(function (preset) {
+                    return { id: preset.kind, label: preset.label, defaultBaseUrl: preset.baseUrl, defaultModel: preset.model, group: 'gateway' };
+                });
+            })
+            : api('/api/ai/provider-presets');
+        catalogSource.then(function (list) {
+            root._catalog = Array.isArray(list) ? list : [];
+            renderCatalog(root, group);
+        }).catch(function () { renderCatalog(root, group); });
+        var search = root.querySelector('.pm-catalog-search');
+        if (search) search.addEventListener('input', function () {
+            root._catalogQuery = this.value;
+            renderCatalog(root, group);
+        });
+        root.querySelectorAll('[data-catalog-filter]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                root._catalogFilter = button.getAttribute('data-catalog-filter');
+                root.querySelectorAll('[data-catalog-filter]').forEach(function (item) {
+                    item.classList.toggle('active', item === button);
+                });
+                renderCatalog(root, group);
+            });
+        });
+        if (group === 'gateways') {
+            var filters = root.querySelector('.pm-catalog-filters');
+            if (filters) filters.hidden = true;
+        }
+
         addForm.addEventListener('submit', function (event) {
             event.preventDefault();
             var payload = {
@@ -314,6 +392,28 @@ export function providerManagerScript(): string {
         });
 
         root.addEventListener('click', function (event) {
+            var catalogItem = event.target.closest('[data-catalog-kind]');
+            if (catalogItem) {
+                var kind = catalogItem.getAttribute('data-catalog-kind');
+                var preset = (root._catalog || []).filter(function (item) { return item.id === kind; })[0];
+                if (!preset) return;
+                addForm.hidden = false;
+                var kindSelect = root.querySelector('.pm-add-kind');
+                if (!kindSelect.querySelector('option[value="' + kind + '"]')) {
+                    var option = document.createElement('option');
+                    option.value = kind;
+                    option.textContent = preset.label || kind;
+                    kindSelect.appendChild(option);
+                }
+                kindSelect.value = kind;
+                root.querySelector('.pm-add-name').value = preset.label || kind;
+                root.querySelector('.pm-add-url').value = preset.defaultBaseUrl || '';
+                root.querySelector('.pm-add-model').value = preset.defaultModel || '';
+                root.querySelector('.pm-add-auto').checked = false;
+                root.querySelector('.pm-add').scrollIntoView({ behavior: 'smooth', block: 'center' });
+                root.querySelector('.pm-add-key').focus();
+                return;
+            }
             var button = event.target.closest('button[data-action]');
             if (!button) return;
             var article = button.closest('.pm-card');
@@ -516,6 +616,19 @@ export const providerManagerStyles = `
 .pm-edit-flags { grid-column: 1/-1; display: flex; gap: 16px; flex-wrap: wrap; }
 .pm-edit-actions { grid-column: 1/-1; display: flex; gap: 8px; }
 .pm-result p { margin: 4px 0; font-size: 13px; }
+.pm-catalog { border: 1px dashed var(--line-strong); border-radius: 14px; padding: 12px; background: var(--surface-soft); display: grid; gap: 10px; }
+.pm-catalog-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pm-catalog-bar h4 { font-size: 14px; }
+.pm-catalog-search { flex: 1; min-width: 200px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px; }
+.pm-catalog-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.pm-filter { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12px; cursor: pointer; }
+.pm-filter.active { border-color: var(--brand); color: var(--brand); background: var(--brand-soft, rgba(124,58,237,.12)); }
+.pm-catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; max-height: 300px; overflow: auto; }
+.pm-catalog-item { display: grid; gap: 3px; text-align: right; padding: 9px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.pm-catalog-item:hover { border-color: var(--brand); }
+.pm-catalog-name { font-size: 13px; font-weight: 700; }
+.pm-cat-tag { justify-self: start; font-size: 10px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pm-catalog-item small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pm-result .ok { color: var(--success); }
 .pm-result .bad { color: var(--error); }
 .pm-pre { white-space: pre-wrap; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 12px; max-height: 160px; overflow: auto; }

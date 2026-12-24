@@ -1,9 +1,11 @@
 import { escapeHtml, layout } from './layout.view.js';
 import { PROJECT_NAME } from '../constants/config.js';
+import { PROVIDER_PRESETS } from '../lib/ai/provider-catalog.js';
 import { providerManagerMarkup, providerManagerScript, providerManagerStyles } from './components/ai-provider-manager.js';
 import type { Request } from 'express';
 
 export function aiProvidersPage(_req: Request, nonce?: string): string {
+    const directCount = PROVIDER_PRESETS.length;
     const body = `<main class="settings-shell" style="max-width:1180px;margin:0 auto;padding:32px 18px;direction:rtl">
         <style>
             ${providerManagerStyles}
@@ -36,21 +38,14 @@ export function aiProvidersPage(_req: Request, nonce?: string): string {
         </header>
 
         <nav class="tab-nav" role="tablist">
-            <a href="#gateways" data-tab="gateways" class="active">بوابات الذكاء الاصطناعي</a>
-            <a href="#direct" data-tab="direct">المزوّدات المباشرة</a>
+            <a href="#direct" data-tab="direct" class="active">المزوّدات المباشرة (${directCount})</a>
+            <a href="#gateways" data-tab="gateways">بوابات الذكاء الاصطناعي (5)</a>
             <a href="#routing" data-tab="routing">التناوب والسجل</a>
             <a href="#director" data-tab="director">المخرج الذكي</a>
             <a href="#identity" data-tab="identity">الهوية والصوت</a>
         </nav>
 
-        <section class="tab-panel" data-panel="gateways">
-            <div class="card-block">
-                <p class="muted" style="margin:0 0 10px">هذه المجموعة مخصّصة لبوابات التجميع والتوجيه فقط. لكل بوابة مفتاحها وعنوانها ونماذجها واستبعاداتها، ولا تُخلط مع غيرها.</p>
-                ${providerManagerMarkup('gateways')}
-            </div>
-        </section>
-
-        <section class="tab-panel" data-panel="direct" hidden>
+        <section class="tab-panel" data-panel="direct">
             <div class="card-block">
                 ${providerManagerMarkup('direct')}
                 <div style="margin-top:16px;border-top:1px dashed var(--line-strong);padding-top:14px">
@@ -61,6 +56,13 @@ export function aiProvidersPage(_req: Request, nonce?: string): string {
                     </form>
                     <p id="ollama-feedback" class="muted" role="status"></p>
                 </div>
+            </div>
+        </section>
+
+        <section class="tab-panel" data-panel="gateways" hidden>
+            <div class="card-block">
+                <p class="muted" style="margin:0 0 10px">هذه المجموعة مخصّصة لبوابات التجميع والتوجيه فقط: FreeLLMAPI وOmniRoute وFreeLLMAPI Extended وFree LLM Gateway وfreellmpool. لكل بوابة مفتاحها وعنوانها ونماذجها واستبعاداتها، ولا تُخلط مع غيرها.</p>
+                ${providerManagerMarkup('gateways')}
             </div>
         </section>
 
@@ -204,7 +206,7 @@ ${providerManagerScript()}
     links.forEach(function (link) {
         link.addEventListener('click', function (event) { event.preventDefault(); var tab = link.getAttribute('data-tab'); history.replaceState(null, '', '#' + tab); activate(tab); });
     });
-    activate(['gateways','direct','routing','director','identity'].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'gateways');
+    activate(['gateways','direct','routing','director','identity'].indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'direct');
 
     // Routing policy
     var routingForm = document.getElementById('routing-form');
