@@ -19,6 +19,7 @@ import {
     type ProviderProtocol,
 } from '../lib/ai/provider-catalog.js';
 import { generateSceneImage } from '../lib/gen-image.js';
+import { llmRoutingRepository } from '../infrastructure/persistence/llm-routing-repository.js';
 
 export type ProviderChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
@@ -220,6 +221,20 @@ export class AiProviderService {
     remove(id: string) { return this.repo.remove(id); }
 
     presets(): ProviderPreset[] { return listPresets(); }
+
+    reorder(ids: string[]) { return this.repo.reorder(ids); }
+    exclude(id: string, minutes: number) { return this.repo.excludeFor(id, Math.max(1, minutes) * 60_000); }
+    include(id: string) { return this.repo.clearExclusion(id); }
+
+    routing() { return llmRoutingRepository.snapshot(60); }
+    updateRouting(patch: Parameters<typeof llmRoutingRepository.updateSettings>[0]) {
+        return llmRoutingRepository.updateSettings(patch);
+    }
+    resetRotation() {
+        llmRoutingRepository.resetCursor();
+        return llmRoutingRepository.snapshot(1);
+    }
+    clearUsage() { llmRoutingRepository.clearUsage(); }
 
     capabilities(id: string): ProviderCapability[] {
         return getPreset(this.repo.get(id).kind)?.capabilities ?? ['text'];

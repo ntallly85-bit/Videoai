@@ -17,6 +17,14 @@ export class FilesystemAppService {
         localFilesystem.deleteAsset(filename);
     }
 
+    importAsset(sourcePath: string) {
+        return localFilesystem.importAsset(sourcePath);
+    }
+
+    verifyAsset(filename: string) {
+        return localFilesystem.verifyAsset(filename);
+    }
+
     getViewFile(rawPath: string, range?: string) {
         return localFilesystem.getViewFile(rawPath, range);
     }

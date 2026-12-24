@@ -94,13 +94,49 @@ export const templateBodySchema = z.object({
     tags: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
 }).strict();
 export const templateUpdateBodySchema = templateBodySchema.partial().strict();
-export const characterBodySchema = z.object({ name: catalogName, description: catalogDescription, voice: z.string().trim().max(120).optional() }).strict();
+const characterAppearanceSchema = z
+    .object({
+        style: z.enum(['realistic', 'cartoon', 'anime', '3d']).optional(),
+        palette: z.enum(['warm', 'cool', 'neutral', 'vivid']).optional(),
+        outfit: z.string().trim().max(80).optional(),
+    })
+    .strict();
+const characterMotionSchema = z
+    .object({
+        intensity: z.number().int().min(0).max(100).optional(),
+        camera: z.enum(['static', 'slow-pan', 'dynamic']).optional(),
+    })
+    .strict();
+const characterVoiceSettingsSchema = z
+    .object({
+        provider: z.string().trim().max(40).optional(),
+        language: z.string().trim().max(40).optional(),
+        speed: z.number().int().min(-100).max(100).optional(),
+        pitch: z.number().int().min(-50).max(50).optional(),
+    })
+    .strict();
+export const characterBodySchema = z.object({
+    name: catalogName,
+    description: catalogDescription,
+    voice: z.string().trim().max(120).optional(),
+    appearance: characterAppearanceSchema.optional(),
+    motion: characterMotionSchema.optional(),
+    voiceSettings: characterVoiceSettingsSchema.optional(),
+}).strict();
 export const characterUpdateBodySchema = characterBodySchema.partial().strict();
 export const channelBodySchema = z.object({
     name: catalogName,
     platform: z.enum(['youtube', 'tiktok', 'instagram', 'facebook']),
     handle: z.string().trim().max(120).optional(),
     enabled: z.boolean().default(true),
+    brand: z
+        .object({
+            primaryColor: z.string().trim().regex(/^#(?:[0-9a-fA-F]{3}){1,2}$/).optional(),
+            secondaryColor: z.string().trim().regex(/^#(?:[0-9a-fA-F]{3}){1,2}$/).optional(),
+            watermark: z.string().trim().max(80).optional(),
+        })
+        .strict()
+        .optional(),
 }).strict();
 export const channelUpdateBodySchema = channelBodySchema.partial().strict();
 
@@ -205,6 +241,15 @@ export const aiProviderBodySchema = z
         enabled: z.boolean().optional().default(true),
         isDefault: z.boolean().optional().default(false),
         imageAdapter: imageAdapterSpecSchema.optional(),
+        priority: z.number().int().min(1).max(1000).optional(),
+        autoModel: z.boolean().optional(),
+        modelRotation: z.boolean().optional(),
+        routingMode: z.enum(['inherit', 'round-robin', 'auto-routing']).optional(),
+        maxAttempts: z.number().int().min(0).max(10).optional(),
+        timeoutMs: z.number().int().min(100).max(300000).optional(),
+        fallbackProviderIds: z.array(z.string().trim().min(3).max(160)).max(10).optional(),
+        excludedModels: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
+        models: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
     })
     .strict();
 
@@ -267,6 +312,77 @@ export const visualIdentityBodySchema = z
     .strict();
 
 export const visualIdentityUpdateBodySchema = visualIdentityBodySchema.partial().strict();
+
+export const aiProviderReorderSchema = z
+    .object({ ids: z.array(z.string().trim().min(3).max(160)).min(1).max(100) })
+    .strict();
+
+export const aiProviderExcludeSchema = z
+    .object({ minutes: z.number().int().min(1).max(1440).default(30) })
+    .strict();
+
+export const aiRoutingUpdateSchema = z
+    .object({
+        enabled: z.boolean().optional(),
+        mode: z.enum(['round-robin', 'auto-routing']).optional(),
+        rotateModels: z.boolean().optional(),
+        maxAttempts: z.number().int().min(1).max(10).optional(),
+        retryDelayMs: z.number().int().min(0).max(60000).optional(),
+        requestTimeoutMs: z.number().int().min(100).max(300000).optional(),
+    })
+    .strict();
+
+export const aiCompleteBodySchema = z
+    .object({
+        prompt: z.string().trim().min(1).max(4000),
+        system: z.string().trim().max(4000).optional(),
+        providerId: z.string().trim().max(160).optional(),
+        model: z.string().trim().max(200).optional(),
+        json: z.boolean().optional(),
+        maxTokens: z.number().int().min(1).max(8000).optional(),
+    })
+    .strict();
+
+const settingsPatchSchema = z.record(z.unknown()).refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one settings section.',
+});
+
+export const settingsStudioPatchSchema = z.object({ settings: settingsPatchSchema }).strict();
+
+export const presetBodySchema = z
+    .object({
+        name: catalogName,
+        description: catalogDescription,
+        settings: z.record(z.unknown()).optional(),
+        isDefault: z.boolean().optional(),
+    })
+    .strict();
+export const presetUpdateBodySchema = presetBodySchema.partial().strict();
+
+export const importAssetBodySchema = z
+    .object({
+        path: z.string().trim().min(1).max(4096),
+    })
+    .strict();
+
+export const projectSettingsBodySchema = z
+    .object({ settings: z.record(z.unknown()), replace: z.boolean().optional() })
+    .strict();
+
+export const cloneProjectSettingsSchema = z
+    .object({ toProjectId: z.string().trim().min(3).max(160) })
+    .strict();
+
+export const settingsImportBodySchema = z
+    .object({ bundle: z.unknown(), mode: z.enum(['merge', 'replace']).default('merge') })
+    .strict();
+
+export const settingsEffectiveQuerySchema = z
+    .object({
+        projectId: z.string().trim().min(1).max(160).optional(),
+        presetId: z.string().trim().min(1).max(160).optional(),
+    })
+    .strict();
 
 export const directorSettingsUpdateSchema = z
     .object({

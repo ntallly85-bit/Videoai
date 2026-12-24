@@ -15,6 +15,7 @@ import {
     pipelineJobRequestSchema,
 } from '../shared/contracts/job.contract';
 import { setupService } from './setup.service';
+import { settingsService } from '../services/settings.service';
 
 type ContinueResult = Awaited<ReturnType<typeof continueJobExecution>>;
 type CancelResult = Awaited<ReturnType<typeof cancelJobExecution>>;
@@ -45,7 +46,8 @@ export class PipelineAppService {
     constructor(private readonly deps: PipelineAppServiceDeps) {}
 
     async createJob(input: PipelineJobRequest): Promise<PipelineJobAccepted> {
-        const request = pipelineJobRequestSchema.parse(input);
+        const merged = settingsService.applyJobDefaults(input as unknown as Record<string, unknown>);
+        const request = pipelineJobRequestSchema.parse(merged);
         const ids = defaultIds(request.title, request.publicId || request.id, request.id);
 
         await this.deps.createAndRunJob(ids.jobId, ids.publicId, request.title, request.script, {
@@ -72,7 +74,8 @@ export class PipelineAppService {
     }
 
     createRenderReadyJob(input: PipelineJobRequest): PipelineJobAccepted {
-        const request = pipelineJobRequestSchema.parse(input);
+        const merged = settingsService.applyJobDefaults(input as unknown as Record<string, unknown>);
+        const request = pipelineJobRequestSchema.parse(merged);
         const ids = defaultIds(request.title, request.publicId || request.id, request.id);
 
         this.deps.registerJobForRender(ids.jobId, ids.publicId, request.title, request.script, {

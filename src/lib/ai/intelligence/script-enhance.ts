@@ -7,12 +7,8 @@
  * Identity-preserving: returns original script if enhancement fails.
  */
 
-import * as fs from 'fs';
 import { logInfo } from '../../../shared/logging/runtime-logging.js';
-
-const OLLAMA_URL = process.env.OLLAMA_URL || 'http://localhost:11434';
-const OLLAMA_MODEL = process.env.OLLAMA_SCRIPT_MODEL || 'qwen2.5:7b';
-const ENHANCE_TIMEOUT = Math.max(15000, Number(process.env.ENHANCE_TIMEOUT_MS || 120000));
+import { llmGateway } from '../../../services/llm/index.js';
 
 export interface EnhancedScript {
     title: string;
@@ -30,20 +26,12 @@ export interface EnhancedScene {
 
 /** Check if script enhancement is available. */
 export function isEnabled(): boolean {
-    return true; // availability checked at generate time
+    return true;
 }
 
-/** Check if Ollama is reachable. */
+/** Available when the provider rotation has at least one eligible provider. */
 export async function isAvailable(): Promise<boolean> {
-    try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 5000);
-        const res = await fetch(`${OLLAMA_URL}/api/tags`, { signal: ctrl.signal });
-        clearTimeout(t);
-        return res.ok;
-    } catch {
-        return false;
-    }
+    return llmGateway.hasEligibleProvider();
 }
 
 /**
@@ -55,40 +43,25 @@ export async function enhance(opts: {
     script: string;
     platform?: 'youtube' | 'shorts' | 'tiktok';
 }): Promise<EnhancedScript | null> {
-    if (!await isAvailable()) {
-        logInfo('[SCRIPT-ENHANCE] Ollama not reachable — skipping');
+    if (!llmGateway.hasEligibleProvider()) {
+        logInfo('[SCRIPT-ENHANCE] No AI provider configured - skipping');
         return null;
     }
 
-    const prompt = buildEnhancementPrompt(opts);
-
     try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), ENHANCE_TIMEOUT);
-        const res = await fetch(`${OLLAMA_URL}/api/generate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                model: OLLAMA_MODEL,
-                prompt,
-                stream: false,
-                format: 'json',
-                options: { temperature: 0.7 },
-            }),
-            signal: ctrl.signal,
+        const { data } = await llmGateway.completeJson<EnhancedScript>({
+            task: 'script-enhance',
+            maxTokens: 3000,
+            messages: [
+                {
+                    role: 'system',
+                    content:
+                        'You are an expert video script writer. Return ONLY valid JSON matching the requested shape.',
+                },
+                { role: 'user', content: buildEnhancementPrompt(opts) },
+            ],
         });
-        clearTimeout(t);
-
-        if (!res.ok) {
-            logInfo(`[SCRIPT-ENHANCE] Ollama returned ${res.status}`);
-            return null;
-        }
-
-        const json = await res.json();
-        const text = json?.response;
-        if (!text) return null;
-
-        return JSON.parse(text) as EnhancedScript;
+        return data;
     } catch (e: any) {
         logInfo(`[SCRIPT-ENHANCE] Failed: ${e?.message ?? e}`);
         return null;

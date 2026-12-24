@@ -45,10 +45,32 @@ export type AiProviderRecord = {
     status: AiProviderStatus;
     /** Optional data-driven image adapter (see image-providers/generic-http.ts). */
     imageAdapter?: GenericImageAdapterSpec;
+    /** Rotation order: lower numbers are tried first. */
+    priority?: number;
+    autoModel?: boolean;
+    modelRotation?: boolean;
+    routingMode?: 'inherit' | 'round-robin' | 'auto-routing';
+    maxAttempts?: number;
+    timeoutMs?: number;
+    fallbackProviderIds?: string[];
+    excludedModels?: string[];
+    excludedUntil?: string;
+    lastUsedAt?: string;
+    modelCursor?: number;
+    stats?: ProviderStats;
     lastTestAt?: string;
     lastError?: string;
     createdAt: string;
     updatedAt: string;
+};
+
+export type ProviderStats = {
+    requests: number;
+    successes: number;
+    failures: number;
+    totalDurationMs: number;
+    lastModel?: string;
+    lastUsedAt?: string;
 };
 
 type PublicProvider = Omit<AiProviderRecord, 'credentials'> & {
@@ -208,7 +230,13 @@ export class AiProviderRepository {
         return this.storage.transaction(run);
     }
 
-    create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean; imageAdapter?: GenericImageAdapterSpec }): PublicProvider {
+    create(input: {
+        name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string;
+        enabled?: boolean; isDefault?: boolean; imageAdapter?: GenericImageAdapterSpec;
+        priority?: number; autoModel?: boolean; modelRotation?: boolean;
+        routingMode?: 'inherit' | 'round-robin' | 'auto-routing'; maxAttempts?: number;
+        timeoutMs?: number; fallbackProviderIds?: string[]; excludedModels?: string[]; models?: string[];
+    }): PublicProvider {
         return this.mutate((records) => {
             if (records.some((item) => item.name.trim().toLowerCase() === input.name.trim().toLowerCase())) {
                 throw new ConflictError('An AI provider with this name already exists.');
@@ -219,8 +247,17 @@ export class AiProviderRepository {
                 name: input.name.trim(), kind: input.kind, baseUrl: input.baseUrl.trim(), model: input.model.trim(),
                 enabled: input.enabled !== false, isDefault: Boolean(input.isDefault),
                 credentials: input.apiKey ? [newCredential(input.apiKey)] : [],
-                models: [], status: 'unknown', createdAt: now, updatedAt: now,
+                models: input.models ?? [], status: 'unknown', createdAt: now, updatedAt: now,
+                priority: input.priority ?? records.length + 1,
+                stats: { requests: 0, successes: 0, failures: 0, totalDurationMs: 0 },
             };
+            if (input.autoModel !== undefined) record.autoModel = input.autoModel;
+            if (input.modelRotation !== undefined) record.modelRotation = input.modelRotation;
+            if (input.routingMode) record.routingMode = input.routingMode;
+            if (input.maxAttempts !== undefined) record.maxAttempts = input.maxAttempts;
+            if (input.timeoutMs !== undefined) record.timeoutMs = input.timeoutMs;
+            if (input.fallbackProviderIds) record.fallbackProviderIds = input.fallbackProviderIds;
+            if (input.excludedModels) record.excludedModels = input.excludedModels;
             if (input.imageAdapter) record.imageAdapter = input.imageAdapter;
             if (record.isDefault) records.forEach((item) => { item.isDefault = false; });
             records.push(record);
@@ -338,6 +375,92 @@ export class AiProviderRepository {
     secret(id: string): string | undefined {
         const [first] = this.secrets(id);
         return first;
+    }
+
+    find(id: string): AiProviderRecord | undefined {
+        return this.storage.read().find((item) => item.id === id);
+    }
+
+    reorder(ids: string[]): PublicProvider[] {
+        return this.mutate((records) => {
+            const order = new Map(ids.map((id, index) => [id, index + 1]));
+            records.forEach((record) => {
+                const next = order.get(record.id);
+                if (next) record.priority = next;
+            });
+            return records
+                .sort((left, right) => (left.priority ?? 999) - (right.priority ?? 999))
+                .map(publicRecord);
+        });
+    }
+
+    recordSuccess(id: string, info: { model: string; latencyMs: number }): void {
+        this.mutate((records) => {
+            const record = records.find((item) => item.id === id);
+            if (!record) return;
+            const now = new Date().toISOString();
+            const stats = record.stats ?? { requests: 0, successes: 0, failures: 0, totalDurationMs: 0 };
+            record.stats = {
+                ...stats,
+                requests: stats.requests + 1,
+                successes: stats.successes + 1,
+                totalDurationMs: stats.totalDurationMs + Math.max(0, Math.round(info.latencyMs)),
+                lastModel: info.model,
+                lastUsedAt: now,
+            };
+            record.status = 'healthy';
+            record.lastUsedAt = now;
+            record.lastError = undefined;
+            record.updatedAt = now;
+        });
+    }
+
+    recordFailure(id: string, error: string): void {
+        this.mutate((records) => {
+            const record = records.find((item) => item.id === id);
+            if (!record) return;
+            const now = new Date().toISOString();
+            const stats = record.stats ?? { requests: 0, successes: 0, failures: 0, totalDurationMs: 0 };
+            record.stats = {
+                ...stats,
+                requests: stats.requests + 1,
+                failures: stats.failures + 1,
+                lastUsedAt: now,
+            };
+            record.status = 'failed';
+            record.lastError = error.slice(0, 500);
+            record.updatedAt = now;
+        });
+    }
+
+    advanceModel(id: string, models: string[]): void {
+        if (models.length < 2) return;
+        this.mutate((records) => {
+            const record = records.find((item) => item.id === id);
+            if (!record) return;
+            record.modelCursor = ((record.modelCursor ?? 0) + 1) % models.length;
+            record.updatedAt = new Date().toISOString();
+        });
+    }
+
+    excludeFor(id: string, ms: number): PublicProvider {
+        return this.mutate((records) => {
+            const record = records.find((item) => item.id === id);
+            if (!record) throw new NotFoundError('AI provider not found.');
+            record.excludedUntil = new Date(Date.now() + Math.max(1000, ms)).toISOString();
+            record.updatedAt = new Date().toISOString();
+            return publicRecord(record);
+        });
+    }
+
+    clearExclusion(id: string): PublicProvider {
+        return this.mutate((records) => {
+            const record = records.find((item) => item.id === id);
+            if (!record) throw new NotFoundError('AI provider not found.');
+            delete record.excludedUntil;
+            record.updatedAt = new Date().toISOString();
+            return publicRecord(record);
+        });
     }
 }
 

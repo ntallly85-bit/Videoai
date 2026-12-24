@@ -347,3 +347,12 @@ kind would inherit the `openai` protocol and be sent to `/images/generations`.
 provider's real image path and returns the failure reason, or `bytes` on
 success — costs one provider call), `GET|POST|PATCH|DELETE /api/visual-identities`.
 **UI:** `/ai-providers` (presets dropdown, per-provider key manager, identity form).
+
+## AI gateways, rotation and the Settings Center
+
+- All text LLM calls go through `src/services/llm/gateway.ts` (`llmGateway`): script enhance, scene planning, brain, translation, assistant and Ollama client. Feature code must not call provider HTTP directly.
+- Gateways (FreeLLMAPI, OmniRoute, FreeLLMAPI Extended, Free LLM Gateway, freellmpool) and direct providers share one registry but are separate UI groups in `src/views/components/ai-provider-manager.ts`.
+- Rotation policy and history live in `workspace/catalog/llm-routing.json` (`llm-routing-repository.ts`): round-robin cursor, auto-routing mode, retries, usage log and per-provider success/failure stats.
+- Settings precedence is project overrides > saved preset > studio defaults (`src/services/settings.service.ts`); media bindings and presets persist in `workspace/catalog/studio-settings.json`.
+- `/` is the minimal build screen (title, script, preset, generate, progress). Production, identity, audio, media, assistant, services, gateways and presets live under `/settings`.
+- Dev server: `PORT=12000 API_PORT=13001 node --import tsx src/server.ts`. Focused tests: `node --import tsx --test --experimental-test-module-mocks <files>`.

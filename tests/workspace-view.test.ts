@@ -3,26 +3,19 @@ import { describe, it } from 'node:test';
 
 import { workspaceSection } from '../src/views/home/components/workspace.component';
 
-describe('mobile workspace view', () => {
-    const html = workspaceSection(
-        'عنوان تجريبي',
-        'قصة تجريبية',
-        '<option value="music.mp3">music.mp3</option>',
-        '<option value="voice.mp3">voice.mp3</option>',
-        '<option value="arabic">العربية</option>',
-    );
+describe('build screen view', () => {
+    const html = workspaceSection('عنوان تجريبي', 'قصة تجريبية');
 
-    it('renders an RTL Arabic studio shell with the required controls', () => {
+    it('renders only the creation essentials', () => {
         for (const id of [
             'workspace',
             'generate-form',
             'title',
             'script',
             'script-metrics',
-            'voice-sheet',
-            'style-sheet',
-            'advanced-sheet',
-            'ai-sheet',
+            'presetId',
+            'build-summary',
+            'form-status',
             'generate-start-btn',
             'generate-btn-label',
             'generate-error-modal',
@@ -30,6 +23,21 @@ describe('mobile workspace view', () => {
             'generate-error-message',
             'generate-retry-btn',
             'generate-error-close',
+        ]) {
+            assert.match(html, new RegExp(`id="${id}"`), `missing #${id}`);
+        }
+        assert.match(html, /dir="rtl"/);
+        assert.match(html, /lang="ar"/);
+        assert.match(html, /توليد الفيديو/);
+        assert.match(html, /إعادة المحاولة/);
+    });
+
+    it('moves advanced production controls out of the build screen', () => {
+        for (const id of [
+            'voice-sheet',
+            'style-sheet',
+            'advanced-sheet',
+            'ai-sheet',
             'showText',
             'subtitle-config',
             'personalAudio',
@@ -44,15 +52,13 @@ describe('mobile workspace view', () => {
             'asset-gallery',
             'ai-prompt',
             'generate-ai',
-            'form-status',
+            'voice',
+            'language',
         ]) {
-            assert.match(html, new RegExp(`id="${id}"`), `missing #${id}`);
+            assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} should live in the settings center`);
         }
-        assert.match(html, /dir="rtl"/);
-        assert.match(html, /lang="ar"/);
-        assert.match(html, /توليد الفيديو/);
-        assert.match(html, /إعادة المحاولة/);
-        assert.match(html, /نافذة|generate-error-modal/);
+        assert.match(html, /href="\/settings#audio"/);
+        assert.match(html, /href="\/ai-providers"/);
     });
 
     it('does not render the removed setup, hero, or tips sections', () => {
@@ -63,7 +69,7 @@ describe('mobile workspace view', () => {
     });
 
     it('escapes the default title and script before rendering', () => {
-        const escaped = workspaceSection('<script>alert(1)</script>', '<b>unsafe</b>', '', '', '');
+        const escaped = workspaceSection('<script>alert(1)</script>', '<b>unsafe</b>');
         assert.match(escaped, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
         assert.match(escaped, /&lt;b&gt;unsafe&lt;\/b&gt;/);
         assert.doesNotMatch(escaped, /<script>alert\(1\)<\/script>/);

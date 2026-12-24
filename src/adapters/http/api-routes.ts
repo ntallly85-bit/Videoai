@@ -20,9 +20,11 @@ import * as FreeVideoController from './free-video-controller';
 import * as EditorController from './editor-controller';
 import * as DashboardController from './dashboard-controller';
 import * as CatalogController from './catalog-controller';
+import * as SettingsController from './settings-controller';
 import {
     assetFilenameParamsSchema,
     critiqueBodySchema,
+    importAssetBodySchema,
     editorOpBodySchema,
     generateScriptBodySchema,
     aiProviderBodySchema,
@@ -31,6 +33,17 @@ import {
     providerCredentialParamsSchema,
     visualIdentityBodySchema,
     visualIdentityUpdateBodySchema,
+    aiProviderReorderSchema,
+    aiProviderExcludeSchema,
+    aiRoutingUpdateSchema,
+    aiCompleteBodySchema,
+    settingsStudioPatchSchema,
+    settingsEffectiveQuerySchema,
+    settingsImportBodySchema,
+    presetBodySchema,
+    presetUpdateBodySchema,
+    projectSettingsBodySchema,
+    cloneProjectSettingsSchema,
     directorSettingsUpdateSchema,
     directorPreviewBodySchema,
     jobIdParamsSchema,
@@ -83,7 +96,16 @@ router.get(
 router.get('/voices', asyncHandler(AiController.getVoices));
 router.get('/ai/providers', requireLocalAccess, AiProvidersController.listProviders);
 router.get('/ai/provider-presets', requireLocalAccess, AiProvidersController.listPresets);
+router.get('/ai/providers/presets', requireLocalAccess, AiProvidersController.listProviderPresets);
+router.post('/ai/providers/reorder', requireLocalAccess, validateRequest({ body: aiProviderReorderSchema }), AiProvidersController.reorderProviders);
 router.post('/ai/providers', requireLocalAccess, validateRequest({ body: aiProviderBodySchema }), AiProvidersController.createProvider);
+router.get('/ai/routing', requireLocalAccess, AiProvidersController.getRouting);
+router.patch('/ai/routing', requireLocalAccess, validateRequest({ body: aiRoutingUpdateSchema }), AiProvidersController.updateRouting);
+router.post('/ai/routing/reset', requireLocalAccess, AiProvidersController.resetRotation);
+router.delete('/ai/routing/logs', requireLocalAccess, AiProvidersController.clearUsageLog);
+router.post('/ai/complete', requireLocalAccess, aiLimiter, validateRequest({ body: aiCompleteBodySchema }), asyncHandler(AiProvidersController.completePrompt));
+router.post('/ai/providers/:id/exclude', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: aiProviderExcludeSchema }), AiProvidersController.excludeProvider);
+router.post('/ai/providers/:id/include', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.includeProvider);
 router.get('/tts/elevenlabs', requireLocalAccess, ElevenLabsController.status);
 router.put('/tts/elevenlabs', requireLocalAccess, validateRequest({ body: elevenLabsCredentialSchema }), ElevenLabsController.save);
 router.delete('/tts/elevenlabs', requireLocalAccess, ElevenLabsController.remove);
@@ -111,11 +133,62 @@ router.get('/setup/status', asyncHandler(SetupController.getStatus));
 router.get('/overview', requireLocalAccess, asyncHandler(DashboardController.getOverview));
 router.get('/device', requireLocalAccess, asyncHandler(DashboardController.getDevice));
 
+router.get(
+    '/settings/studio',
+    requireLocalAccess,
+    SettingsController.getStudioSettings,
+);
+router.patch(
+    '/settings/studio',
+    requireLocalAccess,
+    validateRequest({ body: settingsStudioPatchSchema }),
+    SettingsController.updateStudioSettings,
+);
+router.put(
+    '/settings/studio',
+    requireLocalAccess,
+    validateRequest({ body: settingsStudioPatchSchema }),
+    SettingsController.replaceStudioSettings,
+);
+router.get(
+    '/settings/effective',
+    requireLocalAccess,
+    validateRequest({ query: settingsEffectiveQuerySchema }),
+    SettingsController.getEffectiveSettings,
+);
+router.get('/settings/export', requireLocalAccess, SettingsController.exportSettings);
+router.post(
+    '/settings/import',
+    requireLocalAccess,
+    validateRequest({ body: settingsImportBodySchema }),
+    SettingsController.importSettings,
+);
+
+router.get('/presets', requireLocalAccess, SettingsController.listPresets);
+router.post('/presets', requireLocalAccess, validateRequest({ body: presetBodySchema }), SettingsController.createPreset);
+router.get('/presets/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), SettingsController.getPreset);
+router.patch('/presets/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: presetUpdateBodySchema }), SettingsController.updatePreset);
+router.delete('/presets/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), SettingsController.deletePreset);
+
 router.get('/projects', requireLocalAccess, CatalogController.listProjects);
 router.post('/projects', requireLocalAccess, validateRequest({ body: projectBodySchema }), CatalogController.createProject);
 router.get('/projects/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.getProject);
 router.patch('/projects/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: projectUpdateBodySchema }), CatalogController.updateProject);
 router.delete('/projects/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), CatalogController.deleteProject);
+router.get('/projects/:id/settings', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), SettingsController.getProjectSettings);
+router.patch(
+    '/projects/:id/settings',
+    requireLocalAccess,
+    validateRequest({ params: catalogIdParamsSchema, body: projectSettingsBodySchema }),
+    SettingsController.updateProjectSettings,
+);
+router.delete('/projects/:id/settings', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), SettingsController.clearProjectSettings);
+router.post(
+    '/projects/:id/settings/clone',
+    requireLocalAccess,
+    validateRequest({ params: catalogIdParamsSchema, body: cloneProjectSettingsSchema }),
+    SettingsController.cloneProjectSettings,
+);
 
 router.get('/templates', requireLocalAccess, CatalogController.listTemplates);
 router.post('/templates', requireLocalAccess, validateRequest({ body: templateBodySchema }), CatalogController.createTemplate);
@@ -282,6 +355,18 @@ router.post(
 router.get('/fs/drives', requireLocalAccess, asyncHandler(FilesController.listDrives));
 router.get('/fs/home', requireLocalAccess, asyncHandler(FilesController.getHomeDirs));
 router.get('/fs/assets', requireLocalAccess, asyncHandler(FilesController.listGalleryAssets));
+router.post(
+    '/fs/assets/import',
+    requireLocalAccess,
+    validateRequest({ body: importAssetBodySchema }),
+    asyncHandler(FilesController.importAsset),
+);
+router.get(
+    '/fs/assets/:filename/verify',
+    requireLocalAccess,
+    validateRequest({ params: assetFilenameParamsSchema }),
+    asyncHandler(FilesController.verifyAsset),
+);
 router.delete(
     '/fs/assets/:filename',
     requireLocalAccess,

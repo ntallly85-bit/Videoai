@@ -7,7 +7,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
-import { logInfo, logWarn } from '../../../shared/logging/runtime-logging.js';
+import { llmGateway } from '../../../services/llm/index.js';
 
 export interface TranslateOptions {
     inputPath: string;
@@ -32,14 +32,22 @@ export async function transcribeAudio(audioPath: string, language?: string): Pro
 }
 
 export async function translateText(text: string, targetLang: string, sourceLang?: string): Promise<string> {
-    const ollamaUrl = process.env.OLLAMA_URL || 'http://localhost:11434';
-    const model = process.env.NLLB_MODEL || 'nllb-200-distilled-600M';
     try {
-        const res = await fetch(`${ollamaUrl}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, prompt: `Translate to ${targetLang}: ${text}`, stream: false }) });
-        if (!res.ok) return text;
-        const json = await res.json();
-        return json.response || text;
-    } catch { return text; }
+        const result = await llmGateway.complete({
+            task: 'translate',
+            maxTokens: Math.min(4000, Math.max(512, text.length * 2)),
+            messages: [
+                { role: 'system', content: 'You translate video narration. Return only the translation, no notes.' },
+                {
+                    role: 'user',
+                    content: `${sourceLang ? `From ${sourceLang}. ` : ''}Translate to ${targetLang}:\n${text}`,
+                },
+            ],
+        });
+        return result.content || text;
+    } catch {
+        return text;
+    }
 }
 
 export async function extractAudio(videoPath: string, outputPath: string): Promise<string> {

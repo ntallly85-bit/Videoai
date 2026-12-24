@@ -1,5 +1,8 @@
 import { Request, Response } from 'express';
 import { aiProviderService } from '../../services/ai-provider.service.js';
+import { llmGateway } from '../../services/llm/index.js';
+import { DIRECT_KINDS, GATEWAY_KINDS, PROVIDER_PRESETS } from '../../services/llm/provider-adapters.js';
+import { settingsService } from '../../services/settings.service.js';
 
 export const listProviders = (_req: Request, res: Response) => {
     res.json({ success: true, data: aiProviderService.list() });
@@ -60,4 +63,75 @@ export const addCredential = (req: Request, res: Response) => {
 export const removeCredential = (req: Request, res: Response) => {
     aiProviderService.removeCredential(String(req.params.id), String(req.params.credentialId));
     res.json({ success: true });
+};
+
+export const listProviderPresets = (_req: Request, res: Response) => {
+    res.json({
+        success: true,
+        data: {
+            presets: PROVIDER_PRESETS,
+            groups: { gateways: GATEWAY_KINDS, direct: DIRECT_KINDS },
+        },
+    });
+};
+
+export const reorderProviders = (req: Request, res: Response) => {
+    res.json({ success: true, data: aiProviderService.reorder(req.body.ids as string[]) });
+};
+
+export const excludeProvider = (req: Request, res: Response) => {
+    const minutes = typeof req.body?.minutes === 'number' ? req.body.minutes : 30;
+    res.json({ success: true, data: aiProviderService.exclude(String(req.params.id), minutes) });
+};
+
+export const includeProvider = (req: Request, res: Response) => {
+    res.json({ success: true, data: aiProviderService.include(String(req.params.id)) });
+};
+
+export const getRouting = (_req: Request, res: Response) => {
+    res.json({ success: true, data: aiProviderService.routing() });
+};
+
+export const updateRouting = (req: Request, res: Response) => {
+    const settings = aiProviderService.updateRouting(req.body);
+    res.json({ success: true, data: { settings, snapshot: aiProviderService.routing() } });
+};
+
+export const resetRotation = (_req: Request, res: Response) => {
+    res.json({ success: true, data: aiProviderService.resetRotation() });
+};
+
+export const clearUsageLog = (_req: Request, res: Response) => {
+    aiProviderService.clearUsage();
+    res.json({ success: true });
+};
+
+/** Real generation through the unified gateway: proves the engine path, not just the connection. */
+export const completePrompt = async (req: Request, res: Response) => {
+    const body = req.body as {
+        prompt: string;
+        system?: string;
+        providerId?: string;
+        model?: string;
+        json?: boolean;
+        maxTokens?: number;
+    };
+    const messages = [
+        ...(body.system ? [{ role: 'system' as const, content: body.system }] : []),
+        { role: 'user' as const, content: body.prompt },
+    ];
+    const result = await llmGateway.complete({
+        task: 'settings-test',
+        messages,
+        providerId: body.providerId,
+        model: body.model,
+        json: body.json,
+        maxTokens: body.maxTokens ?? 512,
+    });
+    settingsService.recordLastUsed({
+        providerId: result.providerId,
+        providerName: result.providerName,
+        model: result.model,
+    });
+    res.json({ success: true, data: result });
 };

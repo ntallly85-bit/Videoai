@@ -26,6 +26,15 @@ export const deleteAsset = (req: Request, res: Response) => {
     res.json({ success: true, message: 'Asset deleted successfully.' });
 };
 
+export const importAsset = (req: Request, res: Response) => {
+    const asset = filesystemAppService.importAsset(String(req.body?.path || ''));
+    res.status(201).json({ success: true, data: asset });
+};
+
+export const verifyAsset = (req: Request, res: Response) => {
+    res.json({ success: true, data: filesystemAppService.verifyAsset(String(req.params.filename)) });
+};
+
 export const viewFile = (req: Request, res: Response) => {
     const result = filesystemAppService.getViewFile(String(req.query.path), req.headers.range);
     if (result.type === 'range') {

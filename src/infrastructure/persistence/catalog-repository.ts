@@ -80,13 +80,52 @@ export class JsonCatalogRepository<T extends CatalogRecord> {
     }
 }
 
-export type ProjectRecord = CatalogRecord & { kind: 'project'; name: string; description?: string; archived: boolean };
-export type TemplateRecord = CatalogRecord & { kind: 'template'; name: string; description?: string; script: string; orientation: 'portrait' | 'landscape'; tags: string[] };
-export type CharacterRecord = CatalogRecord & { kind: 'character'; name: string; description?: string; voice?: string };
-export type ChannelRecord = CatalogRecord & { kind: 'channel'; name: string; platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook'; handle?: string; enabled: boolean };
+export type ProjectRecord = CatalogRecord & {
+    kind: 'project';
+    name: string;
+    description?: string;
+    archived: boolean;
+    /** Per-project overrides; resolved above presets and studio defaults. */
+    settings?: Record<string, unknown>;
+};
+export type TemplateRecord = CatalogRecord & {
+    kind: 'template';
+    name: string;
+    description?: string;
+    script: string;
+    orientation: 'portrait' | 'landscape';
+    tags: string[];
+    settings?: Record<string, unknown>;
+};
+export type CharacterRecord = CatalogRecord & {
+    kind: 'character';
+    name: string;
+    description?: string;
+    voice?: string;
+    appearance?: { style?: string; palette?: string; outfit?: string };
+    motion?: { intensity?: number; camera?: string };
+    voiceSettings?: { provider?: string; language?: string; speed?: number; pitch?: number };
+};
+export type ChannelRecord = CatalogRecord & {
+    kind: 'channel';
+    name: string;
+    platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook';
+    handle?: string;
+    enabled: boolean;
+    brand?: { primaryColor?: string; secondaryColor?: string; watermark?: string };
+};
+export type PresetRecord = CatalogRecord & {
+    kind: 'preset';
+    name: string;
+    description?: string;
+    /** Partial StudioSettings merged between studio defaults and project overrides. */
+    settings: Record<string, unknown>;
+    isDefault: boolean;
+};
 
 const catalogPath = (name: string) => resolveWorkspacePath('catalog', `${name}.json`);
 export const projectRepository = new JsonCatalogRepository<ProjectRecord>(catalogPath('projects'));
 export const templateRepository = new JsonCatalogRepository<TemplateRecord>(catalogPath('templates'));
 export const characterRepository = new JsonCatalogRepository<CharacterRecord>(catalogPath('characters'));
 export const channelRepository = new JsonCatalogRepository<ChannelRecord>(catalogPath('channels'));
+export const presetRepository = new JsonCatalogRepository<PresetRecord>(catalogPath('presets'));

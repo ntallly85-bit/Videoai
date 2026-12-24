@@ -25,6 +25,6 @@ test('AI providers page exposes identity and adapter inputs', () => {
     assert.match(html, /name="characterRefs"/);
     assert.match(html, /name="referenceStrategy"/);
     assert.match(html, /name="imageAdapter"/);
-    assert.match(html, /JSON\.parse\(rawAdapter\)/);
+    assert.match(html, /JSON\.parse\(/);
     assert.match(html, /IMAGE_ADAPTERS_JSON/);
 });

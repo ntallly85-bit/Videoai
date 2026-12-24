@@ -49,6 +49,7 @@ export const pipelineJobRequestSchema = z
         // Sidecar cue mode: 'sentence' (default) or 'word' (karaoke timing).
         captionMode: z.enum(['sentence', 'word']).optional(),
         projectId: safeFilenameSchema.optional(),
+        presetId: safeFilenameSchema.optional(),
         templateId: safeFilenameSchema.optional(),
         characterId: safeFilenameSchema.optional(),
         channelId: safeFilenameSchema.optional(),

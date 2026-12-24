@@ -209,6 +209,8 @@ describe('critique-vision + restitch + proxy + integrate', () => {
             }),
             model: 'fake-model',
             providerId: 'ai_test',
+            providerName: 'Fake',
+            mode: 'round-robin',
         })) as typeof aiProviderService.chat;
         try {
             const art = await buildTimelineArtifactsAsync(plan as never, null, {});

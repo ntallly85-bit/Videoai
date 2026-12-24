@@ -18,6 +18,7 @@
  */
 
 import { logInfo, logWarn } from '../../shared/logging/runtime-logging.js';
+import { llmGateway } from '../../services/llm/index.js';
 
 export type GatewayType =
     | 'cloudflare'
@@ -133,82 +134,35 @@ function buildUrl(config: GatewayConfig): string {
     }
 }
 
-/** Send a chat completion request via the configured gateway */
+/**
+ * Send a chat completion request.
+ *
+ * Unified path: LlmGateway (AI Providers & Models). The AI_GATEWAY_* env vars
+ * remain readable through getGatewayConfig() for compatibility, but they no
+ * longer bypass the provider registry at request time.
+ */
 export async function chatCompletion(
     messages: ChatMessage[],
     options: { temperature?: number; max_tokens?: number; model?: string } = {},
 ): Promise<ChatResponse> {
-    const config = getGatewayConfig();
-    if (!config) {
-        throw new Error('No AI gateway configured');
-    }
-
-    const url = buildUrl(config);
-    const headers = buildHeaders(config);
-    const model = options.model || config.model;
-
-    let body: any;
-
-    // Ollama uses a different API format
-    if (config.type === 'ollama') {
-        body = {
-            model: model || 'llama3.2',
-            messages,
-            stream: false,
-            options: {
-                temperature: options.temperature ?? 0.7,
-                num_predict: options.max_tokens,
-            },
-        };
-    } else {
-        // OpenAI-compatible format
-        body = {
-            model: model || 'gpt-4o-mini',
-            messages,
-            temperature: options.temperature ?? 0.7,
-            max_tokens: options.max_tokens,
-        };
-    }
-
-    try {
-        const res = await fetch(url, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(body),
-        });
-
-        if (!res.ok) {
-            const text = await res.text();
-            throw new Error(`Gateway ${config.type} returned ${res.status}: ${text.slice(0, 200)}`);
-        }
-
-        const json = await res.json();
-
-        // Parse response (handle both Ollama and OpenAI formats)
-        let content: string;
-        let usage: ChatResponse['usage'];
-
-        if (config.type === 'ollama') {
-            content = json?.message?.content || '';
-            usage = json?.prompt_tokens ? {
-                prompt_tokens: json.prompt_tokens,
-                completion_tokens: json.completion_tokens,
-                total_tokens: json.total_tokens,
-            } : undefined;
-        } else {
-            content = json?.choices?.[0]?.message?.content || '';
-            usage = json?.usage;
-        }
-
-        return {
-            content,
-            model: model || 'unknown',
-            usage,
-        };
-    } catch (e: any) {
-        logWarn(`[AI-GATEWAY] ${config.type} error: ${e?.message ?? e}`);
-        throw e;
-    }
+    const result = await llmGateway.complete({
+        task: 'agentic-gateway',
+        model: options.model,
+        temperature: options.temperature,
+        maxTokens: options.max_tokens,
+        messages,
+    });
+    return {
+        content: result.content,
+        model: result.model,
+        usage: result.usage
+            ? {
+                  prompt_tokens: result.usage.promptTokens ?? 0,
+                  completion_tokens: result.usage.completionTokens ?? 0,
+                  total_tokens: result.usage.totalTokens ?? 0,
+              }
+            : undefined,
+    };
 }
 
 /** List supported gateways */

@@ -205,6 +205,7 @@ export function layout(title: string, body: string, options: HtmlOptions = {}, s
    ═══════════════════════════════════════════════════════════════════════════ */
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html {
     background-color: var(--shell);
@@ -920,6 +921,8 @@ textarea { min-height: 250px; resize: vertical; }
             <a href="/video-download" class="nav-link nav-optional"><i data-lucide="download" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> تنزيل الفيديو</a>
             <a href="/#workspace" class="nav-link"><i data-lucide="plus-circle" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الاستوديو</a>
             <a href="/#recent-videos" class="nav-link nav-optional"><i data-lucide="library" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> المكتبة</a>
+            <a href="/settings" class="nav-link"><i data-lucide="settings" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الإعدادات</a>
+            <a href="/ai-providers" class="nav-link nav-optional"><i data-lucide="sparkles" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الذكاء الاصطناعي</a>
             <a href="https://github.com/itsPremkumar/Automated-Video-Generator" target="_blank" class="nav-link nav-optional" style="align-items:center;">
                 <i data-lucide="github" style="width:18px;height:18px;margin-inline-end:6px;"></i> GitHub <span class="nav-badge">v${APP_VERSION}</span>
             </a>

@@ -1,9 +1,7 @@
-import axios from 'axios';
-import { readEnvValues } from './env.service';
 import { BadRequestError, ServiceUnavailableError } from '../lib/errors';
 import { appLogger } from '../lib/logger';
-import { generateContent as ollamaGenerateContent } from '../lib/ollama-client';
 import { ensureOllamaReady } from '../lib/ollama-bootstrap';
+import { llmGateway } from './llm/index.js';
 import { aiProviderService } from './ai-provider.service.js';
 
 export interface ScriptGenerationResult {
@@ -11,75 +9,24 @@ export interface ScriptGenerationResult {
     script: string;
 }
 
-const aiLogger = appLogger.child({ component: 'ai-service', provider: 'gemini' });
-const GEMINI_TIMEOUT_MS = Math.max(5000, Number.parseInt(process.env.GEMINI_TIMEOUT_MS || '30000', 10) || 30000);
-const GEMINI_MAX_RETRIES = Math.max(1, Number.parseInt(process.env.GEMINI_MAX_RETRIES || '2', 10) || 2);
-const RAW_AI_PROVIDER_AI = process.env.AI_PROVIDER;
-const AI_PROVIDER = RAW_AI_PROVIDER_AI !== undefined ? RAW_AI_PROVIDER_AI.trim().toLowerCase() || '' : 'ollama';
+const aiLogger = appLogger.child({ component: 'ai-service' });
+let ollamaBootstrapAttempted = false;
 
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function getGeminiApiKey(): string {
-    const envValues = readEnvValues();
-    const apiKey = envValues.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-        throw new ServiceUnavailableError('GEMINI_API_KEY is not set. Please save it in the portal setup.');
+/**
+ * Every text-generation path funnels through LlmGateway so provider rotation,
+ * failover and usage logging stay in one place. When nothing is configured we
+ * make one best-effort attempt to register a local Ollama provider, then fall
+ * back to heuristics at the caller level.
+ */
+async function ensureProviderAvailable(): Promise<void> {
+    if (llmGateway.hasEligibleProvider() || ollamaBootstrapAttempted) return;
+    ollamaBootstrapAttempted = true;
+    try {
+        await ensureOllamaReady({ model: process.env.OLLAMA_SCRIPT_MODEL || process.env.OLLAMA_MODEL });
+        await aiProviderService.discoverOllama();
+    } catch (error) {
+        aiLogger.warn('ai.ollama_bootstrap_failed', {}, error);
     }
-
-    return apiKey;
-}
-
-function buildGeminiUrl(apiKey: string): string {
-    return `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-}
-
-function shouldRetry(error: unknown): boolean {
-    if (!axios.isAxiosError(error)) {
-        return false;
-    }
-
-    if (error.code === 'ECONNABORTED') {
-        return true;
-    }
-
-    const statusCode = error.response?.status;
-    return !statusCode || statusCode === 408 || statusCode === 429 || statusCode >= 500;
-}
-
-function mapGeminiError(error: unknown): ServiceUnavailableError {
-    if (error instanceof ServiceUnavailableError) {
-        return error;
-    }
-
-    if (axios.isAxiosError(error)) {
-        const geminiMessage = error.response?.data?.error?.message;
-        if (geminiMessage) {
-            if (geminiMessage.includes('API key not valid')) {
-                return new ServiceUnavailableError('Your Gemini API key is invalid or unauthorized.', {
-                    provider: 'gemini',
-                });
-            }
-
-            return new ServiceUnavailableError(`Gemini API error: ${geminiMessage}`, {
-                provider: 'gemini',
-                statusCode: error.response?.status,
-            });
-        }
-
-        return new ServiceUnavailableError(
-            error.message || 'Unknown network error occurred while reaching Gemini API.',
-            {
-                provider: 'gemini',
-                statusCode: error.response?.status,
-            },
-        );
-    }
-
-    return new ServiceUnavailableError('Unknown network error occurred while reaching Gemini API.', {
-        provider: 'gemini',
-    });
 }
 
 function parseJsonPayload<T>(content: string, malformedMessage: string): T {
@@ -94,143 +41,43 @@ function parseJsonPayload<T>(content: string, malformedMessage: string): T {
                 aiLogger.warn('ai.response.parse_failed', { preview: content.slice(0, 200) });
             }
         }
-
         throw new BadRequestError(malformedMessage);
     }
 }
 
-async function generateGeminiContent(systemInstruction: string, prompt: string): Promise<string> {
-    const apiKey = getGeminiApiKey();
-    const url = buildGeminiUrl(apiKey);
-
-    for (let attempt = 1; attempt <= GEMINI_MAX_RETRIES; attempt += 1) {
-        try {
-            const response = await axios.post(
-                url,
-                {
-                    system_instruction: { parts: { text: systemInstruction } },
-                    contents: [{ parts: [{ text: prompt }] }],
-                    generationConfig: { response_mime_type: 'application/json' },
-                },
-                {
-                    timeout: GEMINI_TIMEOUT_MS,
-                },
-            );
-
-            const content = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (!content) {
-                throw new ServiceUnavailableError('Invalid or empty response from Gemini AI.', {
-                    provider: 'gemini',
-                });
-            }
-
-            return content;
-        } catch (error) {
-            const retriable = attempt < GEMINI_MAX_RETRIES && shouldRetry(error);
-            if (retriable) {
-                const delayMs = attempt * 750;
-                aiLogger.warn('ai.request.retrying', { attempt, delayMs }, error);
-                await sleep(delayMs);
-                continue;
-            }
-
-            throw mapGeminiError(error);
-        }
-    }
-
-    throw new ServiceUnavailableError('Gemini request failed.', { provider: 'gemini' });
-}
-
-async function generateViaOllama(systemInstruction: string, prompt: string): Promise<string> {
-    return ollamaGenerateContent(systemInstruction, prompt);
+async function generateJson<T>(systemInstruction: string, prompt: string, task: string, maxTokens = 1600): Promise<T> {
+    await ensureProviderAvailable();
+    const { data } = await llmGateway.completeJson<T>({
+        task,
+        maxTokens,
+        messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: prompt },
+        ],
+    });
+    return data;
 }
 
 export async function generateScriptFromPrompt(prompt: string): Promise<ScriptGenerationResult> {
-    let configuredProvider: ReturnType<typeof aiProviderService.get> | undefined;
-    try {
-        configuredProvider = aiProviderService.selectProvider();
-    } catch {
-        configuredProvider = undefined;
-    }
-    if (configuredProvider) {
-        const systemInstruction = `You are an expert video script director. Return only JSON with a short title and a script. Divide the script into scenes using [Visual: concise search keywords] tags. Do not add speaker labels.`;
-        try {
-            const response = await aiProviderService.chat(
-                [
-                    { role: 'system', content: systemInstruction },
-                    { role: 'user', content: `Write a video script about: ${prompt}` },
-                ],
-                configuredProvider.id,
-            );
-            const parsed = parseJsonPayload<{ title?: string; script?: string }>(response.content, 'The configured AI provider returned invalid JSON.');
-            return { title: parsed.title || 'Untitled AI Script', script: parsed.script || response.content };
-        } catch (error) {
-            aiLogger.warn('ai.provider_request_failed', { provider: configuredProvider.name }, error);
-            return { title: prompt.slice(0, 60) || 'Untitled', script: `[Visual: ${prompt.slice(0, 80)}]\n${prompt}` };
-        }
-    }
-    const useOllama = AI_PROVIDER === 'ollama';
-
-    if (useOllama) {
-        try {
-            await ensureOllamaReady({ model: process.env.OLLAMA_SCRIPT_MODEL || process.env.OLLAMA_MODEL });
-            const systemInstruction = 'You are a video script writer. Keep responses concise and well-structured.';
-            const userPrompt = `Write a short video script about: ${prompt}
-
-The script must include:
-- [Visual: ...] tags before each scene (short 3-6 word descriptions like "cinematic drone city sunset")
-- The spoken narration text after each visual tag
-- NO speaker labels like "Narrator:" or "Voiceover:"
-
-At the very start of your response, put the title on its own line like: TITLE: Your Title Here
-Then write the full script with [Visual: ...] tags.
-
-Example format:
-TITLE: Benefits of Water
-[Visual: person drinking water]
-Staying hydrated is essential for your health.
-[Visual: glowing skin closeup]
-Water helps keep your skin healthy and radiant.`;
-
-            const content = await generateViaOllama(systemInstruction, userPrompt);
-            const lines = content.split('\n');
-            let title = 'Untitled AI Script';
-            const scriptLines: string[] = [];
-            for (const line of lines) {
-                if (line.startsWith('TITLE:')) {
-                    title = line.replace('TITLE:', '').trim();
-                } else {
-                    scriptLines.push(line);
-                }
-            }
-            return { title, script: scriptLines.join('\n').trim() };
-        } catch {
-            return {
-                title: prompt.slice(0, 60) || 'Untitled',
-                script: `[Visual: ${prompt.slice(0, 80)}]\n${prompt}`,
-            };
-        }
-    }
+    const systemInstruction = `You are an expert video script director. Turn the user's prompt into an engaging video script.
+Rules:
+1. Divide the video into scenes. Put a [Visual: ...] tag (3-6 words) before each scene.
+2. Write only the spoken narration after each tag.
+3. Never add speaker labels like (Narrator) or Voiceover:.
+4. Respond with ONLY valid JSON: {"title": "A short video title", "script": "full script with [Visual: ...] tags"}.`;
 
     try {
-        const systemInstruction = `You are an expert video script director. Turn the user's prompt into a highly detailed, engaging, and comprehensive video script.
-Follow these rules exactly:
-1. Divide the video into scenes. Include [Visual: ...] tags at the start of scenes to describe what we see.
-2. The spoken text must follow the visual tags.
-3. IMPORTANT: Do NOT include prefixes like (Narrator), Voiceover:, or speaker names before the spoken text. The TTS engine will literally read them out loud. Only provide the exact dialogue to be spoken.
-4. Keep [Visual: ...] tags SHORT and CONCISE (3-6 words). Use descriptive search keywords like "cinematic drone city sunset" or "close up coding on laptop". DO NOT write long paragraphs or over-explain. These are used as search queries for stock footage.
-5. Respond with ONLY a valid JSON object matching this schema: {"title": "A short video title", "script": "The full detailed script with visual tags... "}.
-6. Do NOT include markdown blocks like \`\`\`json. Return just the raw JSON.`;
-
-        const content = await generateGeminiContent(systemInstruction, prompt);
-
-        try {
-            const parsed = parseJsonPayload<{ script?: string; title?: string }>(content, '');
-            return { title: parsed.title || 'Untitled AI Script', script: parsed.script || content };
-        } catch {
-            return { title: 'Untitled AI Script', script: content };
-        }
-    } catch {
+        const parsed = await generateJson<{ title?: string; script?: string }>(
+            systemInstruction,
+            `Write a video script about: ${prompt}`,
+            'script',
+        );
+        return {
+            title: parsed.title || 'Untitled AI Script',
+            script: parsed.script || prompt,
+        };
+    } catch (error) {
+        aiLogger.warn('ai.script_generation_failed', {}, error);
         return {
             title: prompt.slice(0, 60) || 'Untitled',
             script: `[Visual: ${prompt.slice(0, 80)}]\n${prompt}`,
@@ -238,50 +85,43 @@ Follow these rules exactly:
     }
 }
 
+function normalizeHashtags(value: unknown): string {
+    if (Array.isArray(value)) {
+        return value
+            .map((tag) => String(tag).trim())
+            .filter(Boolean)
+            .map((tag) => (tag.startsWith('#') ? tag : `#${tag}`))
+            .join(' ');
+    }
+    return String(value ?? '').trim();
+}
+
 export async function generateMetadataAI(
     title: string,
     scenes: { voiceoverText: string; searchKeywords: string[] }[],
 ): Promise<{ description: string; hashtags: string }> {
-    const useOllama = AI_PROVIDER === 'ollama';
-    const sceneText = scenes.map((s) => s.voiceoverText).join('\n');
-    const allKeywords = [...new Set(scenes.flatMap((s) => s.searchKeywords))];
+    const sceneText = scenes.map((scene) => scene.voiceoverText).join('\n');
+    const allKeywords = [...new Set(scenes.flatMap((scene) => scene.searchKeywords))];
+    const systemInstruction = `You are a social media content creator. Generate a compelling description and relevant hashtags.
+Return ONLY valid JSON: {"description": "2-3 sentences", "hashtags": ["#tag1", "#tag2"]}.`;
 
-    if (useOllama) {
-        const systemInstruction =
-            'You are a social media content creator. Generate a compelling video description and relevant hashtags.';
-        const prompt = `Video title: "${title}"
-Scene voiceovers:
-${sceneText}
-
-Search keywords: ${allKeywords.join(', ')}
-
-Generate a short engaging video description (2-3 sentences) and 10-15 relevant hashtags based on the content.
-Return ONLY a JSON object with "description" and "hashtags" fields. Hashtags should be space-separated with # prefix. Do not include markdown or extra text.`;
-
-        const content = await generateViaOllama(systemInstruction, prompt);
-        try {
-            const parsed = JSON.parse(content) as { description?: string; hashtags?: string };
-            return {
-                description: parsed.description?.trim() || '',
-                hashtags: parsed.hashtags?.trim() || '',
-            };
-        } catch {
-            throw new ServiceUnavailableError('Failed to parse metadata from Ollama response.');
-        }
+    try {
+        const parsed = await generateJson<{ description?: string; hashtags?: unknown }>(
+            systemInstruction,
+            `Video title: "${title}"\nScene voiceovers:\n${sceneText}\n\nSearch keywords: ${allKeywords.join(', ')}`,
+            'metadata',
+            900,
+        );
+        return {
+            description: String(parsed.description ?? '').trim(),
+            hashtags: normalizeHashtags(parsed.hashtags),
+        };
+    } catch (error) {
+        throw new ServiceUnavailableError('Failed to generate metadata with the configured AI provider.', {
+            provider: 'llm-gateway',
+            reason: error instanceof Error ? error.message : String(error),
+        });
     }
-
-    const systemInstruction = `You are a social media content creator. Generate a compelling video description and relevant hashtags.
-Return ONLY a valid JSON object: {"description": "2-3 sentence description", "hashtags": "#tag1 #tag2 #tag3"}.
-Hashtags should be 10-15 relevant tags, space-separated with # prefix. Do NOT include markdown formatting.`;
-
-    const prompt = `Video title: "${title}"
-Scene voiceovers:
-${sceneText}
-
-Search keywords: ${allKeywords.join(', ')}`;
-
-    const content = await generateGeminiContent(systemInstruction, prompt);
-    return parseJsonPayload<{ description: string; hashtags: string }>(content, 'Failed to generate metadata with AI.');
 }
 
 export async function refineSceneAI(
@@ -289,57 +129,26 @@ export async function refineSceneAI(
     keywords: string[],
     instruction: string,
 ): Promise<{ voiceoverText: string; searchKeywords: string[] }> {
-    const useOllama = AI_PROVIDER === 'ollama';
-
-    if (useOllama) {
-        try {
-            const systemInstruction = 'You are a helpful video editor. Keep responses concise.';
-            const prompt = `Current scene text: "${text}"
-Current search keywords: ${JSON.stringify(keywords)}
-User instruction: "${instruction}"
-
-Return ONLY the updated scene text (the spoken narration). Do not include any JSON or extra text.`;
-
-            const content = await generateViaOllama(systemInstruction, prompt);
-            return {
-                voiceoverText: content.trim() || text,
-                searchKeywords: keywords,
-            };
-        } catch {
-            return { voiceoverText: text, searchKeywords: keywords };
-        }
-    }
+    const systemInstruction = `You are a video script editor. Refine one scene following the user's instruction.
+Return ONLY valid JSON: {"voiceoverText": "updated narration", "searchKeywords": ["short", "visual", "keywords"]}.`;
 
     try {
-        const systemInstruction = `You are a video script editor. Refine the provided scene based on the user's instructions.
-Return ONLY a valid JSON object: {"voiceoverText": "Updated text", "searchKeywords": ["word1", "word2"]}.
-Keep keywords concise (3-6 words). Do NOT include markdown formatting.`;
-
-        const prompt = `
-Current Scene Text: "${text}"
-Current Keywords: ${JSON.stringify(keywords)}
-User Instruction: "${instruction}"
-`;
-
-        const content = await generateGeminiContent(systemInstruction, prompt);
-
-        try {
-            return parseJsonPayload<{ voiceoverText: string; searchKeywords: string[] }>(
-                content,
-                'Failed to refine scene with AI.',
-            );
-        } catch {
-            try {
-                const fallback = parseJsonPayload<{ text: string; keywords?: string[] }>(content, '');
-                return {
-                    voiceoverText: fallback.text || text,
-                    searchKeywords: fallback.keywords || keywords,
-                };
-            } catch {
-                return { voiceoverText: text, searchKeywords: keywords };
-            }
-        }
-    } catch {
+        const content = await generateJson<{ voiceoverText?: string; searchKeywords?: unknown }>(
+            systemInstruction,
+            `Current scene text: "${text}"\nCurrent keywords: ${JSON.stringify(keywords)}\nUser instruction: "${instruction}"`,
+            'scene-refine',
+            700,
+        );
+        return {
+            voiceoverText: content.voiceoverText?.trim() || text,
+            searchKeywords: Array.isArray(content.searchKeywords)
+                ? content.searchKeywords.map(String).filter(Boolean).slice(0, 12)
+                : keywords,
+        };
+    } catch (error) {
+        aiLogger.warn('ai.scene_refine_failed', {}, error);
         return { voiceoverText: text, searchKeywords: keywords };
     }
 }
+
+export { parseJsonPayload };

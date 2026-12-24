@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { ServiceUnavailableError } from './errors';
 import { appLogger } from './logger';
+import { llmGateway } from '../services/llm/index.js';
 
 export interface OllamaGenerateResponse {
     model: string;
@@ -50,8 +51,21 @@ function mapOllamaError(error: unknown): ServiceUnavailableError {
     return new ServiceUnavailableError('Unknown error while reaching Ollama API.', { provider: 'ollama' });
 }
 
+/**
+ * Text-only generation goes through the unified LLM gateway (provider rotation,
+ * failover, usage log). Image/vision generation stays on the direct Ollama call
+ * below because the gateway chat contract is text-only.
+ */
 export async function generateContent(systemInstruction: string, prompt: string, format?: 'json'): Promise<string> {
-    return generateContentWithImage(systemInstruction, prompt, undefined, format);
+    const result = await llmGateway.complete({
+        task: 'legacy-ollama-text',
+        json: format === 'json',
+        messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: prompt },
+        ],
+    });
+    return result.content;
 }
 
 export async function generateContentWithImage(

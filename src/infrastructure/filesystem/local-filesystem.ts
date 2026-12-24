@@ -15,6 +15,15 @@ import {
 import { projectRoot, resolvePublicFilePath } from '../../shared/runtime/paths';
 
 const execAsync = promisify(exec);
+
+export type GalleryAsset = {
+    filename: string;
+    assetUrl: string;
+    tag: string;
+    kind: 'video' | 'image' | 'audio';
+    sizeBytes: number;
+    modifiedAt: string;
+};
 const MAX_DIRECTORY_ITEMS = 500;
 
 function assertPathWithinProject(filePath: string): void {
@@ -149,20 +158,77 @@ export class LocalFilesystem {
         };
     }
 
-    listGalleryAssets() {
+    listGalleryAssets(): GalleryAsset[] {
         if (!fs.existsSync(INPUT_ASSET_ROOT)) {
             return [];
         }
 
-        return fs
+        const names = fs
             .readdirSync(INPUT_ASSET_ROOT, { withFileTypes: true })
             .filter((entry) => !entry.isDirectory())
-            .map((entry) => ({
-                filename: entry.name,
-                assetUrl: `/assets/input/${INPUT_ASSETS_DIR}/${encodeURIComponent(entry.name)}`,
-                tag: `[Visual: ${entry.name}]`,
-            }))
-            .sort((left, right) => left.filename.localeCompare(right.filename));
+            .map((entry) => entry.name)
+            .sort((left, right) => left.localeCompare(right));
+        return names.flatMap((name) => {
+            try {
+                return [this.describeAsset(name)];
+            } catch {
+                return [];
+            }
+        });
+    }
+
+    describeAsset(filename: string): GalleryAsset {
+        const filePath = resolveAssetPath(filename);
+        if (!fs.existsSync(filePath)) {
+            throw new NotFoundError('Asset not found.');
+        }
+        const stat = fs.statSync(filePath);
+        const extension = path.extname(filePath).toLowerCase();
+        const kind = extension.match(/^\.(mp4|mov|webm|ogg)$/)
+            ? 'video'
+            : extension.match(/^\.(jpg|jpeg|png|webp|gif)$/)
+              ? 'image'
+              : 'audio';
+        return {
+            filename: path.basename(filePath),
+            assetUrl: `/assets/input/${INPUT_ASSETS_DIR}/${encodeURIComponent(path.basename(filePath))}`,
+            tag: kind === 'audio' ? path.basename(filePath) : `[Visual: ${path.basename(filePath)}]`,
+            kind,
+            sizeBytes: stat.size,
+            modifiedAt: stat.mtime.toISOString(),
+        };
+    }
+
+    importAsset(sourcePath: string): GalleryAsset {
+        if (!sourcePath || !sourcePath.trim()) {
+            throw new BadRequestError('A source file path is required.');
+        }
+        const resolved = path.resolve(sourcePath.trim());
+        if (!fs.existsSync(resolved)) {
+            throw new NotFoundError('Source file not found.');
+        }
+        if (!fs.statSync(resolved).isFile()) {
+            throw new BadRequestError('The source path must point to a file, not a directory.');
+        }
+        ensureAllowedExtension(resolved, VIEWABLE_EXTENSIONS);
+        fs.mkdirSync(INPUT_ASSET_ROOT, { recursive: true });
+        const targetPath = resolveAssetPath(path.basename(resolved));
+        if (resolved !== targetPath) {
+            fs.copyFileSync(resolved, targetPath);
+        }
+        return this.describeAsset(path.basename(targetPath));
+    }
+
+    verifyAsset(filename: string): { ok: boolean; asset: GalleryAsset; warnings: string[] } {
+        const asset = this.describeAsset(filename);
+        const extension = path.extname(asset.filename).toLowerCase();
+        const warnings: string[] = [];
+        if (!VIEWABLE_EXTENSIONS.includes(extension)) {
+            throw new BadRequestError(`Unsupported media extension: ${extension}`);
+        }
+        if (asset.sizeBytes === 0) warnings.push('الملف فارغ (0 بايت).');
+        if (asset.sizeBytes > 512 * 1024 * 1024) warnings.push('الملف أكبر من 512MB وقد يستهلك ذاكرة كبيرة على الهاتف.');
+        return { ok: warnings.length === 0, asset, warnings };
     }
 
     deleteAsset(filename: string) {

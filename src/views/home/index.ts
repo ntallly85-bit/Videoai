@@ -10,16 +10,10 @@ import { VideoRecord, SetupStatus } from '../../types/server.types';
 import { layout } from '../layout.view';
 import { absoluteUrl } from '../../shared/http/public-url';
 
-import {
-    buildVideoCards,
-    buildMusicOptions,
-    buildVoiceOptions,
-    buildLanguageOptions,
-} from './helpers';
+import { buildVideoCards } from './helpers';
 
 import { workspaceSection } from './components/workspace.component';
 import { librarySection } from './components/library.component';
-import { browserModalComponent } from './components/browser-modal.component';
 
 import { assembleHomeScript } from './scripts/index';
 
@@ -47,9 +41,6 @@ export function homePage(
 
     // Build reusable fragments
     const cards = buildVideoCards(videos);
-    const musicOptions = buildMusicOptions(musicFiles);
-    const voiceOptions = buildVoiceOptions(voiceFiles);
-    const languageOptions = buildLanguageOptions(voicesList);
     const voicesJson = JSON.stringify(
         Object.fromEntries(
             Object.entries(voicesList).map(([lang, groups]) => [
@@ -64,9 +55,8 @@ export function homePage(
 
     // Assemble components
     const body = `
-        ${workspaceSection(defaultTitle, defaultScript, musicOptions, voiceOptions, languageOptions)}
+        ${workspaceSection(defaultTitle, defaultScript)}
         ${librarySection(cards)}
-        ${browserModalComponent()}
     `;
 
     // Final page layout

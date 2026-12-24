@@ -14,6 +14,7 @@
  */
 
 import { readFileSync, statSync } from 'fs';
+import { llmGateway } from '../../services/llm/index.js';
 
 export interface BrainOptions {
     /** OpenRouter API key (free tier). When set, text decisions use a free model. */
@@ -144,6 +145,27 @@ async function completeWithProvider<T>(
 
 /** Call a free text model and parse JSON. Returns null on any failure. */
 async function completeJSON<T>(o: BrainOptions, system: string, prompt: string, schemaHint: string): Promise<T | null> {
+    // Unified layer first: when the provider registry has an eligible provider,
+    // every brain decision uses the same rotation/failover/log path as the rest
+    // of the app. The env-based senders below remain a legacy offline fallback.
+    if (process.env.BRAIN_USE_LLM_GATEWAY !== 'false' && llmGateway.hasEligibleProvider()) {
+        try {
+            const { data } = await llmGateway.completeJson<T>({
+                task: 'agentic-brain',
+                maxTokens: 2000,
+                messages: [
+                    {
+                        role: 'system',
+                        content: system + '\nReturn ONLY valid minified JSON matching this shape: ' + schemaHint,
+                    },
+                    { role: 'user', content: prompt },
+                ],
+            });
+            if (data) return data;
+        } catch {
+            // fall through to the legacy senders
+        }
+    }
     if (!hasModel(o)) return null;
     const timeout = o.timeoutMs ?? 20000;
     try {
