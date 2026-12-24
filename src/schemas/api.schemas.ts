@@ -167,6 +167,34 @@ export const aiProviderKindSchema = z
     .max(80)
     .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'Invalid provider kind.');
 
+const imageAdapterSpecSchema = z
+    .object({
+        request: z
+            .object({
+                method: z.enum(['POST', 'PUT', 'PATCH']).optional(),
+                path: z.string().trim().min(1).max(300),
+                headers: z.record(z.string().max(120), z.string().max(2000)).optional(),
+                body: z.unknown().optional(),
+                bodyType: z.enum(['json', 'form']).optional(),
+            })
+            .strict(),
+        response: z
+            .object({
+                urlPath: z.string().trim().max(200).optional(),
+                b64Path: z.string().trim().max(200).optional(),
+            })
+            .strict()
+            .optional(),
+        reference: z
+            .object({
+                mode: z.enum(['none', 'dataUri', 'base64']),
+                field: z.string().trim().max(80).optional(),
+            })
+            .strict()
+            .optional(),
+    })
+    .strict();
+
 export const aiProviderBodySchema = z
     .object({
         name: z.string().trim().min(1).max(120),
@@ -176,6 +204,7 @@ export const aiProviderBodySchema = z
         apiKey: z.string().max(4000).optional(),
         enabled: z.boolean().optional().default(true),
         isDefault: z.boolean().optional().default(false),
+        imageAdapter: imageAdapterSpecSchema.optional(),
     })
     .strict();
 
@@ -208,6 +237,7 @@ export const visualIdentityBodySchema = z
                 promptFragment: z.string().trim().max(600).optional(),
                 negativePrompt: z.string().trim().max(400).optional(),
                 referenceImages: identityReferenceImages,
+                referenceStrategy: z.enum(['collage', 'first', 'all']).optional(),
                 seed: identitySeed,
             })
             .strict()

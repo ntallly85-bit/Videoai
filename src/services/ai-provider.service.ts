@@ -208,7 +208,7 @@ export class AiProviderService {
 
     list(): PublicProvider[] { return this.repo.all(); }
     get(id: string): AiProviderRecord { return this.repo.get(id); }
-    create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean }) {
+    create(input: Parameters<AiProviderRepository['create']>[0]) {
         return this.repo.create(input);
     }
     update(id: string, patch: Parameters<AiProviderRepository['update']>[1]) { return this.repo.update(id, patch); }

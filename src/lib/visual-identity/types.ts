@@ -13,6 +13,12 @@ export type VisualIdentityCharacter = {
     negativePrompt?: string;
     /** Local reference image paths used for image-to-image conditioning. */
     referenceImages?: string[];
+    /**
+     * How multiple references are handed to the provider:
+     * `collage` (default) merges them into one tile, `first` sends one,
+     * `all` sends every readable path.
+     */
+    referenceStrategy?: 'collage' | 'first' | 'all';
     seed?: number;
 };
 

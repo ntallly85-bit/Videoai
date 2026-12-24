@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { resolveWorkspacePath } from '../../shared/runtime/paths.js';
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '../../lib/errors.js';
+import type { GenericImageAdapterSpec } from '../../lib/ai/image-providers/generic-http.js';
 
 /** A preset id from the provider catalog (e.g. 'groq'), or a custom slug. */
 export type AiProviderKind = string;
@@ -38,6 +39,8 @@ export type AiProviderRecord = {
     credentials: ProviderCredentialRecord[];
     models: string[];
     status: AiProviderStatus;
+    /** Optional data-driven image adapter (see image-providers/generic-http.ts). */
+    imageAdapter?: GenericImageAdapterSpec;
     lastTestAt?: string;
     lastError?: string;
     createdAt: string;
@@ -193,7 +196,7 @@ export class AiProviderRepository {
         return readRecords(this.filePath).find((item) => item.enabled && item.isDefault);
     }
 
-    create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean }): PublicProvider {
+    create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean; imageAdapter?: GenericImageAdapterSpec }): PublicProvider {
         const records = readRecords(this.filePath);
         if (records.some((item) => item.name.trim().toLowerCase() === input.name.trim().toLowerCase())) {
             throw new ConflictError('An AI provider with this name already exists.');
@@ -206,6 +209,7 @@ export class AiProviderRepository {
             credentials: input.apiKey ? [newCredential(input.apiKey)] : [],
             models: [], status: 'unknown', createdAt: now, updatedAt: now,
         };
+        if (input.imageAdapter) record.imageAdapter = input.imageAdapter;
         if (record.isDefault) records.forEach((item) => { item.isDefault = false; });
         records.push(record); writeRecords(this.filePath, records); return publicRecord(record);
     }

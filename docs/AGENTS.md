@@ -298,6 +298,29 @@ deterministically into every generated prompt; `acquire.ts` reads
 when the provider exposes `image-reference`, else `/images/generations`.
 Stock media cannot preserve identity — only generation/reference paths can.
 
+**Reference collage.** Most vendors take one conditioning image, so
+`visual-identity/references.ts` composes up to four references into a single
+1024×1024 tile with `sharp` (`character.referenceStrategy`: `collage` default,
+`first`, `all`) and deletes the tile after the request. Missing paths are
+skipped; unreadable images fall back to the first readable reference.
+
+**Data-driven image adapters.** `src/lib/ai/image-providers/generic-http.ts`
+turns a JSON spec into an adapter, so a new vendor needs no code. Declare specs
+in `IMAGE_ADAPTERS_JSON` (kind → spec) or per provider via the `imageAdapter`
+field on `POST /api/ai/providers`. Templates support `{{prompt}}`,
+`{{negativePrompt}}`, `{{width}}`, `{{height}}`, `{{seed}}`, `{{model}}`,
+`{{apiKey}}`, `{{baseUrl}}`, `{{refDataUri}}`, `{{refBase64}}`, `{{refMime}}`;
+`response.urlPath` / `response.b64Path` locate the image (`data[0].url`).
+Prefer `{{apiKey}}` over a literal key in `headers` — provider records are
+returned by the API.
+
+```bash
+export IMAGE_ADAPTERS_JSON='{"my-vendor":{"request":{"path":"/v1/images","headers":{"Authorization":"Bearer {{apiKey}}"},"body":{"prompt":"{{prompt}}","width":"{{width}}","height":"{{height}}"}},"response":{"urlPath":"data[0].url"}}}'
+```
+
+Built-in adapters (no spec needed): `stability`, `flux`/`bfl`/`kontext`, `fal`,
+`ideogram`, `leonardo`, `replicate`.
+
 **API:** `GET /api/ai/provider-presets`, `GET|POST /api/ai/providers/:id/credentials`,
 `DELETE /api/ai/providers/:id/credentials/:credentialId`,
 `GET|POST|PATCH|DELETE /api/visual-identities`.

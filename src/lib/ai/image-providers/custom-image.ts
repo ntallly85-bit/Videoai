@@ -10,6 +10,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { genericAdapterFor, type GenericImageAdapterSpec } from './generic-http.js';
 
 export type ImageGenContext = {
     kind: string;
@@ -284,10 +285,22 @@ export function customImageHandler(kind: string): CustomImageHandler | undefined
     return HANDLERS[kind.trim().toLowerCase()];
 }
 
-export function customImageSupportsReference(kind: string): boolean {
+/**
+ * Built-in adapter first, then a provider-supplied spec, then the
+ * `IMAGE_ADAPTERS_JSON` registry. This is what lets a brand-new vendor work
+ * with zero code.
+ */
+export function resolveCustomHandler(kind: string, explicit?: GenericImageAdapterSpec): CustomImageHandler | undefined {
+    return customImageHandler(kind) ?? genericAdapterFor(kind, explicit);
+}
+
+export function customImageSupportsReference(kind: string, spec?: GenericImageAdapterSpec): boolean {
+    if (spec?.reference && spec.reference.mode !== 'none') return true;
     return REFERENCE_CAPABLE.has(kind.trim().toLowerCase());
 }
 
 export function customImageKinds(): string[] {
     return Object.keys(HANDLERS);
 }
+
+export type { GenericImageAdapterSpec };

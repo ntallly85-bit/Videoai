@@ -26,7 +26,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo } from '../shared/logging/runtime-logging.js';
-import { resolveProjectPath, resolveWorkspacePath } from '../shared/runtime/paths.js';
 import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
 import {
     getPreset,
@@ -41,10 +40,12 @@ import {
     identityReferenceImages,
     identitySeed,
 } from './visual-identity/prompt.js';
+import { disposePreparedReferences, prepareReferenceImages } from './visual-identity/references.js';
 import type { VisualIdentityProfile } from './visual-identity/types.js';
 import {
-    customImageHandler,
+    resolveCustomHandler,
     customImageSupportsReference,
+    type GenericImageAdapterSpec,
 } from './ai/image-providers/custom-image.js';
 
 export interface GenImageOptions {
@@ -71,6 +72,8 @@ interface GenProvider {
     supportsReference: boolean;
     /** Set for vendors with a bespoke image API (stability, fal, flux, …). */
     customKind?: string;
+    /** Data-driven adapter supplied on the provider record. */
+    customSpec?: GenericImageAdapterSpec;
 }
 
 const PRESETS: Record<string, { baseUrl: string; model: string; envKey: string }> = {
@@ -128,8 +131,9 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
 
     const protocol = protocolFor(record.kind);
     if (protocol === 'custom') {
-        if (!customImageHandler(record.kind)) {
-            logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) has no built-in image adapter — falling back to stock`);
+        const spec = (record as { imageAdapter?: GenericImageAdapterSpec }).imageAdapter;
+        if (!resolveCustomHandler(record.kind, spec)) {
+            logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) has no built-in or configured image adapter — falling back to stock`);
             return null;
         }
         return {
@@ -138,8 +142,9 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
             apiKey: key,
             model: record.model,
             protocol,
-            supportsReference: customImageSupportsReference(record.kind),
+            supportsReference: customImageSupportsReference(record.kind, spec),
             customKind: record.kind,
+            customSpec: spec,
         };
     }
 
@@ -193,11 +198,6 @@ export function buildGenPrompt(
     return composeIdentityPrompt(base, identity);
 }
 
-function resolveRefPath(ref: string): string | null {
-    const candidates = path.isAbsolute(ref) ? [ref] : [resolveWorkspacePath(ref), resolveProjectPath(ref)];
-    return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
-}
-
 /** Try local ComfyUI first (free, offline, no API key). */
 async function tryLocalGenImage(opts: GenImageOptions): Promise<string> {
     try {
@@ -245,35 +245,36 @@ async function persistImageResponse(json: any, dest: string, timeout: number, ap
 
 /** Route to a vendor-specific adapter (Stability, FLUX, fal, Ideogram, …). */
 async function generateViaCustom(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
-    const handler = customImageHandler(provider.customKind ?? '');
+    const handler = resolveCustomHandler(provider.customKind ?? '', provider.customSpec);
     if (!handler) return '';
-    const refs = identityReferenceImages(opts.identity)
-        .map(resolveRefPath)
-        .filter((ref): ref is string => Boolean(ref))
-        .slice(0, 1);
+    const refs = await prepareReferenceImages(opts.identity, { max: 4 });
     const { width, height } = pixelSizeFor(opts.orientation);
-    const output = await handler(
-        { kind: provider.customKind ?? '', baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: provider.model },
-        {
-            prompt: opts.prompt,
-            negativePrompt: identityNegativePrompt(opts.identity),
-            width,
-            height,
-            seed: identitySeed(opts.identity),
-            referenceImages: refs,
-            timeoutMs: timeout,
-        },
-    );
-    if (!output) {
-        logInfo(`[GEN-IMAGE] ${provider.name} adapter returned nothing — falling back to stock`);
-        return '';
+    try {
+        const output = await handler(
+            { kind: provider.customKind ?? '', baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: provider.model },
+            {
+                prompt: opts.prompt,
+                negativePrompt: identityNegativePrompt(opts.identity),
+                width,
+                height,
+                seed: identitySeed(opts.identity),
+                referenceImages: refs,
+                timeoutMs: timeout,
+            },
+        );
+        if (!output) {
+            logInfo(`[GEN-IMAGE] ${provider.name} adapter returned nothing — falling back to stock`);
+            return '';
+        }
+        if ('bytes' in output) {
+            fs.writeFileSync(dest, output.bytes);
+        } else if (!await downloadToFile(output.url, dest, timeout)) {
+            return '';
+        }
+        return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
+    } finally {
+        disposePreparedReferences(refs);
     }
-    if ('bytes' in output) {
-        fs.writeFileSync(dest, output.bytes);
-    } else if (!await downloadToFile(output.url, dest, timeout)) {
-        return '';
-    }
-    return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
 }
 
 async function generateViaGenerations(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
@@ -297,10 +298,7 @@ async function generateViaGenerations(provider: GenProvider, opts: GenImageOptio
 }
 
 async function generateViaEdits(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
-    const refs = identityReferenceImages(opts.identity)
-        .map(resolveRefPath)
-        .filter((ref): ref is string => Boolean(ref))
-        .slice(0, 4);
+    const refs = await prepareReferenceImages(opts.identity, { max: 4 });
     if (refs.length === 0) return generateViaGenerations(provider, opts, dest, timeout);
 
     const form = new FormData();
@@ -327,6 +325,7 @@ async function generateViaEdits(provider: GenProvider, opts: GenImageOptions, de
         return persistImageResponse(await response.json(), dest, timeout, provider.apiKey);
     } finally {
         clearTimeout(timer);
+        disposePreparedReferences(refs);
     }
 }
 
