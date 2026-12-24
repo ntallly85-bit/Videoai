@@ -38,4 +38,5 @@ test('AI providers page exposes the full searchable provider catalog', () => {
     assert.match(html, /pm-catalog-search/);
     assert.match(html, /data-catalog-filter="image"/);
     assert.match(html, /data-panel="direct">/);
+    assert.match(html, /placeholder="http:\/\/127\.0\.0\.1:3002\/v1"/);
 });

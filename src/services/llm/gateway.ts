@@ -17,6 +17,7 @@ import {
     buildChatHttpRequest,
     kindSupportsAutoModel,
     parseChatResponse,
+    redactSecrets,
     type LlmChatMessage,
     type LlmUsage,
 } from './provider-adapters.js';
@@ -238,8 +239,9 @@ export class LlmGateway {
                 }
 
                 const requestStarted = Date.now();
+                let apiKey: string | undefined;
                 try {
-                    const apiKey = provider.hasApiKey ? this.providers.secret(provider.id) : undefined;
+                    apiKey = provider.hasApiKey ? this.providers.secret(provider.id) : undefined;
                     const http = buildChatHttpRequest(
                         provider,
                         {
@@ -257,8 +259,12 @@ export class LlmGateway {
                         this.effectiveTimeout(provider.timeoutMs, settings.requestTimeoutMs),
                     );
                     if (!response.ok) {
-                        const text = await response.text().catch(() => '');
-                        throw new Error(`${provider.name} returned HTTP ${response.status}: ${text.slice(0, 240)}`);
+                        const text = redactSecrets(await response.text().catch(() => ''), [apiKey]);
+                        const httpError = new Error(
+                            `${provider.name} returned HTTP ${response.status}${text ? `: ${text.slice(0, 240)}` : ''}`,
+                        ) as Error & { status?: number };
+                        httpError.status = response.status;
+                        throw httpError;
                     }
                     const json = await response.json().catch(() => {
                         throw new Error(`${provider.name} returned invalid JSON.`);
@@ -311,7 +317,8 @@ export class LlmGateway {
                         failures,
                     };
                 } catch (error) {
-                    lastError = errorMessage(error);
+                    const status = (error as { status?: number }).status;
+                    lastError = redactSecrets(errorMessage(error), [apiKey]);
                     failures.push({ providerId: provider.id, providerName: provider.name, model, error: lastError });
                     this.providers.recordFailure(provider.id, lastError);
                     this.routing.appendEntry({
@@ -326,6 +333,19 @@ export class LlmGateway {
                         durationMs: Date.now() - started,
                         error: lastError,
                     });
+                    // Auth errors are configuration errors: surface them instead of hiding
+                    // them behind another provider's success.
+                    if (status === 401 || status === 403) {
+                        throw new ServiceUnavailableError(
+                            `${provider.name} rejected the API key (HTTP ${status}). Fix it in AI Providers & Models; no fallback was attempted.`,
+                            {
+                                authFailure: true,
+                                providerId: provider.id,
+                                statusCode: status,
+                                failures: failures.map((failure) => ({ providerId: failure.providerId, error: failure.error })),
+                            },
+                        );
+                    }
                     if (totalAttempts < maxAttempts) await this.sleep(settings.retryDelayMs);
                 }
             }

@@ -49,7 +49,7 @@ export function providerManagerMarkup(group: ProviderGroup): string {
                 <input class="pm-add-name" placeholder="FreeLLMAPI" required>
             </label>
             <label style="display:grid;gap:4px">عنوان API
-                <input class="pm-add-url" type="url" placeholder="http://127.0.0.1:3101/v1" required>
+                <input class="pm-add-url" type="url" placeholder="http://127.0.0.1:3002/v1" required>
             </label>
             <label style="display:grid;gap:4px">النموذج الافتراضي
                 <input class="pm-add-model" placeholder="auto" required>

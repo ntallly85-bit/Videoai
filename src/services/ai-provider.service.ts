@@ -20,6 +20,7 @@ import {
 } from '../lib/ai/provider-catalog.js';
 import { generateSceneImage } from '../lib/gen-image.js';
 import { llmRoutingRepository } from '../infrastructure/persistence/llm-routing-repository.js';
+import { redactSecrets } from './llm/provider-adapters.js';
 
 export type ProviderChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
@@ -90,9 +91,18 @@ function openaiModelsUrl(base: string): string {
     return normalized.endsWith('/models') ? normalized : `${normalized}/models`;
 }
 
+function headerSecret(headers: Record<string, string>): string | undefined {
+    const auth = headers.Authorization || headers.authorization;
+    if (auth?.startsWith('Bearer ')) return auth.slice(7);
+    return headers['x-api-key'] || headers['api-key'];
+}
+
 async function postJson(url: string, headers: Record<string, string>, body: unknown, label: string): Promise<any> {
     const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(body) }, label);
-    if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}: ${(await response.text()).slice(0, 240)}`);
+    if (!response.ok) {
+        const text = redactSecrets(await response.text().catch(() => ''), [headerSecret(headers)]);
+        throw new Error(`${label} returned HTTP ${response.status}${text ? `: ${text.slice(0, 240)}` : ''}`);
+    }
     return response.json();
 }
 
@@ -264,9 +274,10 @@ export class AiProviderService {
                 if (attempt.credentialId) this.repo.markCredentialResult(provider.id, attempt.credentialId, true);
                 return result;
             } catch (error) {
-                lastError = error;
+                const message = redactSecrets(error instanceof Error ? error.message : String(error), [attempt.value]);
+                lastError = new Error(message);
                 if (attempt.credentialId) {
-                    this.repo.markCredentialResult(provider.id, attempt.credentialId, false, error instanceof Error ? error.message : String(error));
+                    this.repo.markCredentialResult(provider.id, attempt.credentialId, false, message);
                 }
             }
         }

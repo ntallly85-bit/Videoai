@@ -24,11 +24,11 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     {
         kind: 'freellmapi',
         label: 'FreeLLMAPI',
-        baseUrl: 'http://127.0.0.1:3101/v1',
+        baseUrl: 'http://127.0.0.1:3002/v1',
         model: 'auto',
         supportsModelList: true,
         supportsAutoModel: true,
-        notes: 'Start FreeLLMAPI on port 3101 (its default 3001 clashes with VideoAI). Paste its freellmapi-… key.',
+        notes: 'Run FreeLLMAPI on port 3002; VideoAI keeps port 3001. Paste the unified key from its dashboard.',
     },
     {
         kind: 'freellmapi-extended',
@@ -338,4 +338,15 @@ export function parseChatResponse(
 
 export function isRetryableStatus(status: number): boolean {
     return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
+}
+
+/** Remove credentials from text that may reach an API response, log, or UI. */
+export function redactSecrets(value: string, secrets: Array<string | undefined> = []): string {
+    let text = String(value ?? '');
+    for (const secret of secrets) {
+        if (secret && secret.length >= 4) text = text.split(secret).join('[REDACTED]');
+    }
+    return text
+        .replace(/([?&](?:key|api_key|apikey|apiKey|token)=)[^&\s]+/gi, '$1[REDACTED]')
+        .replace(/Bearer\s+[A-Za-z0-9._~+/-]{8,}/gi, 'Bearer [REDACTED]');
 }

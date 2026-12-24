@@ -24,7 +24,7 @@ import { planRestitch, rerenderRanges } from './restitch-partial.js';
 import { resolveProxyDims, segmentKey, proxyFfmpegArgs, finalFfmpegArgs } from './proxy.js';
 import { buildTimelineArtifacts, buildTimelineArtifactsAsync } from './integrate.js';
 import { directorSettingsService } from '../../services/director-settings.service.js';
-import { aiProviderService } from '../../services/ai-provider.service.js';
+import { llmGateway } from '../../services/llm/index.js';
 
 const plan = {
     jobId: 'test_job',
@@ -189,7 +189,7 @@ describe('critique-vision + restitch + proxy + integrate', () => {
 
     it('applies structured AI direction through the configured provider', async () => {
         const originalResolve = directorSettingsService.resolve;
-        const originalChat = aiProviderService.chat;
+        const originalComplete = llmGateway.complete;
         directorSettingsService.resolve = () =>
             ({
                 mode: 'ai',
@@ -203,15 +203,19 @@ describe('critique-vision + restitch + proxy + integrate', () => {
                 },
                 provider: { id: 'ai_test', name: 'Fake', model: 'fake-model', enabled: true },
             }) as never;
-        aiProviderService.chat = (async () => ({
+        llmGateway.complete = (async () => ({
             content: JSON.stringify({
                 scenes: [{ sceneIndex: 0, shotSize: 'closeup', cameraMove: 'push-in', pacingSec: 6, reasoning: 'اختبار' }],
             }),
             model: 'fake-model',
             providerId: 'ai_test',
             providerName: 'Fake',
+            providerKind: 'openai-compatible',
             mode: 'round-robin',
-        })) as typeof aiProviderService.chat;
+            attempts: 1,
+            durationMs: 1,
+            failures: [],
+        })) as typeof llmGateway.complete;
         try {
             const art = await buildTimelineArtifactsAsync(plan as never, null, {});
             assert.equal(art?.director?.mode, 'ai');
@@ -220,7 +224,7 @@ describe('critique-vision + restitch + proxy + integrate', () => {
             assert.equal(art?.beats[0].pacingSec, 6);
         } finally {
             directorSettingsService.resolve = originalResolve;
-            aiProviderService.chat = originalChat;
+            llmGateway.complete = originalComplete;
         }
     });
 

@@ -11,7 +11,7 @@ import { compilePlanToTimeline, validateTimeline } from './timeline.js';
 import { directScenes, directScenesAsync } from './director.js';
 import { motionSpecFromScene } from './motion-spec.js';
 import type { Plan } from '../types.js';
-import { aiProviderService } from '../../services/ai-provider.service.js';
+import { llmGateway } from '../../services/llm/index.js';
 import { directorSettingsService } from '../../services/director-settings.service.js';
 import { directorAnalyticsService } from '../../services/director-analytics.service.js';
 
@@ -83,10 +83,15 @@ export async function buildTimelineArtifactsAsync(
                 ? async (sceneTexts) => {
                     try {
                         const language = settings.directionLanguage === 'en' ? 'English' : 'Arabic';
-                        const response = await aiProviderService.chat([
-                            { role: 'system', content: `You are a video director. Return JSON only: {"scenes":[{"sceneIndex":0,"beat":"hook|build|payoff|bridge","shotSize":"wide|medium|closeup|extreme-closeup","cameraMove":"static|push-in|pull-out|pan-left|pan-right|kenburns|parallax","pacingSec":4,"reasoning":"short"}]}. Write reasoning in ${language}. Include one item per scene when possible.` },
-                            { role: 'user', content: JSON.stringify({ language: settings.directionLanguage, scenes: sceneTexts.map((text, sceneIndex) => ({ sceneIndex, text })) }) },
-                        ], runtime.provider.id);
+                        const response = await llmGateway.complete({
+                            task: 'director-scene-direction',
+                            providerId: runtime.provider.id,
+                            maxTokens: 2000,
+                            messages: [
+                                { role: 'system', content: `You are a video director. Return JSON only: {"scenes":[{"sceneIndex":0,"beat":"hook|build|payoff|bridge","shotSize":"wide|medium|closeup|extreme-closeup","cameraMove":"static|push-in|pull-out|pan-left|pan-right|kenburns|parallax","pacingSec":4,"reasoning":"short"}]}. Write reasoning in ${language}. Include one item per scene when possible.` },
+                                { role: 'user', content: JSON.stringify({ language: settings.directionLanguage, scenes: sceneTexts.map((text, sceneIndex) => ({ sceneIndex, text })) }) },
+                            ],
+                        });
                         usage = response.usage;
                         const raw = response.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
                         const parsed = JSON.parse(raw) as { scenes?: unknown };

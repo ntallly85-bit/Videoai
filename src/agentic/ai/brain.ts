@@ -16,7 +16,18 @@
 import { readFileSync, statSync } from 'fs';
 import { llmGateway } from '../../services/llm/index.js';
 
+export interface BrainGateway {
+    hasEligibleProvider(): boolean;
+    completeJson<T>(request: {
+        task: string;
+        maxTokens?: number;
+        messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+    }): Promise<{ data: T }>;
+}
+
 export interface BrainOptions {
+    /** Unified provider gateway. Defaults to the application LlmGateway. */
+    gateway?: BrainGateway;
     /** OpenRouter API key (free tier). When set, text decisions use a free model. */
     openRouterKey?: string;
     /** OpenRouter model id. Defaults to a free model. */
@@ -148,9 +159,10 @@ async function completeJSON<T>(o: BrainOptions, system: string, prompt: string, 
     // Unified layer first: when the provider registry has an eligible provider,
     // every brain decision uses the same rotation/failover/log path as the rest
     // of the app. The env-based senders below remain a legacy offline fallback.
-    if (process.env.BRAIN_USE_LLM_GATEWAY !== 'false' && llmGateway.hasEligibleProvider()) {
+    const gateway = o.gateway ?? llmGateway;
+    if (process.env.BRAIN_USE_LLM_GATEWAY !== 'false' && gateway.hasEligibleProvider()) {
         try {
-            const { data } = await llmGateway.completeJson<T>({
+            const { data } = await gateway.completeJson<T>({
                 task: 'agentic-brain',
                 maxTokens: 2000,
                 messages: [
