@@ -4,9 +4,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { AiProviderRepository } from './ai-provider-repository.js';
-import { createProviderStorage, JsonProviderStorage, resolveStorageKind, SqliteProviderStorage, type ProviderStorage } from './provider-storage.js';
+import {
+    createProviderStorage,
+    isSqliteAvailable,
+    JsonProviderStorage,
+    resolveStorageKind,
+    SqliteProviderStorage,
+    type ProviderStorage,
+} from './provider-storage.js';
 
 process.env.AI_PROVIDER_ENCRYPTION_KEY = 'sqlite-test-key-0123456789abcdef';
+
+// Node 22 needs --experimental-sqlite, so the backend is optional there.
+const sqliteSkip = isSqliteAvailable() ? false : 'node:sqlite is not available on this runtime';
 
 function tempDir(): string {
     return fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-sqlite-'));
@@ -20,7 +30,7 @@ function sqliteRepo(dir: string, importFrom?: string): { repo: AiProviderReposit
 
 const provider = (name: string) => ({ name, kind: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' });
 
-test('sqlite storage round-trips records in insertion order', () => {
+test('sqlite storage round-trips records in insertion order', { skip: sqliteSkip }, () => {
     const dir = tempDir();
     const { storage, dbPath } = sqliteRepo(dir);
     try {
@@ -35,7 +45,7 @@ test('sqlite storage round-trips records in insertion order', () => {
     }
 });
 
-test('a throwing transaction writes nothing', () => {
+test('a throwing transaction writes nothing', { skip: sqliteSkip }, () => {
     const dir = tempDir();
     const { storage } = sqliteRepo(dir);
     try {
@@ -51,7 +61,7 @@ test('a throwing transaction writes nothing', () => {
     }
 });
 
-test('an empty sqlite catalog imports the legacy JSON catalog once', () => {
+test('an empty sqlite catalog imports the legacy JSON catalog once', { skip: sqliteSkip }, () => {
     const dir = tempDir();
     const jsonPath = path.join(dir, 'ai-providers.json');
     const legacy = new JsonProviderStorage(jsonPath, (raw) => (raw && typeof raw === 'object' ? raw as never : null));
@@ -73,7 +83,7 @@ test('an empty sqlite catalog imports the legacy JSON catalog once', () => {
     }
 });
 
-test('the repository persists providers and encrypted keys over sqlite', () => {
+test('the repository persists providers and encrypted keys over sqlite', { skip: sqliteSkip }, () => {
     const dir = tempDir();
     const { repo, storage, dbPath } = sqliteRepo(dir);
     try {
@@ -94,7 +104,7 @@ test('the repository persists providers and encrypted keys over sqlite', () => {
     }
 });
 
-test('storage kind resolves from the argument, then the environment, defaulting to json', () => {
+test('storage kind resolves from the argument, then the environment, defaulting to json', { skip: sqliteSkip }, () => {
     const dir = tempDir();
     const previous = process.env.AI_PROVIDER_STORAGE;
     const normalize = (raw: unknown) => (raw && typeof raw === 'object' ? raw as never : null);
@@ -115,7 +125,7 @@ test('storage kind resolves from the argument, then the environment, defaulting 
     }
 });
 
-test('the storage contract is satisfied by both backends', () => {
+test('the storage contract is satisfied by both backends', { skip: sqliteSkip }, () => {
     const dir = tempDir();
     const normalize = (raw: unknown) => (raw && typeof raw === 'object' ? raw as never : null);
     const json: ProviderStorage = new JsonProviderStorage(path.join(dir, 'catalog.json'), normalize);

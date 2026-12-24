@@ -163,12 +163,25 @@ interface SqliteModule {
 
 function loadSqlite(): SqliteModule {
     try {
-        // node:sqlite ships with Node 22.5+. The require stays lazy so the JSON
-        // backend keeps working on older runtimes.
+        // node:sqlite ships with Node 22.5+ (behind --experimental-sqlite there)
+        // and is on by default from Node 23. The require stays lazy so the JSON
+        // backend keeps working on every runtime.
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         return require('node:sqlite') as SqliteModule;
     } catch {
-        throw new ServiceUnavailableError('AI_PROVIDER_STORAGE=sqlite needs Node 22.5+ (node:sqlite); set AI_PROVIDER_STORAGE=json instead.');
+        throw new ServiceUnavailableError(
+            'AI_PROVIDER_STORAGE=sqlite needs node:sqlite (Node 23+, or Node 22.5+ with --experimental-sqlite); set AI_PROVIDER_STORAGE=json instead.',
+        );
+    }
+}
+
+/** True when the running Node exposes node:sqlite, so callers can fall back. */
+export function isSqliteAvailable(): boolean {
+    try {
+        loadSqlite();
+        return true;
+    } catch {
+        return false;
     }
 }
 
