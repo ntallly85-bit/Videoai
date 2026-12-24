@@ -14,7 +14,6 @@ describe('build screen view', () => {
             'script',
             'script-metrics',
             'presetId',
-            'build-summary',
             'form-status',
             'generate-start-btn',
             'generate-btn-label',
@@ -57,8 +56,10 @@ describe('build screen view', () => {
         ]) {
             assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} should live in the settings center`);
         }
-        assert.match(html, /href="\/settings#audio"/);
-        assert.match(html, /href="\/ai-providers"/);
+        assert.doesNotMatch(html, /href="\/settings/);
+        assert.doesNotMatch(html, /href="\/ai-providers"/);
+        assert.doesNotMatch(html, /class="build-summary"/);
+        assert.doesNotMatch(html, /class="settings-links"/);
     });
 
     it('does not render the removed setup, hero, or tips sections', () => {

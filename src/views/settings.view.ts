@@ -87,7 +87,7 @@ export function settingsPage(req: Request, nonce?: string): string {
 
         <div class="settings-top">
             <div>
-                <p style="margin:0"><a href="/">← استوديو البناء</a> · <a href="/ai-providers">مركز الذكاء الاصطناعي</a></p>
+                <p style="margin:0"><a href="/dashboard">← لوحة التحكم</a> · <a href="/">استوديو البناء</a> · <a href="/ai-providers">مركز الذكاء الاصطناعي</a></p>
                 <h1 style="margin:8px 0 4px">مركز إعدادات الاستوديو</h1>
                 <p class="muted" style="margin:0">كل إعدادات الإنتاج والشخصيات والصوت والوسائط والتكاملات في مكان واحد. تُحفظ دائمًا وتُطبق على المشروعات الجديدة.</p>
             </div>
@@ -796,7 +796,9 @@ ${providerManagerScript()}
         body,
         {
             cspNonce: nonce,
-            description: 'Central settings center for VideoAI production, identity, audio, media, assistant, services and AI gateways.',
+            lang: 'ar',
+            dir: 'rtl',
+            description: 'مركز إعدادات VideoAI: الإنتاج، الشخصيات، الصوت، الوسائط، المساعد، الخدمات وبوابات الذكاء الاصطناعي.',
         },
         script,
     );

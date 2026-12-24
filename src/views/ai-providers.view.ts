@@ -30,7 +30,7 @@ export function aiProvidersPage(_req: Request, nonce?: string): string {
         </style>
 
         <header>
-            <p style="margin:0"><a href="/settings">← مركز الإعدادات</a> · <a href="/">استوديو البناء</a></p>
+            <p style="margin:0"><a href="/dashboard">← لوحة التحكم</a> · <a href="/settings">مركز الإعدادات</a> · <a href="/">استوديو البناء</a></p>
             <h1 style="margin:8px 0 4px">مركز الذكاء الاصطناعي</h1>
             <p class="muted" style="margin:0">بوابات ومزوّدات ونماذج وتناوب تلقائي. كل استدعاءات LLM في VideoAI تمر من هنا.</p>
         </header>
@@ -436,7 +436,7 @@ ${providerManagerScript()}
     return layout(
         `مركز الذكاء الاصطناعي | ${PROJECT_NAME}`,
         body,
-        { cspNonce: nonce, description: 'Manage AI gateways, direct providers, models and automatic rotation for VideoAI.' },
+        { cspNonce: nonce, lang: 'ar', dir: 'rtl', description: 'إدارة بوابات ومزوّدي ونماذج الذكاء الاصطناعي والتناوب التلقائي في VideoAI.' },
         script,
     );
 }

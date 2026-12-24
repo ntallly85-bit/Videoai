@@ -57,17 +57,6 @@ export function workspaceSection(
             padding: 7px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-soft);
             color: var(--ink); font-size: 11px; font-weight: 700; box-shadow: none; width: auto;
         }
-        #workspace.mobile-studio .build-summary { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-        #workspace.mobile-studio .summary-chip {
-            border: 1px solid var(--line); border-radius: 14px; padding: 9px 11px; background: var(--surface-soft); font-size: 11px; display: grid; gap: 2px;
-        }
-        #workspace.mobile-studio .summary-chip strong { font-size: 12px; }
-        #workspace.mobile-studio .summary-chip a { color: var(--brand); text-decoration: none; font-size: 10px; }
-        #workspace.mobile-studio .settings-links { display: flex; flex-wrap: wrap; gap: 8px; }
-        #workspace.mobile-studio .settings-links a {
-            flex: 1; min-width: 140px; text-align: center; padding: 10px 12px; border-radius: 13px; border: 1px solid var(--line);
-            background: var(--surface); color: var(--ink); text-decoration: none; font-size: 12px; font-weight: 700;
-        }
         #workspace.mobile-studio .inline-status { padding: 10px 12px; border-radius: 12px; background: var(--surface-soft); border: 1px solid var(--line); font-size: 11px; }
         #workspace.mobile-studio .inline-status.success { background: var(--success-soft); border-color: var(--success); color: var(--success); }
         #workspace.mobile-studio .generate-dock {
@@ -102,7 +91,7 @@ export function workspaceSection(
                     <div>
                         <span class="studio-kicker">VIDEOAI STUDIO</span>
                         <h1 class="studio-title">أنشئ الفيديو</h1>
-                        <p class="studio-subtitle">اكتب الفكرة، اختر إعدادًا محفوظًا، ثم ولّد. كل التخصيصات في مركز الإعدادات.</p>
+                        <p class="studio-subtitle">اكتب الفكرة، اختر إعدادًا محفوظًا، ثم ولّد. التخصيصات كلها في لوحة التحكم.</p>
                     </div>
                 </div>
             </header>
@@ -130,21 +119,6 @@ export function workspaceSection(
                 <div class="field">
                     <label for="presetId">إعداد محفوظ (اختياري)</label>
                     <select id="presetId"><option value="">إعدادات الاستوديو الافتراضية</option></select>
-                    <div class="editor-bar"><span>الملفات الشخصية تُدار من <a href="/settings#presets">مركز الإعدادات</a>.</span></div>
-                </div>
-
-                <div class="build-summary" id="build-summary" aria-live="polite">
-                    <div class="summary-chip"><span>الإنتاج</span><strong id="summary-production">جارٍ التحميل...</strong><a href="/settings#production">تعديل</a></div>
-                    <div class="summary-chip"><span>الصوت</span><strong id="summary-audio">جارٍ التحميل...</strong><a href="/settings#audio">تعديل</a></div>
-                    <div class="summary-chip"><span>الشخصية والقناة</span><strong id="summary-identity">جارٍ التحميل...</strong><a href="/settings#identity">تعديل</a></div>
-                    <div class="summary-chip"><span>الذكاء الاصطناعي</span><strong id="summary-ai">حسب سياسة التناوب</strong><a href="/ai-providers">إدارة</a></div>
-                </div>
-
-                <div class="settings-links" aria-label="اختصارات الإعدادات">
-                    <a href="/settings#audio">الصوت والتعليق</a>
-                    <a href="/settings#identity">الشخصيات والهوية</a>
-                    <a href="/settings#media">مكتبة الوسائط</a>
-                    <a href="/settings#gateways">بوابات AI</a>
                 </div>
 
                 <div id="form-status" class="inline-status" role="status" hidden></div>

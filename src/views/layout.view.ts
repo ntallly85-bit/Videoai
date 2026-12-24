@@ -285,6 +285,8 @@ body::before {
     transition: color 0.15s ease;
 }
 .nav-link:hover { color: var(--brand-strong); }
+.nav-link.active { color: var(--brand); }
+.nav-link.active::after { content: ''; display: block; height: 2px; border-radius: 2px; background: var(--brand); margin-top: 3px; }
 .nav-optional { display: inline-flex; }
 
 .nav-badge {
@@ -917,12 +919,12 @@ textarea { min-height: 250px; resize: vertical; }
             VideoAI
         </a>
         <div class="nav-links">
-            <a href="/" class="nav-link"><i data-lucide="home" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الرئيسية</a>
-            <a href="/video-download" class="nav-link nav-optional"><i data-lucide="download" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> تنزيل الفيديو</a>
-            <a href="/#workspace" class="nav-link"><i data-lucide="plus-circle" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الاستوديو</a>
+            <a href="/dashboard" class="nav-link"><i data-lucide="layout-dashboard" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> لوحة التحكم</a>
+            <a href="/" class="nav-link"><i data-lucide="plus-circle" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> إنشاء فيديو</a>
             <a href="/#recent-videos" class="nav-link nav-optional"><i data-lucide="library" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> المكتبة</a>
             <a href="/settings" class="nav-link"><i data-lucide="settings" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الإعدادات</a>
-            <a href="/ai-providers" class="nav-link nav-optional"><i data-lucide="sparkles" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الذكاء الاصطناعي</a>
+            <a href="/ai-providers" class="nav-link"><i data-lucide="sparkles" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> الذكاء الاصطناعي</a>
+            <a href="/video-download" class="nav-link nav-optional"><i data-lucide="download" style="width:18px;height:18px;vertical-align:middle;margin-inline-end:4px;"></i> تنزيل الفيديو</a>
             <a href="https://github.com/itsPremkumar/Automated-Video-Generator" target="_blank" class="nav-link nav-optional" style="align-items:center;">
                 <i data-lucide="github" style="width:18px;height:18px;margin-inline-end:6px;"></i> GitHub <span class="nav-badge">v${APP_VERSION}</span>
             </a>
@@ -933,6 +935,17 @@ textarea { min-height: 250px; resize: vertical; }
         </div>
     </div>
 </nav>
+<script${nonceAttribute}>
+    (function () {
+        var path = window.location.pathname.length > 1 && window.location.pathname.endsWith('/') ? window.location.pathname.slice(0, -1) : window.location.pathname;
+        document.querySelectorAll('.nav-link[href]').forEach(function (link) {
+            var href = link.getAttribute('href');
+            if (!href || href.charAt(0) !== '/' || href.indexOf('#') !== -1) return;
+            var target = href.length > 1 && href.endsWith('/') ? href.slice(0, -1) : href;
+            if (target === path) link.classList.add('active');
+        });
+    })();
+</script>
 
 <!-- ─── Page Content ─── -->
 <main>${body}</main>

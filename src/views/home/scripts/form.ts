@@ -8,13 +8,6 @@ const buildPreset = document.getElementById('presetId');
 const buildStatus = document.getElementById('form-status');
 const buildStart = document.getElementById('generate-start-btn');
 const buildLabel = document.getElementById('generate-btn-label');
-const buildSummary = {
-    production: document.getElementById('summary-production'),
-    audio: document.getElementById('summary-audio'),
-    identity: document.getElementById('summary-identity'),
-    ai: document.getElementById('summary-ai')
-};
-let buildEffective = null;
 let buildLastRetry = null;
 
 const buildSampleScript = '[Visual: مدينة عربية في الصباح الباكر]\\nيبدأ الروبوت الصغير يومه بحثًا عن صديق يشاركه اللعب.\\n\\n[Visual: حديقة مليئة بالأطفال]\\nتتغير رحلته عندما يلتقي بطفلة تحب الرسم وتقرر تعليمه كيف يرسم ابتسامة.\\n\\n[Visual: سماء برتقالية عند الغروب]\\nيعود الروبوت إلى بيته وهو حاملًا أول لوحة رسمها بيده.';
@@ -68,42 +61,6 @@ function buildSubmitRetry() {
     else buildForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
 }
 
-function buildRenderSummary() {
-    if (!buildSummary.production) return;
-    if (!buildEffective) {
-        buildSummary.production.textContent = 'غير متاح';
-        buildSummary.audio.textContent = 'غير متاح';
-        buildSummary.identity.textContent = 'غير متاح';
-        return;
-    }
-    var settings = buildEffective.settings;
-    var orientation = settings.production.orientation === 'landscape' ? 'أفقي 16:9' : 'عمودي 9:16';
-    buildSummary.production.textContent = orientation + ' · ' + settings.production.resolution + ' · ' + settings.production.quality;
-    var narrator = settings.audio.narratorMode === 'personal' ? 'تسجيل شخصي' : (settings.audio.voice || 'صوت تلقائي');
-    buildSummary.audio.textContent = settings.audio.provider + ' · ' + narrator + ' · ' + settings.audio.language;
-    var identity = settings.identity.characterName || 'بدون شخصية';
-    buildSummary.identity.textContent = identity + ' · ' + (settings.identity.brandName || 'بدون علامة');
-    if (buildSummary.ai) {
-        var meta = settings.meta || {};
-        buildSummary.ai.textContent = meta.lastProviderName ? (meta.lastProviderName + ' · ' + (meta.lastModel || '')) : 'حسب سياسة التناوب';
-    }
-}
-
-async function buildRefreshEffective() {
-    var presetId = buildPreset && buildPreset.value ? buildPreset.value : '';
-    try {
-        var url = '/api/settings/effective' + (presetId ? ('?presetId=' + encodeURIComponent(presetId)) : '');
-        var response = await fetch(url, { cache: 'no-store' });
-        var json = await response.json();
-        if (!response.ok || !json.success) throw new Error(json.error || 'تعذر تحميل الإعدادات');
-        buildEffective = json.data;
-        buildRenderSummary();
-    } catch (error) {
-        if (buildSummary.production) buildSummary.production.textContent = 'تعذر تحميل الإعدادات';
-        console.error('Failed to load effective settings', error);
-    }
-}
-
 async function buildLoadPresets() {
     if (!buildPreset) return;
     try {
@@ -123,10 +80,7 @@ async function buildLoadPresets() {
     } catch (error) {
         console.error('Failed to load presets', error);
     }
-    buildRefreshEffective();
 }
-
-buildPreset?.addEventListener('change', buildRefreshEffective);
 
 buildForm?.addEventListener('submit', async function (event) {
     event.preventDefault();

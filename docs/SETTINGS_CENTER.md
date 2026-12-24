@@ -8,8 +8,19 @@ a video; everything reusable lives in `/settings`.
 ### `/` — build
 
 Title, script, optional saved preset, generate button, live progress, and the result preview.
-Advanced controls were moved out of this page; the preset picker and links are the only
-cross-references to settings.
+The page contains no settings panels or settings shortcuts; navigation lives in the top bar.
+
+### `/dashboard` — control panel
+
+The entry point that ties the pages into one system:
+
+- primary actions: create video, settings center, AI providers, job monitor;
+- one card per studio area (`/settings#production`, `#identity`, `#audio`, `#media`,
+  `#assistant`, `#services`, `#gateways`, `#presets`, `#preview`) plus `/ai-providers`;
+- live metrics, recent jobs and device checks with Arabic status labels.
+
+The top navigation exposes dashboard, build, library, settings, AI providers and download,
+and marks the current page as active. Settings and AI pages carry a dashboard breadcrumb.
 
 ### `/settings` — Settings Center
 

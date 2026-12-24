@@ -354,7 +354,7 @@ success — costs one provider call), `GET|POST|PATCH|DELETE /api/visual-identit
 - Gateways (FreeLLMAPI, OmniRoute, FreeLLMAPI Extended, Free LLM Gateway, freellmpool) and direct providers share one registry but are separate UI groups in `src/views/components/ai-provider-manager.ts`.
 - Rotation policy and history live in `workspace/catalog/llm-routing.json` (`llm-routing-repository.ts`): round-robin cursor, auto-routing mode, retries, usage log and per-provider success/failure stats.
 - Settings precedence is project overrides > saved preset > studio defaults (`src/services/settings.service.ts`); media bindings and presets persist in `workspace/catalog/studio-settings.json`.
-- `/` is the minimal build screen (title, script, preset, generate, progress). Production, identity, audio, media, assistant, services, gateways and presets live under `/settings`.
+- `/` is the minimal build screen (title, script, preset, generate, progress) with no settings panels. `/dashboard` is the Arabic control panel linking every studio area; production, identity, audio, media, assistant, services, gateways and presets live under `/settings`.
 - Dev server: `PORT=12000 API_PORT=13001 node --import tsx src/server.ts`. Focused tests: `node --import tsx --test --experimental-test-module-mocks <files>`.
 
 See also: `docs/SETTINGS_CENTER.md` (settings model, precedence, persistence) and
