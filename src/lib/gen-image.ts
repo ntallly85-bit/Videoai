@@ -353,7 +353,7 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
         if (provider.customKind) {
             const custom = await generateViaCustom(provider, opts, dest, timeout);
             if (custom) return custom;
-            if (opts.strict) throw new Error(`${provider.name} returned no image for the test prompt.`);
+            if (opts.strict) throw new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`);
             return '';
         }
         const useReference = provider.supportsReference && identityReferenceImages(opts.identity).length > 0;
@@ -361,7 +361,7 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
             ? await generateViaEdits(provider, opts, dest, timeout)
             : await generateViaGenerations(provider, opts, dest, timeout);
         if (out) return out;
-        if (opts.strict) throw new Error(`${provider.name} returned no image for the test prompt.`);
+        if (opts.strict) throw new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`);
         return '';
     } catch (error) {
         if (opts.strict) throw error;
