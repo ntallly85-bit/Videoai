@@ -1,9 +1,12 @@
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { resolveWorkspacePath } from '../../shared/runtime/paths.js';
-import { logInfo } from '../../shared/logging/runtime-logging.js';
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '../../lib/errors.js';
+import {
+    createProviderStorage,
+    JsonProviderStorage,
+    type ProviderStorage,
+} from './provider-storage.js';
 import type { GenericImageAdapterSpec } from '../../lib/ai/image-providers/generic-http.js';
 
 /** A preset id from the provider catalog (e.g. 'groq'), or a custom slug. */
@@ -56,6 +59,11 @@ type PublicProvider = Omit<AiProviderRecord, 'credentials'> & {
 export type AiProviderUpdate = Partial<Omit<AiProviderRecord, 'credentials'>> & { apiKey?: string };
 
 const PROVIDERS_FILE = resolveWorkspacePath('catalog', 'ai-providers.json');
+function providersDbPath(): string {
+    const override = process.env.AI_PROVIDER_DB_PATH?.trim();
+    if (!override) return resolveWorkspacePath('catalog', 'ai-providers.db');
+    return path.isAbsolute(override) ? override : resolveWorkspacePath(override);
+}
 const ALGORITHM = 'aes-256-gcm';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -127,109 +135,6 @@ function normalizeRecord(raw: any): AiProviderRecord {
     return { ...rest, credentials } as AiProviderRecord;
 }
 
-const LOCK_WAIT_MS = 5000;
-const LOCK_STALE_MS = 10000;
-
-function backupPathFor(filePath: string): string {
-    return `${filePath}.bak`;
-}
-
-function parseRecordsFile(file: string): AiProviderRecord[] | null {
-    try {
-        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (!Array.isArray(parsed)) return null;
-        return parsed.filter((item) => item && typeof item.id === 'string').map(normalizeRecord);
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Read the catalog, recovering from the previous snapshot when the primary file
- * is unreadable. A corrupt file with no backup raises instead of returning an
- * empty list — silently returning `[]` would let the next write erase every
- * provider and every stored key.
- */
-function readRecords(filePath: string): AiProviderRecord[] {
-    const primary = parseRecordsFile(filePath);
-    if (primary) return primary;
-    const backup = parseRecordsFile(backupPathFor(filePath));
-    if (backup) {
-        logInfo('[PROVIDERS] primary storage unreadable — restored from backup');
-        try {
-            writeRecords(filePath, backup);
-        } catch {
-            // keep serving the recovered data even if the rewrite fails
-        }
-        return backup;
-    }
-    if (!fs.existsSync(filePath)) return [];
-    throw new ServiceUnavailableError('AI provider storage is unreadable and no backup is available; refusing to overwrite it.');
-}
-
-/** Durable write: fsync to a unique temp file, snapshot the previous file, rename. */
-function writeRecords(filePath: string, records: AiProviderRecord[]): void {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-    const fd = fs.openSync(tmp, 'w', 0o600);
-    try {
-        fs.writeFileSync(fd, JSON.stringify(records, null, 2));
-        fs.fsyncSync(fd);
-    } finally {
-        fs.closeSync(fd);
-    }
-    if (fs.existsSync(filePath)) {
-        try {
-            fs.copyFileSync(filePath, backupPathFor(filePath));
-        } catch {
-            // a missing backup must not block the write
-        }
-    }
-    fs.renameSync(tmp, filePath);
-    try { fs.chmodSync(filePath, 0o600); } catch { /* best effort on Windows */ }
-}
-
-function sleepSync(ms: number): void {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-/**
- * Serialize read-modify-write cycles across processes with a lock file.
- * Without this, two concurrent requests each read the same snapshot and the
- * last writer silently drops the other's provider (or key).
- */
-function withFileLock<T>(filePath: string, run: () => T): T {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const lockPath = `${filePath}.lock`;
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    let fd: number | null = null;
-    while (fd === null) {
-        try {
-            fd = fs.openSync(lockPath, 'wx', 0o600);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
-            try {
-                if (Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS) {
-                    fs.rmSync(lockPath, { force: true });
-                    continue;
-                }
-            } catch {
-                continue;
-            }
-            if (Date.now() > deadline) {
-                throw new ServiceUnavailableError('AI provider storage is busy; retry shortly.');
-            }
-            sleepSync(5);
-        }
-    }
-    try {
-        return run();
-    } finally {
-        try { fs.closeSync(fd); } catch { /* already closed */ }
-        try { fs.rmSync(lockPath, { force: true }); } catch { /* lock already gone */ }
-    }
-}
-
 function publicCredential(credential: ProviderCredentialRecord): PublicCredential {
     const { encryptedValue, ...safe } = credential;
     return safe;
@@ -268,28 +173,39 @@ export function orderCredentialsForUse(
 }
 
 export class AiProviderRepository {
-    constructor(private readonly filePath: string = PROVIDERS_FILE) {}
+    private readonly storage: ProviderStorage;
 
-    all(): PublicProvider[] { return readRecords(this.filePath).map(publicRecord); }
+    /**
+     * A path keeps the JSON backend (and stays the default for tests); passing a
+     * storage instance or nothing lets `AI_PROVIDER_STORAGE` choose the backend.
+     */
+    constructor(target?: string | ProviderStorage) {
+        if (typeof target === 'string') {
+            this.storage = new JsonProviderStorage(target, normalizeRecord);
+        } else {
+            this.storage = target ?? createProviderStorage({
+                filePath: PROVIDERS_FILE,
+                dbPath: providersDbPath(),
+                normalize: normalizeRecord,
+            });
+        }
+    }
+
+    all(): PublicProvider[] { return this.storage.read().map(publicRecord); }
 
     get(id: string): AiProviderRecord {
-        const record = readRecords(this.filePath).find((item) => item.id === id);
+        const record = this.storage.read().find((item) => item.id === id);
         if (!record) throw new NotFoundError('AI provider not found.');
         return record;
     }
 
     getDefault(): AiProviderRecord | undefined {
-        return readRecords(this.filePath).find((item) => item.enabled && item.isDefault);
+        return this.storage.read().find((item) => item.enabled && item.isDefault);
     }
 
     /** Run a read-modify-write cycle under the storage lock (throws abort the write). */
     private mutate<T>(run: (records: AiProviderRecord[]) => T): T {
-        return withFileLock(this.filePath, () => {
-            const records = readRecords(this.filePath);
-            const result = run(records);
-            writeRecords(this.filePath, records);
-            return result;
-        });
+        return this.storage.transaction(run);
     }
 
     create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean; imageAdapter?: GenericImageAdapterSpec }): PublicProvider {

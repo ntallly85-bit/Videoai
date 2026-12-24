@@ -288,6 +288,16 @@ the least-recently-used non-cooling key; a failed key gets
 `AI_PROVIDER_KEY_COOLDOWN_MS` (default 60s) cooldown and the next key is tried
 (up to 3 per request). Public API returns only `hint` (`••••1234`), never values.
 
+**Storage backends.** `provider-storage.ts` defines one contract — `read`,
+`write`, `transaction` — with two implementations: `JsonProviderStorage`
+(default, no native deps) and `SqliteProviderStorage` (`AI_PROVIDER_STORAGE=sqlite`,
+`node:sqlite`, WAL, `BEGIN IMMEDIATE`, one `providers` table keyed by id with a
+`position` column for stable order). The SQLite backend imports
+`workspace/catalog/ai-providers.json` once when its table is empty and leaves the
+JSON file in place as a backup. `new AiProviderRepository(path)` still means JSON;
+`new AiProviderRepository(storage)` or no argument follows the env switch. Use
+SQLite when more than one process shares the catalog.
+
 **Storage durability.** `workspace/catalog/ai-providers.json` is written
 atomically (unique temp file + `fsync` + rename) with the previous snapshot kept
 as `ai-providers.json.bak`, and every read-modify-write runs under

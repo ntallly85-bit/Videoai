@@ -28,6 +28,9 @@ export default tseslint.config(
             '.tmp/',
             'tmp/',
             'remotion/_study/',
+            // Plain CommonJS shims outside the TypeScript project; typed linting
+            // cannot parse them, which failed the CI lint step.
+            '**/*.cjs',
         ],
     },
     {

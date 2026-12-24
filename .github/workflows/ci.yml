@@ -33,12 +33,17 @@ jobs:
         run: npx eslint src/ remotion/
 
       - name: Run test suite
+        # --experimental-sqlite enables node:sqlite on Node 22 so the SQLite
+        # storage backend is exercised here and in the coverage step; without it
+        # those tests skip and their lines count as uncovered.
         # Network-dependent image-provider tests (Wikimedia/MetMuseum) skip
         # automatically when their host is unreachable (see TESTING.md §6), so
         # CI does not require external network access or API keys.
         # Output is teed to a file and uploaded as an artifact (below) so a
         # Linux-runner-only failure is diagnosable from the downloaded log when
         # the in-page step log is not retained.
+        env:
+          NODE_OPTIONS: --experimental-sqlite
         run: npm run test:unit 2>&1 | tee test-suite.log
 
       - name: Upload test log (diagnostics)
@@ -52,8 +57,12 @@ jobs:
       - name: Coverage
         # Produces a coverage report and fails CI if line coverage drops below floor.
         # Excludes render.e2e.test.ts (ffmpeg-dependent). Floor is 78% (~current level).
+        # Node 22 keeps the instrumented run stable (on Node 24 it aborts with a
+        # core dump before printing the summary); the sqlite flag keeps the
+        # storage backend covered.
         env:
           MIN_LINE_COVERAGE: 77
+          NODE_OPTIONS: --experimental-sqlite
         run: node --import tsx --experimental-test-coverage --test --experimental-test-module-mocks 'src/**/!(render.e2e).test.ts' remotion/**/*.test.ts | node scripts/check-coverage.mjs
 
       - name: MCP doc freshness
