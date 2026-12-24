@@ -55,9 +55,13 @@ jobs:
       - name: Coverage
         # Produces a coverage report and fails CI if line coverage drops below floor.
         # Excludes render.e2e.test.ts (ffmpeg-dependent). Floor is 78% (~current level).
+        # Runs single-worker with a larger heap: with parallel workers the
+        # instrumented run aborts (malloc corruption / core dump) before printing
+        # the summary, which failed this step on every commit.
         env:
           MIN_LINE_COVERAGE: 77
-        run: node --import tsx --experimental-test-coverage --test --experimental-test-module-mocks 'src/**/!(render.e2e).test.ts' remotion/**/*.test.ts | node scripts/check-coverage.mjs
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: node --import tsx --experimental-test-coverage --test --test-concurrency=1 --experimental-test-module-mocks 'src/**/!(render.e2e).test.ts' remotion/**/*.test.ts | node scripts/check-coverage.mjs
 
       - name: MCP doc freshness
         # Fails CI if docs/MCP_TOOL_REFERENCE.md is out of date with the
