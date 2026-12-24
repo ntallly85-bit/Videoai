@@ -78,6 +78,8 @@ export function providerManagerScript(): string {
     };
     var PRESETS = [];
     var ALL = [];
+    var GATEWAY_KINDS = ['freellmapi', 'freellmapi-extended', 'omniroute', 'free-llm-gateway', 'freellmpool'];
+    function isGateway(kind) { return GATEWAY_KINDS.indexOf(kind) >= 0; }
 
     function esc(value) {
         return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
@@ -112,7 +114,9 @@ export function providerManagerScript(): string {
         return null;
     }
     function optionsFor(kinds, selected) {
-        return kinds.map(function (kind) {
+        var list = kinds.slice();
+        if (selected && list.indexOf(selected) < 0) list.push(selected);
+        return list.map(function (kind) {
             return '<option value="' + kind + '"' + (kind === selected ? ' selected' : '') + '>' + esc(KIND_LABELS[kind] || kind) + '</option>';
         }).join('');
     }
@@ -191,7 +195,7 @@ export function providerManagerScript(): string {
 
     function render(root, group) {
         var list = root.querySelector('.pm-list');
-        var items = ALL.filter(function (p) { return (GROUPS[group] || []).indexOf(p.kind) >= 0; });
+        var items = ALL.filter(function (p) { return group === 'gateways' ? isGateway(p.kind) : !isGateway(p.kind); });
         items.sort(function (a, b) { return a.priority - b.priority; });
         list.innerHTML = items.length
             ? items.map(function (p) { return card(p, group); }).join('')
@@ -204,11 +208,12 @@ export function providerManagerScript(): string {
         Promise.all([api('/api/ai/providers'), api('/api/ai/providers/presets')]).then(function (results) {
             ALL = results[0] || [];
             PRESETS = (results[1] && results[1].presets) || [];
-            var presets = PRESETS.filter(function (p) { return (GROUPS[group] || []).indexOf(p.kind) >= 0; });
+            var presets = PRESETS.filter(function (p) { return group === 'gateways' ? isGateway(p.kind) : !isGateway(p.kind); });
             var select = root.querySelector('.pm-add-kind');
             select.innerHTML = presets.map(function (p) { return '<option value="' + p.kind + '">' + esc(p.label) + '</option>'; }).join('');
             applyPreset(root, presets[0]);
             render(root, group);
+            if (group === 'direct') loadCatalog(root, presets);
         }).catch(function (error) {
             list.innerHTML = '<p class="muted">تعذر تحميل المزوّدين: ' + esc(error.message) + '</p>';
         });
@@ -218,6 +223,26 @@ export function providerManagerScript(): string {
         var text = String(raw || '').trim();
         if (!text) return undefined;
         try { return JSON.parse(text); } catch (error) { throw new Error('مواصفة محوّل الصور ليست JSON صالحًا.'); }
+    }
+
+    function loadCatalog(root, existing) {
+        api('/api/ai/provider-presets').then(function (catalog) {
+            if (!Array.isArray(catalog)) return;
+            var known = {};
+            existing.forEach(function (preset) { known[preset.kind] = true; });
+            var extra = catalog
+                .filter(function (preset) { return preset && preset.id && !known[preset.id] && !isGateway(preset.id); })
+                .map(function (preset) {
+                    return { kind: preset.id, label: preset.label || preset.id, baseUrl: preset.defaultBaseUrl || '', model: preset.defaultModel || '', supportsAutoModel: false, notes: '' };
+                });
+            if (extra.length === 0) return;
+            PRESETS = PRESETS.concat(extra);
+            var select = root.querySelector('.pm-add-kind');
+            var current = select.value;
+            select.innerHTML = PRESETS.filter(function (p) { return !isGateway(p.kind); })
+                .map(function (p) { return '<option value="' + p.kind + '">' + esc(p.label) + '</option>'; }).join('');
+            if (current) select.value = current;
+        }).catch(function () { /* catalog is optional */ });
     }
 
     function applyPreset(root, preset) {
