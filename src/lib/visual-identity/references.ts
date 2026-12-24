@@ -34,8 +34,10 @@ export function resolveReferencePath(ref: string): string | null {
 async function buildCollage(files: string[], cell: number): Promise<string | null> {
     try {
         const { default: sharp } = await import('sharp');
-        const cols = files.length <= 1 ? 1 : 2;
-        const rows = Math.ceil(files.length / cols);
+        // A square canvas keeps the conditioning image predictable for vendors
+        // that assume square inputs; unused cells stay as background.
+        const cols = files.length === 1 ? 1 : 2;
+        const rows = files.length === 1 ? 1 : 2;
         const composites = [];
         for (let index = 0; index < files.length; index += 1) {
             const tile = await sharp(files[index])

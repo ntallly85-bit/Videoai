@@ -130,29 +130,30 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
     if (requiresApiKey(record.kind) && !key) return null;
 
     const protocol = protocolFor(record.kind);
-    if (protocol === 'custom') {
-        const spec = (record as { imageAdapter?: GenericImageAdapterSpec }).imageAdapter;
-        if (!resolveCustomHandler(record.kind, spec)) {
-            logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) has no built-in or configured image adapter — falling back to stock`);
-            return null;
-        }
+    const preset = getPreset(record.kind);
+    const spec = (record as { imageAdapter?: GenericImageAdapterSpec }).imageAdapter;
+    const customHandler = resolveCustomHandler(record.kind, spec);
+    if (customHandler) {
         return {
             name: record.name,
             baseUrl: record.baseUrl,
             apiKey: key,
             model: record.model,
-            protocol,
+            protocol: 'custom',
             supportsReference: customImageSupportsReference(record.kind, spec),
             customKind: record.kind,
             customSpec: spec,
         };
+    }
+    if (protocol === 'custom') {
+        logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) has no built-in or configured image adapter — falling back to stock`);
+        return null;
     }
 
     if (protocol !== 'openai') {
         logInfo(`[GEN-IMAGE] provider ${record.name} uses the "${protocol}" protocol; only OpenAI-compatible and adapted vendors are supported here — falling back to stock`);
         return null;
     }
-    const preset = getPreset(record.kind);
     if (preset && !preset.capabilities.includes('image-generation')) {
         logInfo(`[GEN-IMAGE] provider ${record.name} has no image-generation capability — falling back to stock`);
         return null;

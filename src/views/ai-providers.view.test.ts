@@ -18,3 +18,13 @@ test('AI providers page includes director controls and Ollama discovery', () => 
     assert.match(html, /\/api\/ai\/ollama\/discover/);
     assert.match(html, /nonce="test-nonce"/);
 });
+
+test('AI providers page exposes identity and adapter inputs', () => {
+    const html = aiProvidersPage({} as Request, 'test-nonce');
+    assert.match(html, /id="identity-form"/);
+    assert.match(html, /name="characterRefs"/);
+    assert.match(html, /name="referenceStrategy"/);
+    assert.match(html, /name="imageAdapter"/);
+    assert.match(html, /JSON\.parse\(rawAdapter\)/);
+    assert.match(html, /IMAGE_ADAPTERS_JSON/);
+});

@@ -327,7 +327,9 @@ export IMAGE_ADAPTERS_JSON='{"my-vendor":{"request":{"path":"/v1/images","header
 ```
 
 Built-in adapters (no spec needed): `stability`, `flux`/`bfl`/`kontext`, `fal`,
-`ideogram`, `leonardo`, `replicate`.
+`ideogram`, `leonardo`, `replicate`. An adapter always wins over the preset
+protocol, so a kind that is not in the catalog still generates — otherwise the
+kind would inherit the `openai` protocol and be sent to `/images/generations`.
 
 **API:** `GET /api/ai/provider-presets`, `GET|POST /api/ai/providers/:id/credentials`,
 `DELETE /api/ai/providers/:id/credentials/:credentialId`,
