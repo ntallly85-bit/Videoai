@@ -141,3 +141,51 @@ test('the storage contract is satisfied by both backends', { skip: sqliteSkip },
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('a corrupt row is skipped instead of failing the whole catalog', { skip: sqliteSkip }, () => {
+    const dir = tempDir();
+    const normalize = (raw: unknown) => (raw && typeof raw === 'object' ? raw as never : null);
+    const dbPath = path.join(dir, 'ai-providers.db');
+    const storage = new SqliteProviderStorage(dbPath, normalize);
+    try {
+        storage.write([{ id: 'good', name: 'G' } as never]);
+        const { DatabaseSync } = require('node:sqlite') as { DatabaseSync: new (file: string) => { exec(sql: string): void; close(): void } };
+        const db = new DatabaseSync(dbPath);
+        db.exec("INSERT INTO providers (id, position, record, updated_at) VALUES ('bad', 5, '{not json', '2024-01-01')");
+        db.close();
+        assert.deepEqual(storage.read().map((record) => record.id), ['good']);
+    } finally {
+        storage.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('sqlite storage reopens after close', { skip: sqliteSkip }, () => {
+    const dir = tempDir();
+    const normalize = (raw: unknown) => (raw && typeof raw === 'object' ? raw as never : null);
+    const dbPath = path.join(dir, 'ai-providers.db');
+    const storage = new SqliteProviderStorage(dbPath, normalize);
+    try {
+        storage.write([{ id: 'kept', name: 'K' } as never]);
+        storage.close();
+        assert.deepEqual(storage.read().map((record) => record.id), ['kept']);
+    } finally {
+        storage.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('an unreadable JSON catalog without a backup refuses to be overwritten', () => {
+    const dir = tempDir();
+    const normalize = (raw: unknown) => (raw && typeof raw === 'object' ? raw as never : null);
+    const jsonPath = path.join(dir, 'ai-providers.json');
+    fs.writeFileSync(jsonPath, '{ this is not json');
+    const storage = new JsonProviderStorage(jsonPath, normalize);
+    try {
+        assert.throws(() => storage.read(), /unreadable and no backup/);
+        assert.throws(() => storage.transaction(() => { throw new Error('unreachable'); }), /unreadable and no backup/);
+        assert.equal(fs.readFileSync(jsonPath, 'utf8'), '{ this is not json', 'the damaged file must be left alone');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
