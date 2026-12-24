@@ -288,6 +288,14 @@ the least-recently-used non-cooling key; a failed key gets
 `AI_PROVIDER_KEY_COOLDOWN_MS` (default 60s) cooldown and the next key is tried
 (up to 3 per request). Public API returns only `hint` (`••••1234`), never values.
 
+**Storage durability.** `workspace/catalog/ai-providers.json` is written
+atomically (unique temp file + `fsync` + rename) with the previous snapshot kept
+as `ai-providers.json.bak`, and every read-modify-write runs under
+`ai-providers.json.lock` (5s wait, 10s stale reclaim) so concurrent requests
+cannot drop a provider or key. A corrupt primary file is restored from the
+backup; if no backup exists the repository raises 503 rather than returning an
+empty list, which would let the next write erase every stored key.
+
 **Visual identity.** `src/lib/visual-identity/` defines a profile of
 `character` (recurring subject + reference images + seed), `brand` (name,
 colors, logo, tagline) and `style` (prompt fragment, grade, preset). Stored at

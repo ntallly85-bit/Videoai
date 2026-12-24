@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { resolveWorkspacePath } from '../../shared/runtime/paths.js';
+import { logInfo } from '../../shared/logging/runtime-logging.js';
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '../../lib/errors.js';
 import type { GenericImageAdapterSpec } from '../../lib/ai/image-providers/generic-http.js';
 
@@ -126,22 +127,107 @@ function normalizeRecord(raw: any): AiProviderRecord {
     return { ...rest, credentials } as AiProviderRecord;
 }
 
-function readRecords(filePath: string): AiProviderRecord[] {
-    if (!fs.existsSync(filePath)) return [];
+const LOCK_WAIT_MS = 5000;
+const LOCK_STALE_MS = 10000;
+
+function backupPathFor(filePath: string): string {
+    return `${filePath}.bak`;
+}
+
+function parseRecordsFile(file: string): AiProviderRecord[] | null {
     try {
-        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.id === 'string').map(normalizeRecord) : [];
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!Array.isArray(parsed)) return null;
+        return parsed.filter((item) => item && typeof item.id === 'string').map(normalizeRecord);
     } catch {
-        return [];
+        return null;
     }
 }
 
+/**
+ * Read the catalog, recovering from the previous snapshot when the primary file
+ * is unreadable. A corrupt file with no backup raises instead of returning an
+ * empty list — silently returning `[]` would let the next write erase every
+ * provider and every stored key.
+ */
+function readRecords(filePath: string): AiProviderRecord[] {
+    const primary = parseRecordsFile(filePath);
+    if (primary) return primary;
+    const backup = parseRecordsFile(backupPathFor(filePath));
+    if (backup) {
+        logInfo('[PROVIDERS] primary storage unreadable — restored from backup');
+        try {
+            writeRecords(filePath, backup);
+        } catch {
+            // keep serving the recovered data even if the rewrite fails
+        }
+        return backup;
+    }
+    if (!fs.existsSync(filePath)) return [];
+    throw new ServiceUnavailableError('AI provider storage is unreadable and no backup is available; refusing to overwrite it.');
+}
+
+/** Durable write: fsync to a unique temp file, snapshot the previous file, rename. */
 function writeRecords(filePath: string, records: AiProviderRecord[]): void {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(records, null, 2), { mode: 0o600 });
+    const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+        fs.writeFileSync(fd, JSON.stringify(records, null, 2));
+        fs.fsyncSync(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
+    if (fs.existsSync(filePath)) {
+        try {
+            fs.copyFileSync(filePath, backupPathFor(filePath));
+        } catch {
+            // a missing backup must not block the write
+        }
+    }
     fs.renameSync(tmp, filePath);
     try { fs.chmodSync(filePath, 0o600); } catch { /* best effort on Windows */ }
+}
+
+function sleepSync(ms: number): void {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Serialize read-modify-write cycles across processes with a lock file.
+ * Without this, two concurrent requests each read the same snapshot and the
+ * last writer silently drops the other's provider (or key).
+ */
+function withFileLock<T>(filePath: string, run: () => T): T {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const lockPath = `${filePath}.lock`;
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    let fd: number | null = null;
+    while (fd === null) {
+        try {
+            fd = fs.openSync(lockPath, 'wx', 0o600);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+            try {
+                if (Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS) {
+                    fs.rmSync(lockPath, { force: true });
+                    continue;
+                }
+            } catch {
+                continue;
+            }
+            if (Date.now() > deadline) {
+                throw new ServiceUnavailableError('AI provider storage is busy; retry shortly.');
+            }
+            sleepSync(5);
+        }
+    }
+    try {
+        return run();
+    } finally {
+        try { fs.closeSync(fd); } catch { /* already closed */ }
+        try { fs.rmSync(lockPath, { force: true }); } catch { /* lock already gone */ }
+    }
 }
 
 function publicCredential(credential: ProviderCredentialRecord): PublicCredential {
@@ -196,52 +282,68 @@ export class AiProviderRepository {
         return readRecords(this.filePath).find((item) => item.enabled && item.isDefault);
     }
 
+    /** Run a read-modify-write cycle under the storage lock (throws abort the write). */
+    private mutate<T>(run: (records: AiProviderRecord[]) => T): T {
+        return withFileLock(this.filePath, () => {
+            const records = readRecords(this.filePath);
+            const result = run(records);
+            writeRecords(this.filePath, records);
+            return result;
+        });
+    }
+
     create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean; imageAdapter?: GenericImageAdapterSpec }): PublicProvider {
-        const records = readRecords(this.filePath);
-        if (records.some((item) => item.name.trim().toLowerCase() === input.name.trim().toLowerCase())) {
-            throw new ConflictError('An AI provider with this name already exists.');
-        }
-        const now = new Date().toISOString();
-        const record: AiProviderRecord = {
-            id: `ai_${Date.now()}_${randomBytes(4).toString('hex')}`,
-            name: input.name.trim(), kind: input.kind, baseUrl: input.baseUrl.trim(), model: input.model.trim(),
-            enabled: input.enabled !== false, isDefault: Boolean(input.isDefault),
-            credentials: input.apiKey ? [newCredential(input.apiKey)] : [],
-            models: [], status: 'unknown', createdAt: now, updatedAt: now,
-        };
-        if (input.imageAdapter) record.imageAdapter = input.imageAdapter;
-        if (record.isDefault) records.forEach((item) => { item.isDefault = false; });
-        records.push(record); writeRecords(this.filePath, records); return publicRecord(record);
+        return this.mutate((records) => {
+            if (records.some((item) => item.name.trim().toLowerCase() === input.name.trim().toLowerCase())) {
+                throw new ConflictError('An AI provider with this name already exists.');
+            }
+            const now = new Date().toISOString();
+            const record: AiProviderRecord = {
+                id: `ai_${Date.now()}_${randomBytes(4).toString('hex')}`,
+                name: input.name.trim(), kind: input.kind, baseUrl: input.baseUrl.trim(), model: input.model.trim(),
+                enabled: input.enabled !== false, isDefault: Boolean(input.isDefault),
+                credentials: input.apiKey ? [newCredential(input.apiKey)] : [],
+                models: [], status: 'unknown', createdAt: now, updatedAt: now,
+            };
+            if (input.imageAdapter) record.imageAdapter = input.imageAdapter;
+            if (record.isDefault) records.forEach((item) => { item.isDefault = false; });
+            records.push(record);
+            return publicRecord(record);
+        });
     }
 
     update(id: string, patch: AiProviderUpdate): PublicProvider {
-        const records = readRecords(this.filePath);
-        const index = records.findIndex((item) => item.id === id);
-        if (index < 0) throw new NotFoundError('AI provider not found.');
-        const current = records[index];
-        const { apiKey, ...safePatch } = patch;
-        const next = { ...current, ...safePatch, updatedAt: new Date().toISOString() } as AiProviderRecord;
-        if (apiKey !== undefined) {
-            if (!apiKey) {
-                next.credentials = [];
-            } else if (next.credentials.length === 0) {
-                next.credentials = [newCredential(apiKey)];
-            } else {
-                // Replace the primary key in place; extra keys are managed explicitly.
-                next.credentials = [
-                    { ...newCredential(apiKey), id: next.credentials[0].id, label: next.credentials[0].label, createdAt: next.credentials[0].createdAt },
-                    ...next.credentials.slice(1),
-                ];
+        return this.mutate((records) => {
+            const index = records.findIndex((item) => item.id === id);
+            if (index < 0) throw new NotFoundError('AI provider not found.');
+            const current = records[index];
+            const { apiKey, ...safePatch } = patch;
+            const next = { ...current, ...safePatch, updatedAt: new Date().toISOString() } as AiProviderRecord;
+            if (apiKey !== undefined) {
+                if (!apiKey) {
+                    next.credentials = [];
+                } else if (next.credentials.length === 0) {
+                    next.credentials = [newCredential(apiKey)];
+                } else {
+                    // Replace the primary key in place; extra keys are managed explicitly.
+                    next.credentials = [
+                        { ...newCredential(apiKey), id: next.credentials[0].id, label: next.credentials[0].label, createdAt: next.credentials[0].createdAt },
+                        ...next.credentials.slice(1),
+                    ];
+                }
             }
-        }
-        if (next.isDefault) records.forEach((item) => { item.isDefault = item.id === id; });
-        records[index] = next; writeRecords(this.filePath, records); return publicRecord(next);
+            if (next.isDefault) records.forEach((item) => { item.isDefault = item.id === id; });
+            records[index] = next;
+            return publicRecord(next);
+        });
     }
 
     remove(id: string): void {
-        const records = readRecords(this.filePath);
-        if (!records.some((item) => item.id === id)) throw new NotFoundError('AI provider not found.');
-        writeRecords(this.filePath, records.filter((item) => item.id !== id));
+        this.mutate((records) => {
+            const index = records.findIndex((item) => item.id === id);
+            if (index < 0) throw new NotFoundError('AI provider not found.');
+            records.splice(index, 1);
+        });
     }
 
     /** Full credential records (still encrypted) in rotation order. */
@@ -254,53 +356,53 @@ export class AiProviderRepository {
     }
 
     addCredential(id: string, apiKey: string, label?: string): PublicCredential {
-        const records = readRecords(this.filePath);
-        const index = records.findIndex((item) => item.id === id);
-        if (index < 0) throw new NotFoundError('AI provider not found.');
-        const value = apiKey.trim();
-        if (!value) throw new ConflictError('Credential cannot be empty.');
-        const credential = newCredential(value, label);
-        records[index] = {
-            ...records[index],
-            credentials: [...(records[index].credentials ?? []), credential],
-            updatedAt: new Date().toISOString(),
-        };
-        writeRecords(this.filePath, records);
-        return publicCredential(credential);
+        return this.mutate((records) => {
+            const index = records.findIndex((item) => item.id === id);
+            if (index < 0) throw new NotFoundError('AI provider not found.');
+            const value = apiKey.trim();
+            if (!value) throw new ConflictError('Credential cannot be empty.');
+            const credential = newCredential(value, label);
+            records[index] = {
+                ...records[index],
+                credentials: [...(records[index].credentials ?? []), credential],
+                updatedAt: new Date().toISOString(),
+            };
+            return publicCredential(credential);
+        });
     }
 
     removeCredential(id: string, credentialId: string): void {
-        const records = readRecords(this.filePath);
-        const index = records.findIndex((item) => item.id === id);
-        if (index < 0) throw new NotFoundError('AI provider not found.');
-        const existing = records[index].credentials ?? [];
-        const remaining = existing.filter((credential) => credential.id !== credentialId);
-        if (remaining.length === existing.length) throw new NotFoundError('Provider credential not found.');
-        records[index] = { ...records[index], credentials: remaining, updatedAt: new Date().toISOString() };
-        writeRecords(this.filePath, records);
+        this.mutate((records) => {
+            const index = records.findIndex((item) => item.id === id);
+            if (index < 0) throw new NotFoundError('AI provider not found.');
+            const existing = records[index].credentials ?? [];
+            const remaining = existing.filter((credential) => credential.id !== credentialId);
+            if (remaining.length === existing.length) throw new NotFoundError('Provider credential not found.');
+            records[index] = { ...records[index], credentials: remaining, updatedAt: new Date().toISOString() };
+        });
     }
 
     /** Record the outcome of using one credential; failures trigger a cooldown. */
     markCredentialResult(id: string, credentialId: string, ok: boolean, error?: string): void {
-        const records = readRecords(this.filePath);
-        const index = records.findIndex((item) => item.id === id);
-        if (index < 0) return;
-        const credentials = (records[index].credentials ?? []).map((credential) => {
-            if (credential.id !== credentialId) return credential;
-            const now = new Date();
-            return ok
-                ? { ...credential, status: 'active' as const, cooldownUntil: undefined, lastError: undefined, lastUsedAt: now.toISOString(), useCount: credential.useCount + 1 }
-                : {
-                      ...credential,
-                      status: 'cooldown' as const,
-                      cooldownUntil: new Date(now.getTime() + credentialCooldownMs()).toISOString(),
-                      lastUsedAt: now.toISOString(),
-                      lastError: (error ?? 'request failed').slice(0, 300),
-                      useCount: credential.useCount + 1,
-                  };
+        this.mutate((records) => {
+            const index = records.findIndex((item) => item.id === id);
+            if (index < 0) return;
+            const credentials = (records[index].credentials ?? []).map((credential) => {
+                if (credential.id !== credentialId) return credential;
+                const now = new Date();
+                return ok
+                    ? { ...credential, status: 'active' as const, cooldownUntil: undefined, lastError: undefined, lastUsedAt: now.toISOString(), useCount: credential.useCount + 1 }
+                    : {
+                          ...credential,
+                          status: 'cooldown' as const,
+                          cooldownUntil: new Date(now.getTime() + credentialCooldownMs()).toISOString(),
+                          lastUsedAt: now.toISOString(),
+                          lastError: (error ?? 'request failed').slice(0, 300),
+                          useCount: credential.useCount + 1,
+                      };
+            });
+            records[index] = { ...records[index], credentials };
         });
-        records[index] = { ...records[index], credentials };
-        writeRecords(this.filePath, records);
     }
 
     /** Credential id + decrypted value pairs in rotation order. */
