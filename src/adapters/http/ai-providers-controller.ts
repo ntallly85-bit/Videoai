@@ -30,6 +30,11 @@ export const listModels = async (req: Request, res: Response) => {
     res.json({ success: true, data: models });
 };
 
+export const testImageProvider = async (req: Request, res: Response) => {
+    const result = await aiProviderService.testImage(String(req.params.id));
+    res.status(result.ok ? 200 : 502).json({ success: result.ok, data: result, error: result.error });
+};
+
 export const discoverOllama = async (req: Request, res: Response) => {
     const result = await aiProviderService.discoverOllama(typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined);
     res.json({ success: true, data: result });

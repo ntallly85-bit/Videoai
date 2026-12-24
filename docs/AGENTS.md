@@ -333,5 +333,7 @@ kind would inherit the `openai` protocol and be sent to `/images/generations`.
 
 **API:** `GET /api/ai/provider-presets`, `GET|POST /api/ai/providers/:id/credentials`,
 `DELETE /api/ai/providers/:id/credentials/:credentialId`,
-`GET|POST|PATCH|DELETE /api/visual-identities`.
+`POST /api/ai/providers/:id/test-image` (renders one throwaway image through the
+provider's real image path and returns the failure reason, or `bytes` on
+success — costs one provider call), `GET|POST|PATCH|DELETE /api/visual-identities`.
 **UI:** `/ai-providers` (presets dropdown, per-provider key manager, identity form).

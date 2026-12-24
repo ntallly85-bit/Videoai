@@ -1,3 +1,7 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import {
     aiProviderRepository,
     type AiProviderKind,
@@ -14,6 +18,7 @@ import {
     type ProviderPreset,
     type ProviderProtocol,
 } from '../lib/ai/provider-catalog.js';
+import { generateSceneImage } from '../lib/gen-image.js';
 
 export type ProviderChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
@@ -341,6 +346,35 @@ export class AiProviderService {
             const message = error instanceof Error ? error.message : String(error);
             this.repo.update(id, { status: 'failed', lastTestAt: new Date().toISOString(), lastError: message.slice(0, 500) });
             return { ok: false, model: provider.model, error: message };
+        }
+    }
+
+    /**
+     * Render one throwaway image through the provider's image path so adapter
+     * mistakes surface here instead of mid-render. Costs one provider call.
+     */
+    async testImage(id: string): Promise<{ ok: boolean; bytes?: number; error?: string }> {
+        this.repo.get(id); // unknown ids fail here, before spending a provider call
+        const outDir = path.join(os.tmpdir(), `videoai-image-probe-${process.pid}-${randomBytes(4).toString('hex')}`);
+        try {
+            const out = await generateSceneImage({
+                prompt: 'a red apple on a wooden table, soft natural light',
+                outDir,
+                filename: 'probe.png',
+                orientation: 'square',
+                providerId: id,
+                strict: true,
+            });
+            if (!out || !fs.existsSync(out)) throw new Error('Provider returned no image.');
+            const bytes = fs.statSync(out).size;
+            this.repo.update(id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+            return { ok: true, bytes };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.repo.update(id, { status: 'failed', lastTestAt: new Date().toISOString(), lastError: message.slice(0, 500) });
+            return { ok: false, error: message };
+        } finally {
+            fs.rmSync(outDir, { recursive: true, force: true });
         }
     }
 }

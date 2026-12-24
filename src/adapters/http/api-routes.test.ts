@@ -218,6 +218,7 @@ test('api-routes registers all expected routes', async () => {
         { method: 'DELETE', path: '/ai/providers/:id' },
         { method: 'POST', path: '/ai/providers/:id/test' },
         { method: 'GET', path: '/ai/providers/:id/models' },
+        { method: 'POST', path: '/ai/providers/:id/test-image' },
         { method: 'GET', path: '/ai/provider-presets' },
         { method: 'GET', path: '/ai/providers/:id/credentials' },
         { method: 'POST', path: '/ai/providers/:id/credentials' },

@@ -61,6 +61,8 @@ export interface GenImageOptions {
     providerId?: string;
     /** Optional visual identity applied to prompt, seed and reference images. */
     identity?: VisualIdentityProfile;
+    /** Diagnostics: surface provider errors instead of silently falling back to stock. */
+    strict?: boolean;
 }
 
 interface GenProvider {
@@ -339,22 +341,30 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
     if (local) return local;
 
     const provider = resolveGenProvider(opts.providerId);
-    if (!provider) return '';
+    if (!provider) {
+        if (opts.strict) throw new Error('No usable image provider: check the kind, the API key, and the image adapter spec.');
+        return '';
+    }
 
     fs.mkdirSync(opts.outDir, { recursive: true });
     const dest = path.join(opts.outDir, opts.filename);
     const timeout = Math.max(8000, Number(process.env.IMAGE_GEN_TIMEOUT_MS || 60000));
     try {
         if (provider.customKind) {
-            return await generateViaCustom(provider, opts, dest, timeout);
+            const custom = await generateViaCustom(provider, opts, dest, timeout);
+            if (custom) return custom;
+            if (opts.strict) throw new Error(`${provider.name} returned no image for the test prompt.`);
+            return '';
         }
         const useReference = provider.supportsReference && identityReferenceImages(opts.identity).length > 0;
         const out = useReference
             ? await generateViaEdits(provider, opts, dest, timeout)
             : await generateViaGenerations(provider, opts, dest, timeout);
         if (out) return out;
+        if (opts.strict) throw new Error(`${provider.name} returned no image for the test prompt.`);
         return '';
     } catch (error) {
+        if (opts.strict) throw error;
         logInfo(`[GEN-IMAGE] generation failed, falling back to stock: ${(error as Error)?.message ?? error}`);
         return '';
     }

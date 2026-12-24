@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
+import { resetGenericAdapterCache } from '../lib/ai/image-providers/generic-http.js';
 import { AiProviderService } from './ai-provider.service.js';
 
 test('Model Router prefers enabled Ollama when no default is configured', () => {
@@ -99,6 +100,65 @@ test('Ollama discovery marks a saved provider as failed when unreachable', async
     } finally {
         globalThis.fetch = originalFetch;
         aiProviderRepository.all = originalAll;
+        aiProviderRepository.update = originalUpdate;
+    }
+});
+
+test('testImage renders one throwaway image and reports the size', async () => {
+    const service = new AiProviderService();
+    const originalGet = aiProviderRepository.get;
+    const originalSecret = aiProviderRepository.secret;
+    const originalUpdate = aiProviderRepository.update;
+    const previousAdapters = process.env.IMAGE_ADAPTERS_JSON;
+    const realFetch = (globalThis as any).fetch;
+    const patches: any[] = [];
+    try {
+        process.env.IMAGE_ADAPTERS_JSON = JSON.stringify({
+            'probe-vendor': { request: { path: '/generate' }, response: { b64Path: 'b64' } },
+        });
+        resetGenericAdapterCache();
+        aiProviderRepository.get = () => ({
+            id: 'p_probe', name: 'probe', kind: 'probe-vendor', baseUrl: 'https://probe.test',
+            model: 'm1', enabled: true, credentials: [{ id: 'c1' }],
+        } as any);
+        aiProviderRepository.secret = () => 'k';
+        aiProviderRepository.update = ((_id: string, patch: any) => { patches.push(patch); return {} as any; }) as any;
+        (globalThis as any).fetch = async (url: any) => {
+            if (String(url).includes('8188')) throw new Error('comfyui offline');
+            return new Response(JSON.stringify({ b64: Buffer.from('IMG').toString('base64') }), { status: 200 });
+        };
+        const result = await service.testImage('p_probe');
+        assert.equal(result.ok, true);
+        assert.equal(result.bytes, 3);
+        assert.equal(patches.at(-1)?.status, 'healthy');
+    } finally {
+        (globalThis as any).fetch = realFetch;
+        aiProviderRepository.get = originalGet;
+        aiProviderRepository.secret = originalSecret;
+        aiProviderRepository.update = originalUpdate;
+        if (previousAdapters === undefined) delete process.env.IMAGE_ADAPTERS_JSON;
+        else process.env.IMAGE_ADAPTERS_JSON = previousAdapters;
+        resetGenericAdapterCache();
+    }
+});
+
+test('testImage reports the reason when the provider has no image adapter', async () => {
+    const service = new AiProviderService();
+    const originalGet = aiProviderRepository.get;
+    const originalUpdate = aiProviderRepository.update;
+    const patches: any[] = [];
+    try {
+        aiProviderRepository.get = () => ({
+            id: 'p_audio', name: 'audio', kind: 'stability-audio', baseUrl: 'https://api.stability.ai',
+            model: 'm1', enabled: true, credentials: [{ id: 'c1' }],
+        } as any);
+        aiProviderRepository.update = ((_id: string, patch: any) => { patches.push(patch); return {} as any; }) as any;
+        const result = await service.testImage('p_audio');
+        assert.equal(result.ok, false);
+        assert.match(String(result.error), /No usable image provider/);
+        assert.equal(patches.at(-1)?.status, 'failed');
+    } finally {
+        aiProviderRepository.get = originalGet;
         aiProviderRepository.update = originalUpdate;
     }
 });

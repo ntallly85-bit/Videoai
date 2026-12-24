@@ -93,6 +93,7 @@ router.patch('/ai/providers/:id', requireLocalAccess, validateRequest({ params: 
 router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.deleteProvider);
 router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));
 router.get('/ai/providers/:id/models', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.listModels));
+router.post('/ai/providers/:id/test-image', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testImageProvider));
 router.get('/ai/providers/:id/credentials', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.listCredentials);
 router.post('/ai/providers/:id/credentials', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: providerCredentialBodySchema }), AiProvidersController.addCredential);
 router.delete('/ai/providers/:id/credentials/:credentialId', requireLocalAccess, validateRequest({ params: providerCredentialParamsSchema }), AiProvidersController.removeCredential);
