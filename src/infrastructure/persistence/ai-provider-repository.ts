@@ -4,8 +4,28 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { resolveWorkspacePath } from '../../shared/runtime/paths.js';
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '../../lib/errors.js';
 
-export type AiProviderKind = 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'cloudflare' | 'sambanova' | 'openai-compatible';
+/** A preset id from the provider catalog (e.g. 'groq'), or a custom slug. */
+export type AiProviderKind = string;
 export type AiProviderStatus = 'unknown' | 'healthy' | 'degraded' | 'failed';
+
+/**
+ * One credential (API key) belonging to a provider. A provider may hold many so
+ * a rate-limited or exhausted key can be rotated out without editing the record.
+ */
+export type ProviderCredentialRecord = {
+    id: string;
+    encryptedValue: string;
+    hint: string;
+    label?: string;
+    status: 'active' | 'cooldown';
+    cooldownUntil?: string;
+    lastUsedAt?: string;
+    lastError?: string;
+    useCount: number;
+    createdAt: string;
+};
+
+export type PublicCredential = Omit<ProviderCredentialRecord, 'encryptedValue'>;
 
 export type AiProviderRecord = {
     id: string;
@@ -15,8 +35,7 @@ export type AiProviderRecord = {
     model: string;
     enabled: boolean;
     isDefault: boolean;
-    encryptedApiKey?: string;
-    apiKeyHint?: string;
+    credentials: ProviderCredentialRecord[];
     models: string[];
     status: AiProviderStatus;
     lastTestAt?: string;
@@ -25,13 +44,23 @@ export type AiProviderRecord = {
     updatedAt: string;
 };
 
-type PublicProvider = Omit<AiProviderRecord, 'encryptedApiKey'> & { hasApiKey: boolean };
-export type AiProviderUpdate = Partial<Omit<AiProviderRecord, 'encryptedApiKey'>> & { apiKey?: string };
+type PublicProvider = Omit<AiProviderRecord, 'credentials'> & {
+    hasApiKey: boolean;
+    apiKeyHint?: string;
+    credentials: PublicCredential[];
+};
+export type AiProviderUpdate = Partial<Omit<AiProviderRecord, 'credentials'>> & { apiKey?: string };
 
 const PROVIDERS_FILE = resolveWorkspacePath('catalog', 'ai-providers.json');
 const ALGORITHM = 'aes-256-gcm';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+
+function credentialCooldownMs(): number {
+    const raw = Number(process.env.AI_PROVIDER_KEY_COOLDOWN_MS ?? 60000);
+    if (!Number.isFinite(raw)) return 60000;
+    return Math.min(3_600_000, Math.max(1000, Math.round(raw)));
+}
 
 function encryptionKey(): Buffer {
     const raw = process.env.AI_PROVIDER_ENCRYPTION_KEY?.trim();
@@ -56,44 +85,116 @@ function decrypt(value: string): string {
     return Buffer.concat([decipher.update(packed.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8');
 }
 
-function readRecords(): AiProviderRecord[] {
-    if (!fs.existsSync(PROVIDERS_FILE)) return [];
+function hintFor(value: string): string {
+    return `••••${value.slice(-4)}`;
+}
+
+function newCredential(value: string, label?: string): ProviderCredentialRecord {
+    return {
+        id: `cred_${Date.now()}_${randomBytes(4).toString('hex')}`,
+        encryptedValue: encrypt(value),
+        hint: hintFor(value),
+        label: label?.trim() || undefined,
+        status: 'active',
+        useCount: 0,
+        createdAt: new Date().toISOString(),
+    };
+}
+
+/**
+ * Migration: older records stored a single `encryptedApiKey`. Fold it into the
+ * credentials array so nothing is lost and the legacy field leaves disk.
+ */
+function normalizeRecord(raw: any): AiProviderRecord {
+    const credentials: ProviderCredentialRecord[] = Array.isArray(raw?.credentials)
+        ? raw.credentials.filter((item: any) => item && typeof item.encryptedValue === 'string')
+        : [];
+    if (typeof raw?.encryptedApiKey === 'string' && raw.encryptedApiKey) {
+        credentials.unshift({
+            id: `cred_legacy_${raw.id ?? 'x'}`,
+            encryptedValue: raw.encryptedApiKey,
+            hint: typeof raw.apiKeyHint === 'string' ? raw.apiKeyHint : '••••',
+            status: 'active',
+            useCount: 0,
+            createdAt: raw.createdAt ?? new Date().toISOString(),
+        });
+    }
+    const { encryptedApiKey: _legacyKey, apiKeyHint: _legacyHint, ...rest } = raw ?? {};
+    return { ...rest, credentials } as AiProviderRecord;
+}
+
+function readRecords(filePath: string): AiProviderRecord[] {
+    if (!fs.existsSync(filePath)) return [];
     try {
-        const parsed = JSON.parse(fs.readFileSync(PROVIDERS_FILE, 'utf8'));
-        return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.id === 'string') : [];
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.id === 'string').map(normalizeRecord) : [];
     } catch {
         return [];
     }
 }
 
-function writeRecords(records: AiProviderRecord[]): void {
-    fs.mkdirSync(path.dirname(PROVIDERS_FILE), { recursive: true });
-    const tmp = `${PROVIDERS_FILE}.${process.pid}.tmp`;
+function writeRecords(filePath: string, records: AiProviderRecord[]): void {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(records, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, PROVIDERS_FILE);
-    try { fs.chmodSync(PROVIDERS_FILE, 0o600); } catch { /* best effort on Windows */ }
+    fs.renameSync(tmp, filePath);
+    try { fs.chmodSync(filePath, 0o600); } catch { /* best effort on Windows */ }
+}
+
+function publicCredential(credential: ProviderCredentialRecord): PublicCredential {
+    const { encryptedValue, ...safe } = credential;
+    return safe;
 }
 
 function publicRecord(record: AiProviderRecord): PublicProvider {
-    const { encryptedApiKey, ...safe } = record;
-    return { ...safe, hasApiKey: Boolean(encryptedApiKey) };
+    const credentials = (record.credentials ?? []).map(publicCredential);
+    return {
+        ...record,
+        credentials,
+        hasApiKey: credentials.length > 0,
+        apiKeyHint: credentials[0]?.hint,
+    };
+}
+
+/**
+ * Order credentials for the next attempt: keys that are not cooling down, least
+ * recently used first (never-used keys first), then least used. Pure and
+ * exported so rotation policy is unit-testable without touching disk.
+ */
+export function orderCredentialsForUse(
+    credentials: ProviderCredentialRecord[],
+    nowMs: number = Date.now(),
+): ProviderCredentialRecord[] {
+    const available = credentials.filter((credential) => {
+        if (credential.status !== 'cooldown') return true;
+        return credential.cooldownUntil ? Date.parse(credential.cooldownUntil) <= nowMs : true;
+    });
+    return [...available].sort((left, right) => {
+        const leftUsed = left.lastUsedAt ? Date.parse(left.lastUsedAt) : 0;
+        const rightUsed = right.lastUsedAt ? Date.parse(right.lastUsedAt) : 0;
+        if (leftUsed !== rightUsed) return leftUsed - rightUsed;
+        if (left.useCount !== right.useCount) return left.useCount - right.useCount;
+        return left.createdAt.localeCompare(right.createdAt);
+    });
 }
 
 export class AiProviderRepository {
-    all(): PublicProvider[] { return readRecords().map(publicRecord); }
+    constructor(private readonly filePath: string = PROVIDERS_FILE) {}
+
+    all(): PublicProvider[] { return readRecords(this.filePath).map(publicRecord); }
 
     get(id: string): AiProviderRecord {
-        const record = readRecords().find((item) => item.id === id);
+        const record = readRecords(this.filePath).find((item) => item.id === id);
         if (!record) throw new NotFoundError('AI provider not found.');
         return record;
     }
 
     getDefault(): AiProviderRecord | undefined {
-        return readRecords().find((item) => item.enabled && item.isDefault);
+        return readRecords(this.filePath).find((item) => item.enabled && item.isDefault);
     }
 
     create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean }): PublicProvider {
-        const records = readRecords();
+        const records = readRecords(this.filePath);
         if (records.some((item) => item.name.trim().toLowerCase() === input.name.trim().toLowerCase())) {
             throw new ConflictError('An AI provider with this name already exists.');
         }
@@ -102,38 +203,119 @@ export class AiProviderRepository {
             id: `ai_${Date.now()}_${randomBytes(4).toString('hex')}`,
             name: input.name.trim(), kind: input.kind, baseUrl: input.baseUrl.trim(), model: input.model.trim(),
             enabled: input.enabled !== false, isDefault: Boolean(input.isDefault),
-            encryptedApiKey: input.apiKey ? encrypt(input.apiKey) : undefined,
-            apiKeyHint: input.apiKey ? `••••${input.apiKey.slice(-4)}` : undefined,
+            credentials: input.apiKey ? [newCredential(input.apiKey)] : [],
             models: [], status: 'unknown', createdAt: now, updatedAt: now,
         };
         if (record.isDefault) records.forEach((item) => { item.isDefault = false; });
-        records.push(record); writeRecords(records); return publicRecord(record);
+        records.push(record); writeRecords(this.filePath, records); return publicRecord(record);
     }
 
     update(id: string, patch: AiProviderUpdate): PublicProvider {
-        const records = readRecords();
+        const records = readRecords(this.filePath);
         const index = records.findIndex((item) => item.id === id);
         if (index < 0) throw new NotFoundError('AI provider not found.');
         const current = records[index];
         const { apiKey, ...safePatch } = patch;
         const next = { ...current, ...safePatch, updatedAt: new Date().toISOString() } as AiProviderRecord;
         if (apiKey !== undefined) {
-            next.encryptedApiKey = apiKey ? encrypt(apiKey) : undefined;
-            next.apiKeyHint = apiKey ? `••••${apiKey.slice(-4)}` : undefined;
+            if (!apiKey) {
+                next.credentials = [];
+            } else if (next.credentials.length === 0) {
+                next.credentials = [newCredential(apiKey)];
+            } else {
+                // Replace the primary key in place; extra keys are managed explicitly.
+                next.credentials = [
+                    { ...newCredential(apiKey), id: next.credentials[0].id, label: next.credentials[0].label, createdAt: next.credentials[0].createdAt },
+                    ...next.credentials.slice(1),
+                ];
+            }
         }
         if (next.isDefault) records.forEach((item) => { item.isDefault = item.id === id; });
-        records[index] = next; writeRecords(records); return publicRecord(next);
+        records[index] = next; writeRecords(this.filePath, records); return publicRecord(next);
     }
 
     remove(id: string): void {
-        const records = readRecords();
+        const records = readRecords(this.filePath);
         if (!records.some((item) => item.id === id)) throw new NotFoundError('AI provider not found.');
-        writeRecords(records.filter((item) => item.id !== id));
+        writeRecords(this.filePath, records.filter((item) => item.id !== id));
     }
 
+    /** Full credential records (still encrypted) in rotation order. */
+    credentials(id: string): ProviderCredentialRecord[] {
+        return orderCredentialsForUse(this.get(id).credentials ?? []);
+    }
+
+    listCredentials(id: string): PublicCredential[] {
+        return (this.get(id).credentials ?? []).map(publicCredential);
+    }
+
+    addCredential(id: string, apiKey: string, label?: string): PublicCredential {
+        const records = readRecords(this.filePath);
+        const index = records.findIndex((item) => item.id === id);
+        if (index < 0) throw new NotFoundError('AI provider not found.');
+        const value = apiKey.trim();
+        if (!value) throw new ConflictError('Credential cannot be empty.');
+        const credential = newCredential(value, label);
+        records[index] = {
+            ...records[index],
+            credentials: [...(records[index].credentials ?? []), credential],
+            updatedAt: new Date().toISOString(),
+        };
+        writeRecords(this.filePath, records);
+        return publicCredential(credential);
+    }
+
+    removeCredential(id: string, credentialId: string): void {
+        const records = readRecords(this.filePath);
+        const index = records.findIndex((item) => item.id === id);
+        if (index < 0) throw new NotFoundError('AI provider not found.');
+        const existing = records[index].credentials ?? [];
+        const remaining = existing.filter((credential) => credential.id !== credentialId);
+        if (remaining.length === existing.length) throw new NotFoundError('Provider credential not found.');
+        records[index] = { ...records[index], credentials: remaining, updatedAt: new Date().toISOString() };
+        writeRecords(this.filePath, records);
+    }
+
+    /** Record the outcome of using one credential; failures trigger a cooldown. */
+    markCredentialResult(id: string, credentialId: string, ok: boolean, error?: string): void {
+        const records = readRecords(this.filePath);
+        const index = records.findIndex((item) => item.id === id);
+        if (index < 0) return;
+        const credentials = (records[index].credentials ?? []).map((credential) => {
+            if (credential.id !== credentialId) return credential;
+            const now = new Date();
+            return ok
+                ? { ...credential, status: 'active' as const, cooldownUntil: undefined, lastError: undefined, lastUsedAt: now.toISOString(), useCount: credential.useCount + 1 }
+                : {
+                      ...credential,
+                      status: 'cooldown' as const,
+                      cooldownUntil: new Date(now.getTime() + credentialCooldownMs()).toISOString(),
+                      lastUsedAt: now.toISOString(),
+                      lastError: (error ?? 'request failed').slice(0, 300),
+                      useCount: credential.useCount + 1,
+                  };
+        });
+        records[index] = { ...records[index], credentials };
+        writeRecords(this.filePath, records);
+    }
+
+    /** Credential id + decrypted value pairs in rotation order. */
+    secretEntries(id: string): { credentialId: string; value: string }[] {
+        return this.credentials(id).map((credential) => ({
+            credentialId: credential.id,
+            value: decrypt(credential.encryptedValue),
+        }));
+    }
+
+    /** Decrypted keys in rotation order (active/cooldown-expired only). */
+    secrets(id: string): string[] {
+        return this.credentials(id).map((credential) => decrypt(credential.encryptedValue));
+    }
+
+    /** Decrypted primary key, or undefined when the provider has none. */
     secret(id: string): string | undefined {
-        const value = this.get(id).encryptedApiKey;
-        return value ? decrypt(value) : undefined;
+        const [first] = this.secrets(id);
+        return first;
     }
 }
 

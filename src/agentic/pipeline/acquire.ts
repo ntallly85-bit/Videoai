@@ -24,6 +24,7 @@ import { trimBlackFrames } from '../../lib/media-downloader.js';
 import { getCached, putCache } from '../operations/asset-cache.js';
 import { isUniformPlaceholderImage } from './asset-validators.js';
 import { isGenEnabled, generateSceneImage, buildGenPrompt } from '../../lib/gen-image.js';
+import { resolveVisualIdentity } from '../../lib/visual-identity/index.js';
 import { isVideoGenEnabled, generateSceneVideo, buildVideoGenPrompt } from '../../lib/gen-video.js';
 import { enqueueJob, getJobResult } from '../../lib/ai/job-queue.js';
 import type { AiJobKind } from '../../lib/ai/types.js';
@@ -291,6 +292,7 @@ function scanPool(): void {
 
 export async function acquireAssets(plan: Plan, deps: AcquireDeps, candidatesPerAsset = 2): Promise<AcquireResult> {
     const ws = createAgenticWorkspace(plan.jobId);
+    const identity = resolveVisualIdentity(deps.cfg?.visualIdentityId);
     const candidates: AssetCandidate[] = [];
     const sceneFetches: Array<
         () => Promise<{ i: number; kind: 'image' | 'video' | 'gen' | 'video-gen' | 'gen-local' | 'video-gen-local'; dir: string; scene: ScenePlan; fetched: FetchedVisual[] }>
@@ -308,10 +310,12 @@ export async function acquireAssets(plan: Plan, deps: AcquireDeps, candidatesPer
         if (kind === 'gen' && isGenEnabled()) {
             fs.mkdirSync(dir, { recursive: true });
             const genPath = await generateSceneImage({
-                prompt: buildGenPrompt(scene.searchKeywords, scene.voiceoverText || '', plan.orientation),
+                prompt: buildGenPrompt(scene.searchKeywords, scene.voiceoverText || '', plan.orientation, identity),
                 outDir: dir,
                 filename: 'candidate_1.jpg',
                 orientation: plan.orientation,
+                providerId: deps.cfg?.imageProviderId,
+                identity,
             });
             if (genPath) {
                 candidates.push({

@@ -266,3 +266,39 @@ reorderScenes(ws, 0, 2);           // move opening scene to the end
 deleteScene(ws, 4);                // drop a weak scene
 // then re-render with renderAgenticSlideshow(ws, {...}) or re-run autopilot
 ```
+
+## Provider catalog, multi-key credentials, visual identity
+
+**Provider catalog (data, not code).** `src/lib/ai/provider-catalog.ts` holds
+70+ presets (`PROVIDER_PRESETS`) with `protocol`, `capabilities`, `authStyle`
+and defaults. A saved provider's `kind` is simply a preset id (or any custom
+slug). Adding a vendor = add one entry, or set `PROVIDER_CATALOG_EXTRA_JSON`.
+Protocols implemented in `src/services/ai-provider.service.ts`: `openai`,
+`azure-openai`, `anthropic`, `gemini`, `ollama`, `cohere`, `cloudflare`.
+`custom` presets split in two: image vendors with a built-in adapter
+(`src/lib/ai/image-providers/custom-image.ts` — `stability`, `flux`/`bfl`/`kontext`,
+`fal`, `ideogram`, `leonardo`, `replicate`) work for generation; any other
+`custom` preset is still configurable but raises a clear "not a chat protocol"
+error if used for chat and falls back to stock if used for images.
+
+**Multi-key credentials.** `AiProviderRepository` stores `credentials[]` per
+provider (AES-256-GCM, `AI_PROVIDER_ENCRYPTION_KEY`). Legacy `encryptedApiKey`
+records migrate automatically on read. Rotation (`orderCredentialsForUse`) picks
+the least-recently-used non-cooling key; a failed key gets
+`AI_PROVIDER_KEY_COOLDOWN_MS` (default 60s) cooldown and the next key is tried
+(up to 3 per request). Public API returns only `hint` (`••••1234`), never values.
+
+**Visual identity.** `src/lib/visual-identity/` defines a profile of
+`character` (recurring subject + reference images + seed), `brand` (name,
+colors, logo, tagline) and `style` (prompt fragment, grade, preset). Stored at
+`workspace/catalog/visual-identities.json`. `composeIdentityPrompt()` merges it
+deterministically into every generated prompt; `acquire.ts` reads
+`cfg.visualIdentityId` and `cfg.imageProviderId` and passes them to
+`generateSceneImage()`, which uses `/images/edits` (multipart reference images)
+when the provider exposes `image-reference`, else `/images/generations`.
+Stock media cannot preserve identity — only generation/reference paths can.
+
+**API:** `GET /api/ai/provider-presets`, `GET|POST /api/ai/providers/:id/credentials`,
+`DELETE /api/ai/providers/:id/credentials/:credentialId`,
+`GET|POST|PATCH|DELETE /api/visual-identities`.
+**UI:** `/ai-providers` (presets dropdown, per-provider key manager, identity form).

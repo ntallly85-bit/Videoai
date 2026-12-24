@@ -199,6 +199,12 @@ async function loadProviders() {
 
 providerKind?.addEventListener('change', function () {
     if (!providerUrl || !providerModel) return;
+    const option = providerKind.selectedOptions && providerKind.selectedOptions[0];
+    if (option && option.dataset && option.dataset.base) {
+        providerUrl.value = option.dataset.base;
+        if (option.dataset.model) providerModel.value = option.dataset.model;
+        return;
+    }
     if (providerKind.value === 'ollama') { providerUrl.value = 'http://127.0.0.1:11434'; providerModel.value = 'qwen2.5:0.5b'; }
     else if (providerKind.value === 'openai-compatible') { providerUrl.value = 'http://127.0.0.1:8080/v1'; providerModel.value = 'local-model'; }
 });
@@ -239,6 +245,24 @@ providerSaveButton?.addEventListener('click', async function () {
         loadProviders();
     } catch (error) { providerMessage(error instanceof Error ? error.message : 'تعذر حفظ المزود', false); }
 });
+
+async function loadProviderPresets() {
+    if (!providerKind) return;
+    try {
+        const response = await fetch('/api/ai/provider-presets', { cache: 'no-store' });
+        const json = await response.json();
+        if (!response.ok || !json.success || !Array.isArray(json.data)) return;
+        const groups = { text: 'نص', image: 'صور', video: 'فيديو', audio: 'صوت', local: 'محلي' };
+        const by = {};
+        for (const preset of json.data) { (by[preset.group] = by[preset.group] || []).push(preset); }
+        providerKind.innerHTML = Object.keys(groups).filter(function (g) { return by[g]; }).map(function (g) {
+            return '<optgroup label="' + groups[g] + '">' + by[g].map(function (p) {
+                return '<option value="' + p.id + '" data-base="' + p.defaultBaseUrl + '" data-model="' + (p.defaultModel || '') + '">' + p.label + '</option>';
+            }).join('') + '</optgroup>';
+        }).join('');
+    } catch (error) { /* keep the static fallback options */ }
+}
+loadProviderPresets();
 
 loadProviders();
 

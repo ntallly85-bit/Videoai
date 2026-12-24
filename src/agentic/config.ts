@@ -253,6 +253,10 @@ export interface AgenticConfig {
 
     /** ── Visual style ── */
     preset?: string; // named preset id (cinematic|reels|documentary|...)
+    /** Reusable visual identity (character + brand + style) applied to generated stills. */
+    visualIdentityId?: string;
+    /** Saved AI provider id used for image generation (must expose image-generation). */
+    imageProviderId?: string;
     orientation?: Orientation; // portrait (default) | landscape
     aspect?: AspectKind; // 9:16 | 1:1 | 16:9
     transition?: TransitionPref; // override per-scene transitions
