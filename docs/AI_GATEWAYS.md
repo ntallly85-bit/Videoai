@@ -41,6 +41,20 @@ implementation to keep in sync.
 | DELETE | `/api/ai/routing/logs` | Clear the usage log |
 | POST | `/api/ai/complete` | Unified text completion through routing |
 
+## Testing a provider
+
+Every provider card (gateway or direct) has its own **اختبار المزوّد** button. It makes a
+real request, not a reachability ping:
+
+- text/vision providers: one `chat/completions` call that must return non-empty `OK`;
+- image-only providers: one throwaway image through the configured image adapter;
+- other kinds: model discovery as a signed reachability check.
+
+The result shows the mode, model, latency, and reply snippet (or the exact failure), updates
+the provider's status badge and `lastTestAt`, and stays visible while the list refreshes.
+`اختبار صورة` remains available when an image path needs testing explicitly.
+`POST /api/ai/complete` with `providerId` is still the separate end-to-end text generation test.
+
 ## Safe credentials
 
 - Keys are encrypted with AES-256-GCM using `AI_PROVIDER_ENCRYPTION_KEY`.

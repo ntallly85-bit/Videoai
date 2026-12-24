@@ -162,3 +162,64 @@ test('testImage reports the reason when the provider has no image adapter', asyn
         aiProviderRepository.update = originalUpdate;
     }
 });
+
+test('provider test runs a real chat request and reports latency and reply', async () => {
+    const service = new AiProviderService();
+    const provider = {
+        id: 'groq-1',
+        kind: 'groq',
+        name: 'Groq',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        model: 'llama-3.1-8b-instant',
+        enabled: true,
+    } as any;
+    const originalFetch = globalThis.fetch;
+    const originalGet = aiProviderRepository.get;
+    const originalSecrets = aiProviderRepository.secretEntries;
+    const originalUpdate = aiProviderRepository.update;
+    const updates: any[] = [];
+    try {
+        aiProviderRepository.get = () => provider;
+        aiProviderRepository.secretEntries = (() => []) as typeof aiProviderRepository.secretEntries;
+        aiProviderRepository.update = ((id: string, patch: any) => {
+            updates.push({ id, patch });
+            return { ...provider, ...patch };
+        }) as typeof aiProviderRepository.update;
+        globalThis.fetch = (async (url: string | URL | Request) => {
+            assert.match(String(url), /\/chat\/completions$/);
+            return { ok: true, json: async () => ({ choices: [{ message: { content: 'OK' } }] }) } as Response;
+        }) as typeof fetch;
+        const result = await service.test(provider.id);
+        assert.equal(result.ok, true);
+        assert.equal(result.mode, 'text');
+        assert.equal(result.reply, 'OK');
+        assert.equal(typeof result.latencyMs, 'number');
+        assert.ok(result.latencyMs >= 0);
+        assert.equal(updates.length, 1);
+        assert.equal(updates[0].patch.status, 'healthy');
+    } finally {
+        globalThis.fetch = originalFetch;
+        aiProviderRepository.get = originalGet;
+        aiProviderRepository.secretEntries = originalSecrets;
+        aiProviderRepository.update = originalUpdate;
+    }
+});
+
+test('provider test uses the image probe for image-only providers', async () => {
+    const service = new AiProviderService();
+    const provider = { id: 'flux-1', kind: 'flux', name: 'FLUX', baseUrl: 'https://api.bfl.ai/v1', model: 'flux-pro-1.1', enabled: true } as any;
+    const originalGet = aiProviderRepository.get;
+    const testImage = service.testImage;
+    try {
+        aiProviderRepository.get = () => provider;
+        service.testImage = (async () => ({ ok: true, bytes: 2048 })) as typeof service.testImage;
+        const result = await service.test(provider.id);
+        assert.equal(result.ok, true);
+        assert.equal(result.mode, 'image');
+        assert.equal(result.bytes, 2048);
+        assert.equal(typeof result.latencyMs, 'number');
+    } finally {
+        aiProviderRepository.get = originalGet;
+        service.testImage = testImage;
+    }
+});

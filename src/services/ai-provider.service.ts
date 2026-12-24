@@ -351,16 +351,54 @@ export class AiProviderService {
         return `Ollama (Local ${index})`;
     }
 
-    async test(id: string): Promise<{ ok: boolean; model: string; error?: string }> {
+    async test(id: string): Promise<{
+        ok: boolean;
+        model: string;
+        latencyMs: number;
+        mode: 'text' | 'image' | 'models';
+        reply?: string;
+        bytes?: number;
+        models?: number;
+        error?: string;
+    }> {
         const provider = this.repo.get(id);
+        const started = Date.now();
+        const capabilities = this.capabilities(id);
         try {
-            const result = await this.requestWithRotation(provider, [{ role: 'user', content: 'Reply with exactly: OK' }]);
-            this.repo.update(id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
-            return { ok: true, model: result.model };
+            if (capabilities.includes('text') || capabilities.includes('vision')) {
+                const result = await this.requestWithRotation(provider, [{ role: 'user', content: 'Reply with exactly: OK' }]);
+                this.repo.update(id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+                return {
+                    ok: true,
+                    model: result.model,
+                    latencyMs: Date.now() - started,
+                    mode: 'text',
+                    reply: result.content.slice(0, 240),
+                };
+            }
+            if (capabilities.includes('image-generation')) {
+                const result = await this.testImage(id);
+                return {
+                    ok: result.ok,
+                    model: provider.model,
+                    latencyMs: Date.now() - started,
+                    mode: 'image',
+                    bytes: result.bytes,
+                    error: result.error,
+                };
+            }
+            const models = await this.listModels(id);
+            return {
+                ok: true,
+                model: provider.model,
+                latencyMs: Date.now() - started,
+                mode: 'models',
+                models: models.length,
+            };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             this.repo.update(id, { status: 'failed', lastTestAt: new Date().toISOString(), lastError: message.slice(0, 500) });
-            return { ok: false, model: provider.model, error: message };
+            return { ok: false, model: provider.model, latencyMs: Date.now() - started, mode: 'text', error: message };
         }
     }
 

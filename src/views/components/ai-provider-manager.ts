@@ -78,6 +78,7 @@ export function providerManagerScript(): string {
     };
     var PRESETS = [];
     var ALL = [];
+    var RESULTS = {};
     var GATEWAY_KINDS = ['freellmapi', 'freellmapi-extended', 'omniroute', 'free-llm-gateway', 'freellmpool'];
     function isGateway(kind) { return GATEWAY_KINDS.indexOf(kind) >= 0; }
 
@@ -144,11 +145,11 @@ export function providerManagerScript(): string {
         return '<article class="pm-card" data-id="' + esc(p.id) + '">' +
             '<div class="pm-card-head"><strong>' + esc(p.name) + '</strong> ' + statusBadge(p) + ' <span class="pm-kind">' + esc(KIND_LABELS[p.kind] || p.kind) + '</span></div>' +
             '<div class="pm-meta muted">' + esc(p.baseUrl) + ' · النموذج: ' + esc(p.model || '—') + ' · الأولوية: ' + esc(p.priority) + (p.isDefault ? ' · افتراضي' : '') + (p.hasApiKey ? ' · مفتاح محفوظ' : ' · بدون مفتاح') + '</div>' +
-            '<div class="pm-stats muted">نجاح: ' + esc(p.stats && p.stats.successes) + ' · فشل: ' + esc(p.stats && p.stats.failures) + ' · آخر استخدام: ' + esc(fmtTime(p.lastUsedAt)) + (p.stats && p.stats.lastModel ? ' · آخر نموذج: ' + esc(p.stats.lastModel) : '') + '</div>' +
+            '<div class="pm-stats muted">نجاح: ' + esc(p.stats && p.stats.successes) + ' · فشل: ' + esc(p.stats && p.stats.failures) + ' · آخر استخدام: ' + esc(fmtTime(p.lastUsedAt)) + (p.stats && p.stats.lastModel ? ' · آخر نموذج: ' + esc(p.stats.lastModel) : '') + ' · آخر اختبار: ' + esc(fmtTime(p.lastTestAt)) + '</div>' +
             credentialsBlock(p) +
             (p.lastError ? '<div class="pm-error">' + esc(p.lastError) + '</div>' : '') +
             '<div class="pm-actions">' +
-                '<button type="button" data-action="test">اختبار الاتصال</button>' +
+                '<button type="button" data-action="test" aria-label="اختبار المزوّد">اختبار المزوّد</button>' +
                 '<button type="button" data-action="test-image">اختبار صورة</button>' +
                 '<button type="button" data-action="generate">توليد تجريبي</button>' +
                 '<button type="button" data-action="models">اكتشاف النماذج</button>' +
@@ -161,7 +162,7 @@ export function providerManagerScript(): string {
                 '<button type="button" data-action="edit">تعديل</button>' +
                 '<button type="button" data-action="delete" class="danger">حذف</button>' +
             '</div>' +
-            '<div class="pm-result" hidden></div>' +
+            '<div class="pm-result" aria-live="polite"' + (RESULTS[p.id] ? '' : ' hidden') + '>' + (RESULTS[p.id] || '') + '</div>' +
             '<form class="pm-edit" hidden data-edit="' + esc(p.id) + '">' +
                 '<label>الاسم<input name="name" value="' + esc(p.name) + '" required></label>' +
                 '<label>النوع<select name="kind">' + optionsFor(GROUPS[group] || Object.keys(KIND_LABELS), p.kind) + '</select></label>' +
@@ -257,12 +258,13 @@ export function providerManagerScript(): string {
     }
 
     function resultBox(root, id, html) {
+        if (html == null) delete RESULTS[id]; else RESULTS[id] = html;
         var article = root.querySelector('.pm-card[data-id="' + id + '"]');
         if (!article) return;
         var box = article.querySelector('.pm-result');
         if (!box) return;
-        box.hidden = false;
-        box.innerHTML = html;
+        box.hidden = html == null;
+        box.innerHTML = html || '';
     }
 
     function orderedIds(group) {
@@ -355,10 +357,32 @@ export function providerManagerScript(): string {
                 return;
             }
             if (action === 'test') {
-                resultBox(root, id, '<p class="muted">جارٍ اختبار الاتصال...</p>');
+                var testLabel = button.textContent;
+                button.disabled = true;
+                button.textContent = 'جارٍ الاختبار...';
+                resultBox(root, id, '<p class="muted">جارٍ اختبار "' + esc(provider.name) + '" عبر ' + esc(provider.baseUrl) + '...</p>');
                 api('/api/ai/providers/' + encodeURIComponent(id) + '/test', { method: 'POST' })
-                    .then(function (data) { resultBox(root, id, '<p class="ok">نجح الاتصال · النموذج: ' + esc(data.model) + '</p>'); load(root, group); })
-                    .catch(function (error) { resultBox(root, id, '<p class="bad">فشل: ' + esc(error.message) + '</p>'); load(root, group); });
+                    .then(function (data) {
+                        var mode = data.mode === 'image' ? 'صورة' : data.mode === 'models' ? 'نماذج' : 'نص';
+                        var detail = data.mode === 'image'
+                            ? ' · الصورة: ' + esc(data.bytes) + ' بايت'
+                            : data.mode === 'models'
+                                ? ' · النماذج المكتشفة: ' + esc(data.models)
+                                : ' · النموذج: ' + esc(data.model);
+                        var reply = data.mode === 'text' && data.reply
+                            ? '<pre class="pm-pre">' + esc(data.reply) + '</pre>'
+                            : '';
+                        resultBox(root, id, '<p class="ok"><strong>نجح الاختبار</strong> · ' + mode + detail + ' · ' + esc(data.latencyMs) + 'ms</p>' + reply);
+                        load(root, group);
+                    })
+                    .catch(function (error) {
+                        resultBox(root, id, '<p class="bad"><strong>فشل الاختبار:</strong> ' + esc(error.message) + '</p><p class="muted">تحقق من العنوان والمفتاح، أو استخدم «اختبار صورة» لمزوّدات الصور.</p>');
+                        load(root, group);
+                    })
+                    .finally(function () {
+                        button.disabled = false;
+                        button.textContent = testLabel;
+                    });
                 return;
             }
             if (action === 'test-image') {
