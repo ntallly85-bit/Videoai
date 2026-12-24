@@ -266,3 +266,70 @@ reorderScenes(ws, 0, 2);           // move opening scene to the end
 deleteScene(ws, 4);                // drop a weak scene
 // then re-render with renderAgenticSlideshow(ws, {...}) or re-run autopilot
 ```
+
+## Provider catalog, multi-key credentials, visual identity
+
+**Provider catalog (data, not code).** `src/lib/ai/provider-catalog.ts` holds
+70+ presets (`PROVIDER_PRESETS`) with `protocol`, `capabilities`, `authStyle`
+and defaults. A saved provider's `kind` is simply a preset id (or any custom
+slug). Adding a vendor = add one entry, or set `PROVIDER_CATALOG_EXTRA_JSON`.
+Protocols implemented in `src/services/ai-provider.service.ts`: `openai`,
+`azure-openai`, `anthropic`, `gemini`, `ollama`, `cohere`, `cloudflare`.
+`custom` presets split in two: image vendors with a built-in adapter
+(`src/lib/ai/image-providers/custom-image.ts` — `stability`, `flux`/`bfl`/`kontext`,
+`fal`, `ideogram`, `leonardo`, `replicate`) work for generation; any other
+`custom` preset is still configurable but raises a clear "not a chat protocol"
+error if used for chat and falls back to stock if used for images.
+
+**Multi-key credentials.** `AiProviderRepository` stores `credentials[]` per
+provider (AES-256-GCM, `AI_PROVIDER_ENCRYPTION_KEY`). Legacy `encryptedApiKey`
+records migrate automatically on read. Rotation (`orderCredentialsForUse`) picks
+the least-recently-used non-cooling key; a failed key gets
+`AI_PROVIDER_KEY_COOLDOWN_MS` (default 60s) cooldown and the next key is tried
+(up to 3 per request). Public API returns only `hint` (`••••1234`), never values.
+
+**Storage durability.** `workspace/catalog/ai-providers.json` is written
+atomically (unique temp file + `fsync` + rename) with the previous snapshot kept
+as `ai-providers.json.bak`, and every read-modify-write runs under
+`ai-providers.json.lock` (5s wait, 10s stale reclaim) so concurrent requests
+cannot drop a provider or key. A corrupt primary file is restored from the
+backup; if no backup exists the repository raises 503 rather than returning an
+empty list, which would let the next write erase every stored key.
+
+**Visual identity.** `src/lib/visual-identity/` defines a profile of
+`character` (recurring subject + reference images + seed), `brand` (name,
+colors, logo, tagline) and `style` (prompt fragment, grade, preset). Stored at
+`workspace/catalog/visual-identities.json`. `composeIdentityPrompt()` merges it
+deterministically into every generated prompt; `acquire.ts` reads
+`cfg.visualIdentityId` and `cfg.imageProviderId` and passes them to
+`generateSceneImage()`, which uses `/images/edits` (multipart reference images)
+when the provider exposes `image-reference`, else `/images/generations`.
+Stock media cannot preserve identity — only generation/reference paths can.
+
+**Reference collage.** Most vendors take one conditioning image, so
+`visual-identity/references.ts` composes up to four references into a single
+1024×1024 tile with `sharp` (`character.referenceStrategy`: `collage` default,
+`first`, `all`) and deletes the tile after the request. Missing paths are
+skipped; unreadable images fall back to the first readable reference.
+
+**Data-driven image adapters.** `src/lib/ai/image-providers/generic-http.ts`
+turns a JSON spec into an adapter, so a new vendor needs no code. Declare specs
+in `IMAGE_ADAPTERS_JSON` (kind → spec) or per provider via the `imageAdapter`
+field on `POST /api/ai/providers`. Templates support `{{prompt}}`,
+`{{negativePrompt}}`, `{{width}}`, `{{height}}`, `{{seed}}`, `{{model}}`,
+`{{apiKey}}`, `{{baseUrl}}`, `{{refDataUri}}`, `{{refBase64}}`, `{{refMime}}`;
+`response.urlPath` / `response.b64Path` locate the image (`data[0].url`).
+Prefer `{{apiKey}}` over a literal key in `headers` — provider records are
+returned by the API.
+
+```bash
+export IMAGE_ADAPTERS_JSON='{"my-vendor":{"request":{"path":"/v1/images","headers":{"Authorization":"Bearer {{apiKey}}"},"body":{"prompt":"{{prompt}}","width":"{{width}}","height":"{{height}}"}},"response":{"urlPath":"data[0].url"}}}'
+```
+
+Built-in adapters (no spec needed): `stability`, `flux`/`bfl`/`kontext`, `fal`,
+`ideogram`, `leonardo`, `replicate`.
+
+**API:** `GET /api/ai/provider-presets`, `GET|POST /api/ai/providers/:id/credentials`,
+`DELETE /api/ai/providers/:id/credentials/:credentialId`,
+`GET|POST|PATCH|DELETE /api/visual-identities`.
+**UI:** `/ai-providers` (presets dropdown, per-provider key manager, identity form).

@@ -8,6 +8,7 @@ import * as AiController from './ai-controller';
 import * as AiProvidersController from './ai-providers-controller';
 import * as ElevenLabsController from './elevenlabs-controller';
 import * as DirectorController from './director-controller';
+import * as VisualIdentityController from './visual-identity-controller';
 import * as FilesController from './files-controller';
 import * as JobsController from './jobs-controller';
 import * as ScenesController from './scenes-controller';
@@ -26,6 +27,10 @@ import {
     generateScriptBodySchema,
     aiProviderBodySchema,
     aiProviderUpdateSchema,
+    providerCredentialBodySchema,
+    providerCredentialParamsSchema,
+    visualIdentityBodySchema,
+    visualIdentityUpdateBodySchema,
     directorSettingsUpdateSchema,
     directorPreviewBodySchema,
     jobIdParamsSchema,
@@ -77,6 +82,7 @@ router.get(
 );
 router.get('/voices', asyncHandler(AiController.getVoices));
 router.get('/ai/providers', requireLocalAccess, AiProvidersController.listProviders);
+router.get('/ai/provider-presets', requireLocalAccess, AiProvidersController.listPresets);
 router.post('/ai/providers', requireLocalAccess, validateRequest({ body: aiProviderBodySchema }), AiProvidersController.createProvider);
 router.get('/tts/elevenlabs', requireLocalAccess, ElevenLabsController.status);
 router.put('/tts/elevenlabs', requireLocalAccess, validateRequest({ body: elevenLabsCredentialSchema }), ElevenLabsController.save);
@@ -87,6 +93,14 @@ router.patch('/ai/providers/:id', requireLocalAccess, validateRequest({ params: 
 router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.deleteProvider);
 router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));
 router.get('/ai/providers/:id/models', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.listModels));
+router.get('/ai/providers/:id/credentials', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.listCredentials);
+router.post('/ai/providers/:id/credentials', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: providerCredentialBodySchema }), AiProvidersController.addCredential);
+router.delete('/ai/providers/:id/credentials/:credentialId', requireLocalAccess, validateRequest({ params: providerCredentialParamsSchema }), AiProvidersController.removeCredential);
+router.get('/visual-identities', requireLocalAccess, VisualIdentityController.listVisualIdentities);
+router.post('/visual-identities', requireLocalAccess, validateRequest({ body: visualIdentityBodySchema }), VisualIdentityController.createVisualIdentity);
+router.get('/visual-identities/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), VisualIdentityController.getVisualIdentity);
+router.patch('/visual-identities/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: visualIdentityUpdateBodySchema }), VisualIdentityController.updateVisualIdentity);
+router.delete('/visual-identities/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), VisualIdentityController.deleteVisualIdentity);
 router.post('/ai/ollama/discover', requireLocalAccess, validateRequest({ body: z.object({ baseUrl: z.string().trim().url().max(500).optional() }).strict() }), asyncHandler(AiProvidersController.discoverOllama));
 router.get('/ai/director/settings', requireLocalAccess, DirectorController.getDirectorSettings);
 router.patch('/ai/director/settings', requireLocalAccess, validateRequest({ body: directorSettingsUpdateSchema }), DirectorController.updateDirectorSettings);

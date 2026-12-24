@@ -160,29 +160,113 @@ export const generateScriptBodySchema = z
     })
     .strict();
 
-export const aiProviderKindSchema = z.enum([
-    'ollama',
-    'gemini',
-    'groq',
-    'openrouter',
-    'cloudflare',
-    'sambanova',
-    'openai-compatible',
-]);
+export const aiProviderKindSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'Invalid provider kind.');
+
+const imageAdapterSpecSchema = z
+    .object({
+        request: z
+            .object({
+                method: z.enum(['POST', 'PUT', 'PATCH']).optional(),
+                path: z.string().trim().min(1).max(300),
+                headers: z.record(z.string().max(120), z.string().max(2000)).optional(),
+                body: z.unknown().optional(),
+                bodyType: z.enum(['json', 'form']).optional(),
+            })
+            .strict(),
+        response: z
+            .object({
+                urlPath: z.string().trim().max(200).optional(),
+                b64Path: z.string().trim().max(200).optional(),
+            })
+            .strict()
+            .optional(),
+        reference: z
+            .object({
+                mode: z.enum(['none', 'dataUri', 'base64']),
+                field: z.string().trim().max(80).optional(),
+            })
+            .strict()
+            .optional(),
+    })
+    .strict();
 
 export const aiProviderBodySchema = z
     .object({
         name: z.string().trim().min(1).max(120),
         kind: aiProviderKindSchema,
-        baseUrl: z.string().trim().url().max(500),
+        baseUrl: z.string().trim().max(500).regex(/^https?:\/\/[^\s]+$/i, 'Base URL must be an http(s) URL.'),
         model: z.string().trim().min(1).max(200),
-        apiKey: z.string().max(1000).optional(),
+        apiKey: z.string().max(4000).optional(),
         enabled: z.boolean().optional().default(true),
         isDefault: z.boolean().optional().default(false),
+        imageAdapter: imageAdapterSpecSchema.optional(),
     })
     .strict();
 
 export const aiProviderUpdateSchema = aiProviderBodySchema.partial().strict();
+
+export const providerCredentialBodySchema = z
+    .object({
+        apiKey: z.string().trim().min(1).max(4000),
+        label: z.string().trim().max(60).optional(),
+    })
+    .strict();
+
+export const providerCredentialParamsSchema = z
+    .object({
+        id: z.string().trim().min(3).max(160).regex(/^[a-zA-Z0-9_-]+$/, 'Invalid provider ID.'),
+        credentialId: z.string().trim().min(3).max(160).regex(/^[a-zA-Z0-9_-]+$/, 'Invalid credential ID.'),
+    })
+    .strict();
+
+const identityReferenceImages = z.array(z.string().trim().min(1).max(500)).max(8).optional();
+const identitySeed = z.number().int().min(0).max(4294967295).optional();
+
+export const visualIdentityBodySchema = z
+    .object({
+        name: catalogName,
+        description: catalogDescription,
+        character: z
+            .object({
+                name: z.string().trim().max(120).optional(),
+                promptFragment: z.string().trim().max(600).optional(),
+                negativePrompt: z.string().trim().max(400).optional(),
+                referenceImages: identityReferenceImages,
+                referenceStrategy: z.enum(['collage', 'first', 'all']).optional(),
+                seed: identitySeed,
+            })
+            .strict()
+            .optional(),
+        brand: z
+            .object({
+                name: z.string().trim().max(120).optional(),
+                logo: z.string().trim().max(500).optional(),
+                colors: z.array(z.string().trim().regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i, 'Invalid hex color.')).max(8).optional(),
+                tagline: z.string().trim().max(200).optional(),
+                fontFamily: z.string().trim().max(120).optional(),
+            })
+            .strict()
+            .optional(),
+        style: z
+            .object({
+                promptFragment: z.string().trim().max(600).optional(),
+                negativePrompt: z.string().trim().max(400).optional(),
+                grade: z.string().trim().max(40).optional(),
+                preset: z.string().trim().max(40).optional(),
+                referenceImages: identityReferenceImages,
+                seed: identitySeed,
+            })
+            .strict()
+            .optional(),
+    })
+    .strict();
+
+export const visualIdentityUpdateBodySchema = visualIdentityBodySchema.partial().strict();
 
 export const directorSettingsUpdateSchema = z
     .object({

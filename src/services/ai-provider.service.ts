@@ -1,9 +1,30 @@
-import { aiProviderRepository, type AiProviderKind, type AiProviderRecord, type PublicProvider } from '../infrastructure/persistence/ai-provider-repository.js';
+import {
+    aiProviderRepository,
+    type AiProviderKind,
+    type AiProviderRecord,
+    type AiProviderRepository,
+    type PublicCredential,
+    type PublicProvider,
+} from '../infrastructure/persistence/ai-provider-repository.js';
+import {
+    getPreset,
+    listPresets,
+    protocolFor,
+    type ProviderCapability,
+    type ProviderPreset,
+    type ProviderProtocol,
+} from '../lib/ai/provider-catalog.js';
 
 export type ProviderChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
+export type ProviderUsage = { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+
+type ChatResult = { content: string; model: string; usage?: ProviderUsage };
+
+const MAX_KEY_ATTEMPTS = 3;
+
 function normalizeBaseUrl(value: string): string {
-    return value.trim().replace(/\/$/, '');
+    return value.trim().replace(/\/+$/, '');
 }
 
 function providerTimeoutMs(): number {
@@ -28,93 +49,254 @@ async function fetchWithTimeout(url: string, init: RequestInit, label: string): 
     }
 }
 
-function endpoint(provider: AiProviderRecord): string {
+function authHeaders(provider: AiProviderRecord, protocol: ProviderProtocol, key?: string): Record<string, string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const style = getPreset(provider.kind)?.authStyle ?? 'bearer';
+    if (!key) return headers;
+    if (protocol === 'anthropic' || style === 'x-api-key') {
+        headers['x-api-key'] = key;
+        headers['anthropic-version'] = process.env.ANTHROPIC_VERSION || '2023-06-01';
+    } else if (style === 'azure-api-key') {
+        headers['api-key'] = key;
+    } else {
+        headers.Authorization = `Bearer ${key}`;
+    }
+    return headers;
+}
+
+function usageFrom(json: any): ProviderUsage | undefined {
+    if (!json?.usage) return undefined;
+    const num = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : undefined);
+    return {
+        promptTokens: num(json.usage.prompt_tokens ?? json.usage.input_tokens),
+        completionTokens: num(json.usage.completion_tokens ?? json.usage.output_tokens),
+        totalTokens: num(json.usage.total_tokens),
+    };
+}
+
+function openaiChatUrl(base: string): string {
+    const normalized = normalizeBaseUrl(base);
+    return normalized.endsWith('/chat/completions') ? normalized : `${normalized}/chat/completions`;
+}
+
+function openaiModelsUrl(base: string): string {
+    const normalized = normalizeBaseUrl(base);
+    return normalized.endsWith('/models') ? normalized : `${normalized}/models`;
+}
+
+async function postJson(url: string, headers: Record<string, string>, body: unknown, label: string): Promise<any> {
+    const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(body) }, label);
+    if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}: ${(await response.text()).slice(0, 240)}`);
+    return response.json();
+}
+
+// ── Protocol adapters ────────────────────────────────────────────────────────
+
+async function chatOpenAi(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const json = await postJson(
+        openaiChatUrl(provider.baseUrl),
+        authHeaders(provider, 'openai', key),
+        { model: provider.model, messages, temperature: 0.7, max_tokens: 2048 },
+        provider.name,
+    );
+    return { content: String(json?.choices?.[0]?.message?.content || ''), model: provider.model, usage: usageFrom(json) };
+}
+
+async function chatAzure(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const version = process.env.AZURE_OPENAI_API_VERSION || '2024-08-01-preview';
     const base = normalizeBaseUrl(provider.baseUrl);
-    if (provider.kind === 'ollama') return `${base}/api/chat`;
-    if (provider.kind === 'gemini') return `${base}/v1beta/models/${encodeURIComponent(provider.model)}:generateContent`;
-    return base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const url = base.endsWith('/chat/completions') ? `${base}?api-version=${version}` : `${base}/chat/completions?api-version=${version}`;
+    const json = await postJson(url, authHeaders(provider, 'azure-openai', key), { model: provider.model, messages, temperature: 0.7, max_tokens: 2048 }, provider.name);
+    return { content: String(json?.choices?.[0]?.message?.content || ''), model: provider.model, usage: usageFrom(json) };
 }
 
-function headers(provider: AiProviderRecord, key?: string): Record<string, string> {
-    const result: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (key) result.Authorization = `Bearer ${key}`;
-    return result;
+async function chatAnthropic(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const system = messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n\n');
+    const body: Record<string, unknown> = {
+        model: provider.model,
+        max_tokens: 2048,
+        messages: messages
+            .filter((message) => message.role !== 'system')
+            .map((message) => ({ role: message.role === 'assistant' ? 'assistant' : 'user', content: message.content })),
+    };
+    if (system) body.system = system;
+    const json = await postJson(`${normalizeBaseUrl(provider.baseUrl)}/messages`, authHeaders(provider, 'anthropic', key), body, provider.name);
+    const content = Array.isArray(json?.content)
+        ? json.content.filter((part: any) => part?.type === 'text').map((part: any) => String(part.text || '')).join('')
+        : '';
+    return { content, model: provider.model, usage: usageFrom(json) };
 }
 
-function parseContent(provider: AiProviderRecord, json: any): string {
-    if (provider.kind === 'ollama') return String(json?.message?.content || '');
-    if (provider.kind === 'gemini') return String(json?.candidates?.[0]?.content?.parts?.[0]?.text || '');
-    return String(json?.choices?.[0]?.message?.content || '');
+async function chatGemini(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const system = messages.find((message) => message.role === 'system');
+    const base = normalizeBaseUrl(provider.baseUrl);
+    const url = `${base}/v1beta/models/${encodeURIComponent(provider.model)}:generateContent${key ? `?key=${encodeURIComponent(key)}` : ''}`;
+    const json = await postJson(
+        url,
+        { 'Content-Type': 'application/json' },
+        {
+            system_instruction: system ? { parts: [{ text: system.content }] } : undefined,
+            contents: messages
+                .filter((message) => message.role !== 'system')
+                .map((message) => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }] })),
+        },
+        provider.name,
+    );
+    const content = Array.isArray(json?.candidates?.[0]?.content?.parts)
+        ? json.candidates[0].content.parts.map((part: any) => String(part?.text || '')).join('')
+        : '';
+    return { content, model: provider.model, usage: usageFrom(json) };
 }
 
-async function request(provider: AiProviderRecord, messages: ProviderChatMessage[], apiKey?: string): Promise<{ content: string; model: string; usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } }> {
-    const url = endpoint(provider);
-    const body = provider.kind === 'ollama'
-        ? { model: provider.model, messages, stream: false }
-        : provider.kind === 'gemini'
-          ? { system_instruction: messages.find((m) => m.role === 'system') ? { parts: [{ text: messages.find((m) => m.role === 'system')!.content }] } : undefined, contents: messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })), generationConfig: { responseMimeType: 'application/json' } }
-          : { model: provider.model, messages, temperature: 0.7, max_tokens: 2048 };
-    const requestHeaders = headers(provider, apiKey);
-    const finalUrl = provider.kind === 'gemini' && apiKey ? `${url}?key=${encodeURIComponent(apiKey)}` : url;
-    const response = await fetchWithTimeout(finalUrl, { method: 'POST', headers: requestHeaders, body: JSON.stringify(body) }, provider.name);
-    if (!response.ok) throw new Error(`${provider.name} returned HTTP ${response.status}: ${(await response.text()).slice(0, 240)}`);
-    const json = await response.json();
-    const content = parseContent(provider, json);
-    if (!content) throw new Error(`${provider.name} returned an empty response.`);
-    const usage = json?.usage ? {
-        promptTokens: Number.isFinite(Number(json.usage.prompt_tokens)) ? Number(json.usage.prompt_tokens) : undefined,
-        completionTokens: Number.isFinite(Number(json.usage.completion_tokens)) ? Number(json.usage.completion_tokens) : undefined,
-        totalTokens: Number.isFinite(Number(json.usage.total_tokens)) ? Number(json.usage.total_tokens) : undefined,
-    } : undefined;
-    return { content, model: provider.model, usage };
+async function chatOllama(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const json = await postJson(
+        `${normalizeBaseUrl(provider.baseUrl)}/api/chat`,
+        authHeaders(provider, 'ollama', key),
+        { model: provider.model, messages, stream: false },
+        provider.name,
+    );
+    return { content: String(json?.message?.content || ''), model: provider.model, usage: usageFrom(json) };
+}
+
+async function chatCohere(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const json = await postJson(
+        `${normalizeBaseUrl(provider.baseUrl)}/v2/chat`,
+        authHeaders(provider, 'cohere', key),
+        { model: provider.model, messages },
+        provider.name,
+    );
+    const content = Array.isArray(json?.message?.content)
+        ? json.message.content.map((part: any) => String(part?.text || '')).join('')
+        : '';
+    return { content, model: provider.model, usage: usageFrom(json) };
+}
+
+async function chatCloudflare(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const url = `${normalizeBaseUrl(provider.baseUrl)}/${provider.model}`;
+    const json = await postJson(url, authHeaders(provider, 'cloudflare', key), { messages, stream: false }, provider.name);
+    return { content: String(json?.result?.response || ''), model: provider.model, usage: usageFrom(json) };
+}
+
+async function request(provider: AiProviderRecord, messages: ProviderChatMessage[], key?: string): Promise<ChatResult> {
+    const protocol = protocolFor(provider.kind);
+    switch (protocol) {
+        case 'openai':
+            return chatOpenAi(provider, messages, key);
+        case 'azure-openai':
+            return chatAzure(provider, messages, key);
+        case 'anthropic':
+            return chatAnthropic(provider, messages, key);
+        case 'gemini':
+            return chatGemini(provider, messages, key);
+        case 'ollama':
+            return chatOllama(provider, messages, key);
+        case 'cohere':
+            return chatCohere(provider, messages, key);
+        case 'cloudflare':
+            return chatCloudflare(provider, messages, key);
+        case 'custom':
+        default:
+            throw new Error(
+                `${provider.name}: the "${provider.kind}" protocol is not a chat protocol. ` +
+                    'Pick a text preset, or use an OpenAI-compatible endpoint for chat.',
+            );
+    }
 }
 
 export class AiProviderService {
-    list(): PublicProvider[] { return aiProviderRepository.all(); }
-    get(id: string): AiProviderRecord { return aiProviderRepository.get(id); }
-    create(input: { name: string; kind: AiProviderKind; baseUrl: string; model: string; apiKey?: string; enabled?: boolean; isDefault?: boolean }) { return aiProviderRepository.create(input); }
-    update(id: string, patch: Parameters<typeof aiProviderRepository.update>[1]) { return aiProviderRepository.update(id, patch); }
-    remove(id: string) { return aiProviderRepository.remove(id); }
+    constructor(private readonly repo: AiProviderRepository = aiProviderRepository) {}
 
-    async chat(messages: ProviderChatMessage[], providerId?: string): Promise<{ content: string; model: string; providerId: string; usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } }> {
-        const provider = providerId ? aiProviderRepository.get(providerId) : this.selectProvider();
+    list(): PublicProvider[] { return this.repo.all(); }
+    get(id: string): AiProviderRecord { return this.repo.get(id); }
+    create(input: Parameters<AiProviderRepository['create']>[0]) {
+        return this.repo.create(input);
+    }
+    update(id: string, patch: Parameters<AiProviderRepository['update']>[1]) { return this.repo.update(id, patch); }
+    remove(id: string) { return this.repo.remove(id); }
+
+    presets(): ProviderPreset[] { return listPresets(); }
+
+    capabilities(id: string): ProviderCapability[] {
+        return getPreset(this.repo.get(id).kind)?.capabilities ?? ['text'];
+    }
+
+    listCredentials(id: string): PublicCredential[] { return this.repo.listCredentials(id); }
+    addCredential(id: string, apiKey: string, label?: string): PublicCredential { return this.repo.addCredential(id, apiKey, label); }
+    removeCredential(id: string, credentialId: string): void { return this.repo.removeCredential(id, credentialId); }
+
+    async chat(messages: ProviderChatMessage[], providerId?: string): Promise<{ content: string; model: string; providerId: string; usage?: ProviderUsage }> {
+        const provider = providerId ? this.repo.get(providerId) : this.selectProvider();
         if (!provider || !provider.enabled) throw new Error('No enabled default AI provider is configured.');
-        const result = await request(provider, messages, provider.encryptedApiKey ? aiProviderRepository.secret(provider.id) : undefined);
-        aiProviderRepository.update(provider.id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+        const result = await this.requestWithRotation(provider, messages);
+        this.repo.update(provider.id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
         return { ...result, providerId: provider.id };
+    }
+
+    /** Try up to MAX_KEY_ATTEMPTS credentials, marking each failure for cooldown. */
+    private async requestWithRotation(provider: AiProviderRecord, messages: ProviderChatMessage[]): Promise<ChatResult> {
+        const entries = this.repo.secretEntries(provider.id).slice(0, MAX_KEY_ATTEMPTS);
+        const attempts: Array<{ credentialId?: string; value?: string }> = entries.length ? entries : [{ credentialId: undefined, value: undefined }];
+        let lastError: unknown;
+        for (const attempt of attempts) {
+            try {
+                const result = await request(provider, messages, attempt.value);
+                if (!result.content) throw new Error(`${provider.name} returned an empty response.`);
+                if (attempt.credentialId) this.repo.markCredentialResult(provider.id, attempt.credentialId, true);
+                return result;
+            } catch (error) {
+                lastError = error;
+                if (attempt.credentialId) {
+                    this.repo.markCredentialResult(provider.id, attempt.credentialId, false, error instanceof Error ? error.message : String(error));
+                }
+            }
+        }
+        throw lastError instanceof Error ? lastError : new Error(String(lastError ?? `${provider.name} request failed.`));
     }
 
     /** Select an explicit/default provider, otherwise prefer local Ollama. Never silently select a cloud provider. */
     selectProvider(providerId?: string): AiProviderRecord {
-        if (providerId) return aiProviderRepository.get(providerId);
-        const configuredDefault = aiProviderRepository.getDefault();
+        if (providerId) return this.repo.get(providerId);
+        const configuredDefault = this.repo.getDefault();
         if (configuredDefault) return configuredDefault;
-        const local = aiProviderRepository.all().find((provider) => provider.enabled && provider.kind === 'ollama');
-        if (local) return aiProviderRepository.get(local.id);
+        const local = this.repo.all().find((provider) => provider.enabled && provider.kind === 'ollama');
+        if (local) return this.repo.get(local.id);
         throw new Error('No enabled AI provider is configured. Add Ollama or explicitly mark a provider as default.');
     }
 
     async listModels(id: string): Promise<string[]> {
-        const provider = aiProviderRepository.get(id);
-        if (provider.kind === 'ollama') {
+        const provider = this.repo.get(id);
+        const protocol = protocolFor(provider.kind);
+        const key = this.repo.secret(id);
+        if (protocol === 'ollama') {
             const response = await fetchWithTimeout(`${normalizeBaseUrl(provider.baseUrl)}/api/tags`, {}, provider.name);
             if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
             const json = await response.json();
             const models = Array.isArray(json?.models) ? json.models.map((m: any) => String(m.name || '')).filter(Boolean) : [];
-            aiProviderRepository.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+            this.repo.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
             return models;
         }
-        const response = await fetchWithTimeout(`${normalizeBaseUrl(provider.baseUrl)}/models`, { headers: headers(provider, provider.encryptedApiKey ? aiProviderRepository.secret(id) : undefined) }, provider.name);
+        if (protocol === 'gemini') {
+            const url = `${normalizeBaseUrl(provider.baseUrl)}/v1beta/models${key ? `?key=${encodeURIComponent(key)}` : ''}`;
+            const response = await fetchWithTimeout(url, {}, provider.name);
+            if (!response.ok) throw new Error(`${provider.name} returned HTTP ${response.status}`);
+            const json = await response.json();
+            const models = Array.isArray(json?.models)
+                ? json.models.map((m: any) => String(m.name || '').replace(/^models\//, '')).filter(Boolean)
+                : [];
+            this.repo.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+            return models;
+        }
+        const response = await fetchWithTimeout(openaiModelsUrl(provider.baseUrl), { headers: authHeaders(provider, protocol, key) }, provider.name);
         if (!response.ok) throw new Error(`${provider.name} returned HTTP ${response.status}`);
         const json = await response.json();
         const models = Array.isArray(json?.data) ? json.data.map((m: any) => String(m.id || '')).filter(Boolean) : [];
-        aiProviderRepository.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+        this.repo.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
         return models;
     }
 
     async discoverOllama(baseUrl = process.env.OLLAMA_URL || process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434') {
         const normalized = normalizeBaseUrl(baseUrl);
-        const existing = this.list().find((provider) => provider.kind === 'ollama' && provider.baseUrl.replace(/\/$/, '') === normalized);
+        const existing = this.list().find((provider) => provider.kind === 'ollama' && normalizeBaseUrl(provider.baseUrl) === normalized);
         let json: any;
         try {
             const response = await fetchWithTimeout(`${normalized}/api/tags`, {}, 'Ollama');
@@ -150,14 +332,14 @@ export class AiProviderService {
     }
 
     async test(id: string): Promise<{ ok: boolean; model: string; error?: string }> {
-        const provider = aiProviderRepository.get(id);
+        const provider = this.repo.get(id);
         try {
-            const result = await request(provider, [{ role: 'user', content: 'Reply with exactly: OK' }], provider.encryptedApiKey ? aiProviderRepository.secret(id) : undefined);
-            aiProviderRepository.update(id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+            const result = await this.requestWithRotation(provider, [{ role: 'user', content: 'Reply with exactly: OK' }]);
+            this.repo.update(id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
             return { ok: true, model: result.model };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            aiProviderRepository.update(id, { status: 'failed', lastTestAt: new Date().toISOString(), lastError: message.slice(0, 500) });
+            this.repo.update(id, { status: 'failed', lastTestAt: new Date().toISOString(), lastError: message.slice(0, 500) });
             return { ok: false, model: provider.model, error: message };
         }
     }

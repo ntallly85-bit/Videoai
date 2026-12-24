@@ -8,23 +8,45 @@
  *
  * Provider chain (identity-preserving):
  *   1. comfyui  -> local ComfyUI server (free, offline, no API key)
- *   2. flux3    -> Hermes FLUX 3 bridge (free tier)
- *   3. api      -> OpenAI/DashScope (keyed)
- *   4. stock    -> Openverse/Pexels (free)
- *   5. placeholder -> always works
+ *   2. api      -> a saved AI provider with the `image-generation` capability,
+ *                  or an env-configured OpenAI/DashScope endpoint (keyed)
+ *   3. stock    -> Openverse/Pexels (free)
+ *   4. placeholder -> always works
  *
- * Identity-preserving rules (mirrors brain.ts providers):
- *   - ZERO effect when no key is set: `isGenEnabled()` is false, and every
- *     generate call returns null so acquire.ts transparently falls back to
- *     stock (Openverse/Pinterest/free-image) + the offline placeholder.
- *   - Key-gated only via env (IMAGE_GEN_*). No hard dependency, no new package.
- *   - Network calls are bounded (timeout) and failures return null (never throw),
+ * Identity-preserving rules:
+ *   - ZERO effect when nothing is configured: every generate call returns '' so
+ *     acquire.ts transparently falls back to stock + the offline placeholder.
+ *   - A VisualIdentityProfile (character/brand/style) is merged into the prompt,
+ *     its seed is forwarded, and its reference images drive image-to-image edits
+ *     when the provider supports `image-reference`.
+ *   - Network calls are bounded (timeout) and failures return '' (never throw),
  *     so a 4xx/rate-limit can never break a run.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo } from '../shared/logging/runtime-logging.js';
+import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
+import {
+    getPreset,
+    protocolFor,
+    requiresApiKey,
+    supportsCapability,
+    type ProviderProtocol,
+} from './ai/provider-catalog.js';
+import {
+    composeIdentityPrompt,
+    identityNegativePrompt,
+    identityReferenceImages,
+    identitySeed,
+} from './visual-identity/prompt.js';
+import { disposePreparedReferences, prepareReferenceImages } from './visual-identity/references.js';
+import type { VisualIdentityProfile } from './visual-identity/types.js';
+import {
+    resolveCustomHandler,
+    customImageSupportsReference,
+    type GenericImageAdapterSpec,
+} from './ai/image-providers/custom-image.js';
 
 export interface GenImageOptions {
     /** Prompt built from scene keywords + voiceover. */
@@ -35,6 +57,10 @@ export interface GenImageOptions {
     filename: string;
     /** Aspect hint for sizing. */
     orientation?: 'portrait' | 'landscape' | 'square';
+    /** Optional saved provider id (must expose image-generation). */
+    providerId?: string;
+    /** Optional visual identity applied to prompt, seed and reference images. */
+    identity?: VisualIdentityProfile;
 }
 
 interface GenProvider {
@@ -42,6 +68,12 @@ interface GenProvider {
     baseUrl: string;
     apiKey?: string;
     model: string;
+    protocol: ProviderProtocol;
+    supportsReference: boolean;
+    /** Set for vendors with a bespoke image API (stability, fal, flux, …). */
+    customKind?: string;
+    /** Data-driven adapter supplied on the provider record. */
+    customSpec?: GenericImageAdapterSpec;
 }
 
 const PRESETS: Record<string, { baseUrl: string; model: string; envKey: string }> = {
@@ -49,7 +81,22 @@ const PRESETS: Record<string, { baseUrl: string; model: string; envKey: string }
     dashscope: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'wanx2.1-t2i-turbo', envKey: 'DASHSCOPE_API_KEY' },
 };
 
-function resolveGenProvider(): GenProvider | null {
+function sizeFor(orientation?: string): string {
+    return orientation === 'landscape' ? '1536x1024' : orientation === 'square' ? '1024x1024' : '1024x1536';
+}
+
+/** Pixel size for vendors that take explicit width/height (multiples of 32). */
+function pixelSizeFor(orientation?: string): { width: number; height: number } {
+    if (orientation === 'landscape') return { width: 1344, height: 768 };
+    if (orientation === 'square') return { width: 1024, height: 1024 };
+    return { width: 768, height: 1344 };
+}
+
+function normalizeBaseUrl(value: string): string {
+    return value.trim().replace(/\/+$/, '');
+}
+
+function resolveEnvProvider(): GenProvider | null {
     const chosen = (process.env.IMAGE_GEN_PROVIDER || 'openai').trim().toLowerCase();
     const preset = PRESETS[chosen] ?? PRESETS.openai;
     const key = process.env[preset.envKey] || process.env.IMAGE_GEN_API_KEY;
@@ -59,31 +106,226 @@ function resolveGenProvider(): GenProvider | null {
         baseUrl: process.env.IMAGE_GEN_BASE_URL || preset.baseUrl,
         apiKey: key,
         model: process.env.IMAGE_GEN_MODEL || preset.model,
+        protocol: 'openai',
+        supportsReference: true,
     };
 }
 
-/** True when a generation key is configured OR ComfyUI is reachable. */
+/** Resolve a saved provider record that can generate images. */
+function resolveRecordProvider(providerId: string): GenProvider | null {
+    let record;
+    try {
+        record = aiProviderRepository.get(providerId);
+    } catch {
+        return null;
+    }
+    if (!record.enabled) return null;
+
+    let key: string | undefined;
+    try {
+        key = aiProviderRepository.secret(record.id);
+    } catch {
+        return null;
+    }
+    if (requiresApiKey(record.kind) && !key) return null;
+
+    const protocol = protocolFor(record.kind);
+    if (protocol === 'custom') {
+        const spec = (record as { imageAdapter?: GenericImageAdapterSpec }).imageAdapter;
+        if (!resolveCustomHandler(record.kind, spec)) {
+            logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) has no built-in or configured image adapter — falling back to stock`);
+            return null;
+        }
+        return {
+            name: record.name,
+            baseUrl: record.baseUrl,
+            apiKey: key,
+            model: record.model,
+            protocol,
+            supportsReference: customImageSupportsReference(record.kind, spec),
+            customKind: record.kind,
+            customSpec: spec,
+        };
+    }
+
+    if (protocol !== 'openai') {
+        logInfo(`[GEN-IMAGE] provider ${record.name} uses the "${protocol}" protocol; only OpenAI-compatible and adapted vendors are supported here — falling back to stock`);
+        return null;
+    }
+    const preset = getPreset(record.kind);
+    if (preset && !preset.capabilities.includes('image-generation')) {
+        logInfo(`[GEN-IMAGE] provider ${record.name} has no image-generation capability — falling back to stock`);
+        return null;
+    }
+    return {
+        name: record.name,
+        baseUrl: record.baseUrl,
+        apiKey: key,
+        model: record.model,
+        protocol,
+        supportsReference: supportsCapability(record.kind, 'image-reference'),
+    };
+}
+
+function resolveGenProvider(providerId?: string): GenProvider | null {
+    if (providerId) return resolveRecordProvider(providerId);
+    return resolveEnvProvider();
+}
+
+/** True when a generation key is configured OR a provider/ComfyUI is reachable. */
 export function isGenEnabled(): boolean {
-    if (resolveGenProvider() !== null) return true;
-    // ComfyUI is checked at generate time
+    if (resolveEnvProvider() !== null) return true;
+    try {
+        if (aiProviderRepository.all().some((provider) => provider.enabled && supportsCapability(provider.kind, 'image-generation'))) {
+            return true;
+        }
+    } catch {
+        // Provider store unavailable — ComfyUI is still checked at generate time.
+    }
     return true;
 }
 
 /** Build a focused image prompt from scene keywords + narration. */
-export function buildGenPrompt(keywords: string[], narration: string, orientation: string): string {
+export function buildGenPrompt(
+    keywords: string[],
+    narration: string,
+    orientation: string,
+    identity?: VisualIdentityProfile | null,
+): string {
     const kw = (keywords || []).filter(Boolean).slice(0, 6).join(', ');
     const aspect = orientation === 'landscape' ? '16:9 cinematic' : orientation === 'square' ? '1:1 square' : '9:16 vertical';
     const base = `A high-quality, original photo-realistic still illustrating: ${kw || narration || 'abstract concept'}. ${aspect} composition, no text, no watermark, suitable as a single video scene background.`;
-    return base.slice(0, 1000);
+    return composeIdentityPrompt(base, identity);
 }
 
 /** Try local ComfyUI first (free, offline, no API key). */
 async function tryLocalGenImage(opts: GenImageOptions): Promise<string> {
     try {
         const { generateImage } = await import('./ai/providers/comfyui.js');
-        return await generateImage(opts);
+        return await generateImage({
+            prompt: opts.prompt,
+            outDir: opts.outDir,
+            filename: opts.filename,
+            orientation: opts.orientation,
+            negativePrompt: identityNegativePrompt(opts.identity),
+            seed: identitySeed(opts.identity),
+        });
     } catch {
         return '';
+    }
+}
+
+async function downloadToFile(url: string, dest: string, timeout: number, apiKey?: string): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+        const image = await fetch(url, { signal: controller.signal, headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+        if (!image.ok) return false;
+        fs.writeFileSync(dest, Buffer.from(await image.arrayBuffer()));
+        return true;
+    } catch {
+        return false;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function persistImageResponse(json: any, dest: string, timeout: number, apiKey?: string): Promise<string> {
+    const item = json?.data?.[0];
+    if (!item) return '';
+    if (item.b64_json) {
+        fs.writeFileSync(dest, Buffer.from(item.b64_json, 'base64'));
+    } else if (item.url) {
+        if (!await downloadToFile(item.url, dest, timeout, apiKey)) return '';
+    } else {
+        return '';
+    }
+    return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
+}
+
+/** Route to a vendor-specific adapter (Stability, FLUX, fal, Ideogram, …). */
+async function generateViaCustom(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
+    const handler = resolveCustomHandler(provider.customKind ?? '', provider.customSpec);
+    if (!handler) return '';
+    const refs = await prepareReferenceImages(opts.identity, { max: 4 });
+    const { width, height } = pixelSizeFor(opts.orientation);
+    try {
+        const output = await handler(
+            { kind: provider.customKind ?? '', baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: provider.model },
+            {
+                prompt: opts.prompt,
+                negativePrompt: identityNegativePrompt(opts.identity),
+                width,
+                height,
+                seed: identitySeed(opts.identity),
+                referenceImages: refs,
+                timeoutMs: timeout,
+            },
+        );
+        if (!output) {
+            logInfo(`[GEN-IMAGE] ${provider.name} adapter returned nothing — falling back to stock`);
+            return '';
+        }
+        if ('bytes' in output) {
+            fs.writeFileSync(dest, output.bytes);
+        } else if (!await downloadToFile(output.url, dest, timeout)) {
+            return '';
+        }
+        return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
+    } finally {
+        disposePreparedReferences(refs);
+    }
+}
+
+async function generateViaGenerations(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+        const response = await fetch(`${normalizeBaseUrl(provider.baseUrl)}/images/generations`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${provider.apiKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: provider.model, prompt: opts.prompt, n: 1, size: sizeFor(opts.orientation) }),
+            signal: controller.signal,
+        });
+        if (!response.ok) {
+            logInfo(`[GEN-IMAGE] provider ${provider.name} returned ${response.status} — falling back to stock`);
+            return '';
+        }
+        return persistImageResponse(await response.json(), dest, timeout, provider.apiKey);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function generateViaEdits(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
+    const refs = await prepareReferenceImages(opts.identity, { max: 4 });
+    if (refs.length === 0) return generateViaGenerations(provider, opts, dest, timeout);
+
+    const form = new FormData();
+    form.append('model', provider.model);
+    form.append('prompt', opts.prompt);
+    form.append('n', '1');
+    form.append('size', sizeFor(opts.orientation));
+    for (const ref of refs) {
+        form.append('image[]', new Blob([fs.readFileSync(ref)]), path.basename(ref));
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+        const response = await fetch(`${normalizeBaseUrl(provider.baseUrl)}/images/edits`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${provider.apiKey}` },
+            body: form,
+            signal: controller.signal,
+        });
+        if (!response.ok) {
+            logInfo(`[GEN-IMAGE] ${provider.name} edits returned ${response.status} — retrying text-to-image`);
+            return generateViaGenerations(provider, opts, dest, timeout);
+        }
+        return persistImageResponse(await response.json(), dest, timeout, provider.apiKey);
+    } finally {
+        clearTimeout(timer);
+        disposePreparedReferences(refs);
     }
 }
 
@@ -92,56 +334,27 @@ async function tryLocalGenImage(opts: GenImageOptions): Promise<string> {
  * (no key / offline / failure). Never throws.
  */
 export async function generateSceneImage(opts: GenImageOptions): Promise<string> {
-    // Try local ComfyUI first (free, offline)
     const local = await tryLocalGenImage(opts);
     if (local) return local;
 
-    // Fall back to API providers
-    const p = resolveGenProvider();
-    if (!p) return '';
+    const provider = resolveGenProvider(opts.providerId);
+    if (!provider) return '';
 
     fs.mkdirSync(opts.outDir, { recursive: true });
     const dest = path.join(opts.outDir, opts.filename);
     const timeout = Math.max(8000, Number(process.env.IMAGE_GEN_TIMEOUT_MS || 60000));
     try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), timeout);
-        const res = await fetch(`${p.baseUrl.replace(/\/$/, '')}/images/generations`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${p.apiKey}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                model: p.model,
-                prompt: opts.prompt,
-                n: 1,
-                size: opts.orientation === 'landscape' ? '1536x1024' : opts.orientation === 'square' ? '1024x1024' : '1024x1536',
-            }),
-            signal: ctrl.signal,
-        });
-        clearTimeout(t);
-        if (!res.ok) {
-            logInfo(`[GEN-IMAGE] provider ${p.name} returned ${res.status} — falling back to stock`);
-            return '';
+        if (provider.customKind) {
+            return await generateViaCustom(provider, opts, dest, timeout);
         }
-        const j = (await res.json()) as any;
-        // OpenAI returns b64_json or url; DashScope returns url.
-        const item = j?.data?.[0];
-        if (!item) return '';
-        if (item.b64_json) {
-            fs.writeFileSync(dest, Buffer.from(item.b64_json, 'base64'));
-        } else if (item.url) {
-            const u = item.url;
-            const ctrl2 = new AbortController();
-            const t2 = setTimeout(() => ctrl2.abort(), timeout);
-            const img = await fetch(u, { signal: ctrl2.signal, headers: { Authorization: `Bearer ${p.apiKey}` } });
-            clearTimeout(t2);
-            if (!img.ok) return '';
-            fs.writeFileSync(dest, Buffer.from(await img.arrayBuffer()));
-        } else {
-            return '';
-        }
-        return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
-    } catch (e) {
-        logInfo(`[GEN-IMAGE] generation failed, falling back to stock: ${(e as Error)?.message ?? e}`);
+        const useReference = provider.supportsReference && identityReferenceImages(opts.identity).length > 0;
+        const out = useReference
+            ? await generateViaEdits(provider, opts, dest, timeout)
+            : await generateViaGenerations(provider, opts, dest, timeout);
+        if (out) return out;
+        return '';
+    } catch (error) {
+        logInfo(`[GEN-IMAGE] generation failed, falling back to stock: ${(error as Error)?.message ?? error}`);
         return '';
     }
 }
