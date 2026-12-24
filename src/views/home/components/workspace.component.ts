@@ -87,7 +87,7 @@ export function workspaceSection(
         <div class="studio-shell">
             <header class="studio-appbar">
                 <div class="studio-brand">
-                    <div class="studio-mark" aria-hidden="true">🎬</div>
+                    <div class="studio-mark" aria-hidden="true"><i data-lucide="clapperboard"></i></div>
                     <div>
                         <span class="studio-kicker">VIDEOAI STUDIO</span>
                         <h1 class="studio-title">أنشئ الفيديو</h1>
@@ -131,7 +131,7 @@ export function workspaceSection(
                         <small>قد يستغرق عدة دقائق</small>
                     </div>
                     <button type="submit" form="generate-form" id="generate-start-btn" class="generate-button">
-                        <span id="generate-btn-label">توليد الفيديو</span> 🚀
+                        <span id="generate-btn-label">توليد الفيديو</span> <i data-lucide="rocket" style="width:18px;height:18px;vertical-align:middle;margin-inline-start:6px;"></i>
                     </button>
                 </div>
             </div>

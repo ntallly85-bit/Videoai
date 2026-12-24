@@ -275,7 +275,8 @@ body::before {
 }
 .nav-brand:hover { transform: scale(1.02); }
 
-.nav-links { display: flex; gap: 24px; align-items: center; }
+.nav-links { display: flex; gap: 24px; align-items: center; margin-inline-start: auto; }
+#theme-toggle { flex: 0 0 auto; }
 
 .nav-link {
     text-decoration: none;
@@ -900,12 +901,18 @@ textarea { min-height: 250px; resize: vertical; }
     .small-card { grid-template-columns: 1fr; }
     .script-toolbar, .panel-head, .info-row { align-items: flex-start; }
     .top-nav { padding: 8px 12px; }
-    .nav-content { gap: 10px; }
+    .nav-content { flex-wrap: wrap; gap: 8px; }
     .nav-brand { font-size: 1rem; gap: 7px; }
     .nav-brand img { height: 28px !important; }
-    .nav-links { gap: 10px; }
+    #theme-toggle { order: 2; margin-inline-start: auto; }
+    .nav-links {
+        order: 3; width: 100%; gap: 12px; justify-content: flex-start; overflow-x: auto;
+        padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    }
+    .nav-links::-webkit-scrollbar { display: none; }
     .nav-links .nav-optional { display: none; }
-    .nav-link { font-size: 0.82rem; }
+    .nav-link { font-size: 0.82rem; white-space: nowrap; }
+    .nav-links .nav-link i, .nav-links .nav-link svg { display: none; }
 }
 </style>
 </head>
@@ -928,11 +935,11 @@ textarea { min-height: 250px; resize: vertical; }
             <a href="https://github.com/itsPremkumar/Automated-Video-Generator" target="_blank" class="nav-link nav-optional" style="align-items:center;">
                 <i data-lucide="github" style="width:18px;height:18px;margin-inline-end:6px;"></i> GitHub <span class="nav-badge">v${APP_VERSION}</span>
             </a>
-            <button id="theme-toggle" class="button secondary" style="padding: 0; border-radius: 50%; width: 40px; height: 40px;" aria-label="Toggle Theme">
-                <i data-lucide="sun" id="theme-icon-light" style="display:none; width:20px; height:20px;"></i>
-                <i data-lucide="moon" id="theme-icon-dark" style="display:block; width:20px; height:20px;"></i>
-            </button>
         </div>
+        <button id="theme-toggle" class="button secondary" style="padding: 0; border-radius: 50%; width: 40px; height: 40px;" aria-label="Toggle Theme">
+            <i data-lucide="sun" id="theme-icon-light" style="display:none; width:20px; height:20px;"></i>
+            <i data-lucide="moon" id="theme-icon-dark" style="display:block; width:20px; height:20px;"></i>
+        </button>
     </div>
 </nav>
 <script${nonceAttribute}>
