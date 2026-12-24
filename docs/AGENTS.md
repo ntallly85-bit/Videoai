@@ -356,3 +356,6 @@ success — costs one provider call), `GET|POST|PATCH|DELETE /api/visual-identit
 - Settings precedence is project overrides > saved preset > studio defaults (`src/services/settings.service.ts`); media bindings and presets persist in `workspace/catalog/studio-settings.json`.
 - `/` is the minimal build screen (title, script, preset, generate, progress). Production, identity, audio, media, assistant, services, gateways and presets live under `/settings`.
 - Dev server: `PORT=12000 API_PORT=13001 node --import tsx src/server.ts`. Focused tests: `node --import tsx --test --experimental-test-module-mocks <files>`.
+
+See also: `docs/SETTINGS_CENTER.md` (settings model, precedence, persistence) and
+`docs/AI_GATEWAYS.md` (gateway kinds, credentials, rotation, failover, API).
