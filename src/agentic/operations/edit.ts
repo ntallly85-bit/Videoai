@@ -7,57 +7,37 @@
  * They are deliberately decoupled from the full agentic pipeline: the agent
  * (or any MCP client) calls ONE of these and gets ONE deliverable back.
  *
- * ZERO-COST: everything runs on the bundled ffmpeg-static binary. No API
- * keys, no paid services. Every function is async with a hard timeout so a
- * stalled ffmpeg child can never hang the agent loop.
+ * ZERO-COST: everything runs on the local ffmpeg binary resolved by
+ * `lib/ffmpeg.ts` (Termux-aware: FFMPEG_BIN → $PREFIX/bin → system → bundled).
+ * No API keys, no paid services. Every function is async with a hard timeout so
+ * a stalled ffmpeg child can never hang the agent loop.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
+import { ffmpegPath } from '../../lib/ffmpeg.js';
+import { probeMediaSync } from '../../lib/ffprobe.js';
 
+// Resolve lazily: a machine without ffmpeg should still be able to import this
+// module (the error belongs at call time, not at import time).
 const ffmpeg: string = (() => {
     try {
-        return require('ffmpeg-static');
+        return ffmpegPath();
     } catch {
         return 'ffmpeg';
     }
 })();
 
-const ffprobe: string = (() => {
-    try {
-        return require('ffprobe-static').path;
-    } catch {
-        return 'ffprobe';
-    }
-})();
-
 /** Probe duration in seconds via ffprobe; null if missing/unreadable. */
 function probeDurationSec(file: string): number | null {
-    try {
-        const { execFileSync } = require('child_process');
-        const out = execFileSync(ffprobe, ['-v', 'quiet', '-print_format', 'json', '-show_format', file], {
-            timeout: 15000,
-        }).toString();
-        const info = JSON.parse(out);
-        const d = parseFloat(info?.format?.duration);
-        return Number.isFinite(d) ? d : null;
-    } catch {
-        return null;
-    }
+    const probe = probeMediaSync(file, 15000);
+    return probe.ok && probe.durationSec > 0 ? probe.durationSec : null;
 }
 
 /** Does `file` contain an audio stream? (best-effort via ffprobe). */
 function hasAudioStream(file: string): boolean {
-    try {
-        const { execFileSync } = require('child_process');
-        const out = execFileSync(ffprobe, ['-v', 'quiet', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file], {
-            timeout: 15000,
-        }).toString();
-        return out.trim().length > 0;
-    } catch {
-        return false;
-    }
+    return probeMediaSync(file, 15000).hasAudio;
 }
 
 /** Build a chained atempo filter for speeds outside [0.5, 100] (atempo's range). */

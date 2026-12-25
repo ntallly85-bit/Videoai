@@ -18,10 +18,12 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { applyBrandKit, buildBrandFilter } from './brand.js';
 import { runFfmpeg } from './edit.js';
+import { ffmpegPath } from '../../lib/ffmpeg.js';
+import { ffprobePath } from '../../lib/ffprobe.js';
 import type { ProbeRunner } from './probe.js';
 
-const ffmpeg: string = require('ffmpeg-static');
-const ffprobe: string = require('ffprobe-static').path;
+const ffmpeg: string = ffmpegPath();
+const ffprobe: string = ffprobePath();
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'avs-brand-'));
 

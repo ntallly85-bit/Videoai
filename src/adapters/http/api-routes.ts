@@ -310,6 +310,12 @@ router.post(
     asyncHandler(JobsController.retryJobController),
 );
 router.post(
+    '/jobs/:jobId/voice/retry',
+    requireLocalAccess,
+    validateRequest({ params: jobIdParamsSchema }),
+    asyncHandler(JobsController.retryVoiceController),
+);
+router.post(
     '/jobs',
     requireLocalAccess,
     createJobLimiter,

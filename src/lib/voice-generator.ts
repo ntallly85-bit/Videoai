@@ -227,7 +227,17 @@ export async function generateVoiceovers(
     console.log(`[VOICE-GEN] Detail: ${voiceEngine.detail}`);
     console.log('[VOICE-GEN] ================================================\n');
 
-    if (!voiceEngine.generationReady) throw new Error(voiceEngine.detail);
+    if (!voiceEngine.generationReady) {
+        if (!config.allowUnavailable) throw new Error(voiceEngine.detail);
+        // Silent delivery: hand back per-scene durations so the renderer can
+        // still time each scene, but no audio files.
+        console.warn(`[VOICE-GEN] Engine unavailable (${voiceEngine.detail}) — continuing without narration.`);
+        const silent = new Map<number, AudioResult>();
+        for (const scene of scenes) {
+            silent.set(scene.sceneNumber, { path: '', duration: estimateAudioDuration(scene.voiceoverText) });
+        }
+        return silent;
+    }
 
     if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
 
@@ -284,8 +294,13 @@ export async function generateVoiceovers(
     if (failedScenes.length > 0) console.log(`[VOICE-GEN] Failed scene numbers: ${failedScenes.join(', ')}`);
     console.log('[VOICE-GEN] ================================================\n');
 
-    if (failCount > scenes.length * 0.5) {
+    if (failCount > scenes.length * 0.5 && !config.allowUnavailable) {
         throw new Error(`Too many voice generation failures: ${failCount}/${scenes.length} scenes failed.`);
+    }
+    if (failCount > scenes.length * 0.5) {
+        console.warn(
+            `[VOICE-GEN] ${failCount}/${scenes.length} scenes failed — delivering the video without narration for those scenes.`,
+        );
     }
 
     return audioFiles;

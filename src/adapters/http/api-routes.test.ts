@@ -101,6 +101,7 @@ test('api-routes registers all expected routes', async () => {
             confirmJobRender: () => {},
             cancelJobController: () => {},
             retryJobController: () => {},
+            retryVoiceController: () => {},
             startJobController: () => {},
         },
     });
@@ -225,6 +226,7 @@ test('api-routes registers all expected routes', async () => {
         { method: 'POST', path: '/jobs/:jobId/confirm' },
         { method: 'POST', path: '/jobs/:jobId/cancel' },
         { method: 'POST', path: '/jobs/:jobId/retry' },
+        { method: 'POST', path: '/jobs/:jobId/voice/retry' },
         { method: 'POST', path: '/jobs' },
         { method: 'POST', path: '/ai/generate-script' },
         { method: 'GET', path: '/ai/providers' },

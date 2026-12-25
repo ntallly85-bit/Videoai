@@ -132,6 +132,10 @@ export type JobStatus = {
     retryCount: number;
     checkpoint?: JobCheckpoint;
     request?: StoredJobRequest;
+    /** Outcome of the voice stage; `unavailable` means a deliberately silent video. */
+    voiceStatus?: 'completed' | 'partial' | 'unavailable' | 'failed' | 'skipped';
+    /** ffprobe-backed verdict on the delivered MP4. */
+    outputValidation?: { ok: boolean; summary: string };
 };
 
 export type PipelineJobRequest = z.infer<typeof pipelineJobRequestSchema>;
