@@ -1,6 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { generateVideo } from '../video-generator';
+import { DEFAULT_VOICE_CONFIG } from '../lib/voice-generator';
+import { retryVoiceForJob } from '../agentic/production/voice-retry.service';
+import type { VoiceStatus } from '../shared/contracts/production.contract';
+import { describeValidation, validateFinalVideo } from '../agentic/production/final-output.service';
+import { finishStage, loadProductionState, saveProductionState } from '../agentic/production/production-state';
 import { renderJobVideo } from '../renderers';
 import { JobPhase, JobRequestOptions, JobStage, JobStatus } from '../shared/contracts/job.contract';
 import { resolveProjectPath } from '../shared/runtime/paths';
@@ -318,16 +323,70 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
         return;
     }
 
+    // A file on disk is not a video: ffmpeg/Remotion can exit 0 with a
+    // truncated or stream-less container. Gate `completed` on ffprobe.
+    const finalPath = path.join(outputDir, finalVideo);
+    const voiceStatus = readVoiceStatus(outputDir);
+    const validation = validateFinalVideo(finalPath, {
+        orientation: opts.orientation as 'portrait' | 'landscape' | 'square' | undefined,
+        expectAudio: voiceStatus === 'completed' ? true : undefined,
+    });
+    const summary = describeValidation(validation);
+
+    const production = loadProductionState(outputDir, jobId);
+    finishStage(production, 'render', 'completed');
+    finishStage(production, 'final_validation', validation.ok ? 'completed' : 'failed', {
+        message: summary,
+        error: validation.ok ? undefined : summary,
+    });
+    saveProductionState(outputDir, production);
+
+    if (!validation.ok) {
+        jobStore.set(jobId, {
+            status: 'failed',
+            phase: 'render',
+            stage: 'verification',
+            progress: 100,
+            message: 'Render produced an unusable video.',
+            error: 'Final output validation failed.',
+            errorDetails: summary,
+            outputValidation: { ok: false, summary },
+            cancelRequested: false,
+            endTime: Date.now(),
+        });
+        return;
+    }
+
     jobStore.set(jobId, {
         status: 'completed',
         phase: 'completed',
         stage: 'completed',
         progress: 100,
-        message: 'Video ready for playback and download.',
-        outputPath: path.join(outputDir, finalVideo),
+        message:
+            voiceStatus === 'unavailable'
+                ? 'Video ready (silent — no voice engine available).'
+                : 'Video ready for playback and download.',
+        outputPath: finalPath,
+        outputValidation: { ok: true, summary },
         cancelRequested: false,
         endTime: Date.now(),
     });
+}
+
+/**
+ * Voice outcome for the render gate. `scene-data.json` is written by the
+ * generator for this exact job, so it is more trustworthy than job state that
+ * later stages overwrite.
+ */
+function readVoiceStatus(outputDir: string): JobStatus['voiceStatus'] {
+    try {
+        const dataPath = path.join(outputDir, 'scene-data.json');
+        if (!fs.existsSync(dataPath)) return undefined;
+        const parsed = JSON.parse(fs.readFileSync(dataPath, 'utf-8')) as { voiceStatus?: JobStatus['voiceStatus'] };
+        return parsed.voiceStatus;
+    } catch {
+        return undefined;
+    }
 }
 
 async function runGenerationPipeline(
@@ -347,6 +406,7 @@ async function runGenerationPipeline(
 
     const result = await generateVideo(script, outputDir, {
         title,
+        jobId,
         orientation: options.orientation,
         language: options.language,
         voice: options.voice,
@@ -391,12 +451,16 @@ async function runGenerationPipeline(
     }
 
     assertNotCancelled(jobId);
+    jobStore.set(jobId, { voiceStatus: result.voiceStatus });
     if (!options.skipReview) {
         jobStore.set(jobId, {
             status: 'awaiting_review',
             phase: 'review',
             progress: 70,
-            message: 'Assets prepared. Awaiting your review in the Timeline Editor.',
+            message:
+                result.voiceStatus === 'unavailable'
+                    ? 'Assets prepared without narration (no voice engine). Awaiting your review.'
+                    : 'Assets prepared. Awaiting your review in the Timeline Editor.',
             cancelRequested: false,
             endTime: undefined,
         });
@@ -558,6 +622,66 @@ export async function continueJobToRender(
     });
 
     return { alreadyQueued: false, mode: 'render' };
+}
+
+/**
+ * Re-run ONLY the voice stage for a job whose images already exist, then queue
+ * a re-render so the delivered MP4 carries the new narration.
+ *
+ * This is the recovery path for "the video rendered but the voice failed":
+ * images are never regenerated.
+ */
+export async function retryVoiceOnly(jobId: string): Promise<{
+    status: VoiceStatus;
+    produced: number;
+    expected: number;
+    reRenderQueued: boolean;
+    message: string;
+}> {
+    const outputDir = getOutputDir(jobId);
+    if (!fs.existsSync(path.join(outputDir, 'scene-data.json'))) {
+        throw new ConflictError('Scene data is missing, so the voice stage cannot be retried.');
+    }
+
+    const opts = getStoredRequest(jobId).options ?? {};
+    const result = await retryVoiceForJob(outputDir, {
+        ...DEFAULT_VOICE_CONFIG,
+        voice: opts.voice || DEFAULT_VOICE_CONFIG.voice,
+        language: opts.language,
+    });
+
+    jobStore.set(jobId, { voiceStatus: result.status });
+
+    if (!result.ok) {
+        const message =
+            result.status === 'unavailable'
+                ? 'No voice engine is available on this machine; the existing audio was kept.'
+                : 'Voice retry produced no audio.';
+        jobStore.set(jobId, { message });
+        return { status: result.status, produced: 0, expected: result.expected, reRenderQueued: false, message };
+    }
+
+    jobStore.set(jobId, {
+        status: 'awaiting_review',
+        phase: 'review',
+        stage: 'verification',
+        progress: Math.max(70, 70),
+        message: `Voice regenerated for ${result.produced}/${result.expected} scene(s). Re-rendering.`,
+        error: undefined,
+        errorDetails: undefined,
+        endTime: undefined,
+    });
+    const queued = await continueJobToRender(jobId, { allowRecovery: true });
+
+    return {
+        status: result.status,
+        produced: result.produced,
+        expected: result.expected,
+        reRenderQueued: !queued.alreadyQueued,
+        message: queued.alreadyQueued
+            ? 'Voice regenerated; a render was already in progress.'
+            : 'Voice regenerated; re-render queued.',
+    };
 }
 
 export async function cancelJob(jobId: string): Promise<{ completed: boolean; pending: boolean }> {

@@ -17,6 +17,12 @@ export interface VoiceConfig {
     rate: string; // e.g. '+0%', '-10%', '+20%'
     pitch: string; // e.g. '+0Hz', '-5Hz', '+10Hz'
     language?: string;
+    /**
+     * When true, a missing voice engine (or a batch that mostly failed) returns
+     * silent scene entries instead of throwing, so a video can still be
+     * produced without narration. Callers must surface the resulting status.
+     */
+    allowUnavailable?: boolean;
 }
 
 /** A single speech-timed caption cue (relative to scene start, milliseconds). */

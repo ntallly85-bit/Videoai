@@ -204,8 +204,10 @@ export class SettingsService {
             try {
                 project = this.projectStore.get(options.projectId);
             } catch (error) {
-                if (error instanceof NotFoundError) throw new BadRequestError('The selected project does not exist.');
-                throw error;
+                if (!(error instanceof NotFoundError)) throw error;
+                // A stale/deleted project id must not brick job creation: fall
+                // back to preset → studio defaults and say so in the log.
+                project = undefined;
             }
         }
 

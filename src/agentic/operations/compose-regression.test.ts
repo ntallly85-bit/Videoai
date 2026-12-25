@@ -4,6 +4,8 @@ import { execFileSync } from 'child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyOverlays, crossfadeSlideshow } from './compose.js';
+import { ffmpegPath } from '../../lib/ffmpeg.js';
+import { ffprobePath } from '../../lib/ffprobe.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Empirical regressions for two REAL bugs found 2026-07-31 (compose campaign):
@@ -17,19 +19,8 @@ import { applyOverlays, crossfadeSlideshow } from './compose.js';
 //      Fixed with -filter_script:v (graph read from a file).
 // ─────────────────────────────────────────────────────────────────────────────
 
-const ff = require('ffmpeg-static') as string;
-function ffprobe(): string {
-    // ffprobe-static ships platform binaries under bin/<platform>.
-    const base = require.resolve('ffprobe-static');
-    const cands = [
-        path.join(path.dirname(base), 'bin', 'win32', 'x64', 'ffprobe.exe'),
-        path.join(path.dirname(base), 'bin', 'darwin', 'arm64', 'ffprobe'),
-        path.join(path.dirname(base), 'bin', 'linux', 'x64', 'ffprobe'),
-    ];
-    for (const c of cands) if (fs.existsSync(c)) return c;
-    throw new Error('ffprobe binary not found');
-}
-const FP = ffprobe();
+const ff = ffmpegPath();
+const FP = ffprobePath();
 
 function mkClip(file: string, color: string, secs: number, w = 320, h = 240): string {
     execFileSync(ff, ['-y', '-f', 'lavfi', '-i', `color=c=${color}:s=${w}x${h}:d=${secs}:r=25`, '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', file], { stdio: 'ignore' });

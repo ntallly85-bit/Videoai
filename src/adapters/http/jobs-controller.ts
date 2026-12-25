@@ -6,6 +6,7 @@ import { jobProgressBus, type JobProgressEvent } from '../../infrastructure/pers
 import { getRequestLogger } from '../../middleware/request-context';
 import { PipelineJobRequest } from '../../shared/contracts/job.contract';
 import { getJobOrThrow } from './api-helpers';
+import { retryVoiceOnly } from '../../services/job.service';
 
 export function redactJobDetails(value: string | undefined | null): string | null {
     if (!value) return null;
@@ -133,6 +134,15 @@ export const retryJobController = async (req: Request, res: Response) => {
             ? 'Render retry queued.'
             : 'Generation retry queued.';
     res.json({ success: true, data: result, message });
+};
+
+/**
+ * Voice-only recovery: regenerates narration for a job whose images already
+ * exist, then queues a re-render. Images are never regenerated.
+ */
+export const retryVoiceController = async (req: Request, res: Response) => {
+    const result = await retryVoiceOnly(String(req.params.jobId));
+    res.json({ success: true, data: result, message: result.message });
 };
 
 export const startJobController = async (req: Request, res: Response) => {

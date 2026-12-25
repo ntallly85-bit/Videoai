@@ -1,6 +1,8 @@
 import { parseScript, validateScript } from './lib/script-parser';
 import { fetchVisualsForScene, downloadMedia, getVideoMetadata, invalidateCachedVisual } from './lib/visual-fetcher';
-import { generateVoiceovers, DEFAULT_VOICE_CONFIG, LANGUAGE_DEFAULTS } from './lib/voice-generator';
+import { withTimeout } from './agentic/orchestrator/ffmpeg';
+import { bundledImages } from './agentic/media/bundled-media';
+import { DEFAULT_VOICE_CONFIG, LANGUAGE_DEFAULTS } from './lib/voice-generator';
 import { AudioCaptionSegment } from './lib/voice-types';
 import { getAudioDuration, splitAudioFile, generateSilence, applyAutoDucking } from './lib/audio-processor';
 import { verifyMedia, verificationPasses, MEDIA_VERIFICATION_ENABLED } from './lib/media-verifier';
@@ -13,6 +15,14 @@ import { INPUT_ASSET_ROOT, inputAssetPath } from './lib/path-safety';
 
 import { createPipelineWorkspace, ensurePipelineWorkspace, toPublicRelativePath } from './pipeline-workspace';
 import { JobCancellationError } from './lib/job-cancellation';
+import { runVoiceStage } from './agentic/production/voice-stage.service';
+import {
+    createProductionState,
+    finishStage,
+    saveProductionState,
+    startStage,
+} from './agentic/production/production-state';
+import { PRODUCTION_STAGE_ORDER, type VoiceStatus } from './shared/contracts/production.contract';
 
 const console = {
     log: (...args: unknown[]) => logInfo(...args),
@@ -24,6 +34,7 @@ interface GenerationResult {
     success: boolean;
     outputPath?: string;
     error?: string;
+    voiceStatus?: VoiceStatus;
     metadata?: {
         scenes: number;
         duration: number;
@@ -44,6 +55,7 @@ interface GenerationOptions {
     personalAudio?: string;
     musicVolume?: number;
     language?: string;
+    jobId?: string;
     textConfig?: {
         color?: string;
         fontSize?: number;
@@ -75,6 +87,7 @@ export async function generateVideo(
         personalAudio,
         musicVolume,
         language,
+        jobId,
         textConfig,
         shouldCancel,
     } = options;
@@ -98,6 +111,16 @@ export async function generateVideo(
         throwIfCancelled(shouldCancel);
     };
 
+    // Declared outside the try so the failure path can record which stage died.
+    const production = createProductionState(jobId || publicId || title || 'job');
+    const persistProduction = () => {
+        try {
+            saveProductionState(outputDir, production);
+        } catch {
+            /* state is diagnostics — never fail the render over it */
+        }
+    };
+
     try {
         reportProgress('init', 0, 'Starting video generation');
 
@@ -107,15 +130,28 @@ export async function generateVideo(
         // STEP 1: Validate Script
         const step1Start = Date.now();
         reportProgress('validate', 5, 'Validating script');
+        startStage(production, 'validate', 'Validating script and inputs');
         validateScript(script, !!personalAudio);
+        if (personalAudio) {
+            const personalAudioPath = resolveProjectPath('input', 'voiceover', personalAudio);
+            if (!fs.existsSync(personalAudioPath)) {
+                const message = `Personal audio file not found: ${personalAudio}`;
+                finishStage(production, 'validate', 'failed', { error: message });
+                persistProduction();
+                throw new Error(message);
+            }
+        }
+        finishStage(production, 'validate', 'completed');
         throwIfCancelled(shouldCancel);
         const step1Time = Date.now() - step1Start;
 
         // STEP 2: Parse Script
         const step2Start = Date.now();
         reportProgress('parse', 10, 'Parsing script into scenes');
+        startStage(production, 'analyze', 'Analyzing script');
         const parsed = await parseScript(script);
         throwIfCancelled(shouldCancel);
+        finishStage(production, 'analyze', 'completed', { message: `${parsed.scenes.length} scene(s) detected` });
 
         const hasManualVisuals = parsed.scenes.some((s) => s.localAsset);
         const isMinimalScript =
@@ -188,6 +224,10 @@ export async function generateVideo(
         ensurePipelineWorkspace(workspace);
 
         const CONCURRENCY = 5;
+        // A provider that never answers must not stall the whole pipeline: a
+        // scene that cannot be resolved in time falls through to the bundled
+        // fallback instead of blocking the render forever (common offline).
+        const sceneTimeoutMs = Number(process.env.VISUAL_SCENE_TIMEOUT_MS || 60000);
         const activePromises: Promise<void>[] = [];
 
         const processScene = async (i: number) => {
@@ -310,8 +350,8 @@ export async function generateVideo(
         };
 
         for (let i = 0; i < parsed.scenes.length; i++) {
-            const p = processScene(i)
-                .catch((err: any) => {
+            const p = withTimeout(processScene(i), sceneTimeoutMs, `visual fetch for scene ${i + 1}`)
+                .catch(() => {
                     visuals[i] = null;
                 })
                 .then(() => {
@@ -324,7 +364,48 @@ export async function generateVideo(
         }
         await Promise.all(activePromises);
 
+        // Offline safety net: a scene that resolved to nothing still gets frames,
+        // because the bundled pack ships with the repo (no provider, no network).
+        const bundledFallbacks = bundledImages();
+        if (bundledFallbacks.length > 0) {
+            for (let i = 0; i < visuals.length; i += 1) {
+                if (visuals[i]) continue;
+                const asset = bundledFallbacks[i % bundledFallbacks.length];
+                const target = path.join(visualsDir, `fallback_${i + 1}${path.extname(asset.path)}`);
+                try {
+                    if (!fs.existsSync(target)) fs.copyFileSync(asset.path, target);
+                    visuals[i] = {
+                        type: 'image',
+                        url: `local://${path.basename(target)}`,
+                        width: 1920,
+                        height: 1080,
+                        localPath: toPublicRelativePath(target),
+                    };
+                } catch {
+                    /* keep null — the renderer will report the missing visual */
+                }
+            }
+        }
+
         const visualsFound = visuals.filter((v) => v !== null).length;
+        production.images = {
+            total: parsed.scenes.length,
+            succeeded: visualsFound,
+            failed: parsed.scenes.length - visualsFound,
+        };
+        finishStage(
+            production,
+            'images',
+            visualsFound > 0 ? 'completed' : 'failed',
+            {
+                message: `${visualsFound}/${parsed.scenes.length} scene visual(s) ready`,
+                error: visualsFound === 0 ? 'No scene visual could be produced or fetched.' : undefined,
+            },
+        );
+        finishStage(production, 'image_validation', visualsFound > 0 ? 'completed' : 'failed');
+        finishStage(production, 'prompts', 'completed');
+        finishStage(production, 'plan', 'completed');
+        persistProduction();
         const step3Time = Date.now() - step3Start;
 
         // Publish a partial manifest so the dashboard can preview visuals while
@@ -346,27 +427,44 @@ export async function generateVideo(
         const audioDir = workspace.audioDir;
 
         let audioFiles: Map<number, { path: string; duration: number; captionSegments?: AudioCaptionSegment[] }>;
+        let voiceStatus: VoiceStatus;
 
+        startStage(production, 'voice', 'Generating voiceover');
         if (personalAudio) {
             reportProgress('audio', 55, 'Processing personal audio recording');
             const personalAudioPath = resolveProjectPath('input', 'voiceover', personalAudio);
-
-            if (fs.existsSync(personalAudioPath)) {
-                const totalDuration = await getAudioDuration(personalAudioPath);
-                const durationPerScene = totalDuration / parsed.scenes.length;
-                const durations = parsed.scenes.map(() => durationPerScene);
-                audioFiles = await splitAudioFile(personalAudioPath, durations, audioDir);
-            } else {
-                throw new Error(`Personal audio file not found: ${personalAudio}`);
-            }
+            const totalDuration = await getAudioDuration(personalAudioPath);
+            const durationPerScene = totalDuration / parsed.scenes.length;
+            const durations = parsed.scenes.map(() => durationPerScene);
+            audioFiles = await splitAudioFile(personalAudioPath, durations, audioDir);
+            voiceStatus = 'completed';
+            finishStage(production, 'voice', 'completed', { message: 'Personal recording split across scenes.' });
         } else {
-            const voiceConfig = {
-                ...DEFAULT_VOICE_CONFIG,
-                voice: voice || DEFAULT_VOICE_CONFIG.voice,
-                language,
-            };
-            audioFiles = await generateVoiceovers(parsed.scenes, audioDir, voiceConfig);
+            // Voice is an independent stage: an unavailable engine or a failing
+            // provider yields status + silence, never a failed job.
+            const voiceResult = await runVoiceStage({
+                scenes: parsed.scenes,
+                audioDir,
+                config: { ...DEFAULT_VOICE_CONFIG, voice: voice || DEFAULT_VOICE_CONFIG.voice, language },
+            });
+            audioFiles = voiceResult.audioFiles;
+            voiceStatus = voiceResult.status;
+            finishStage(
+                production,
+                'voice',
+                voiceStatus === 'completed' || voiceStatus === 'partial'
+                    ? 'completed'
+                    : voiceStatus === 'skipped'
+                      ? 'skipped'
+                      : voiceStatus,
+                { message: voiceResult.detail, error: voiceResult.error },
+            );
+            if (voiceStatus !== 'completed') {
+                reportProgress('audio', 55, `Voiceover ${voiceStatus} — continuing without narration`);
+            }
         }
+        production.voiceStatus = voiceStatus;
+        persistProduction();
 
         // Background Music & Auto-Ducking
         let resolvedMusicPath: string | undefined = undefined;
@@ -449,6 +547,7 @@ export async function generateVideo(
             backgroundMusic: resolvedMusicPath,
             musicVolume: typeof musicVolume === 'number' ? musicVolume : undefined,
             assetNamespace: workspace.publicNamespace,
+            voiceStatus,
         };
 
         if (!fs.existsSync(outputDir)) {
@@ -458,6 +557,14 @@ export async function generateVideo(
         const dataPath = path.join(outputDir, 'scene-data.json');
         const jsonData = JSON.stringify(sceneData, null, 2);
         fs.writeFileSync(dataPath, jsonData);
+        finishStage(production, 'scenes', 'completed', {
+            message: `${scenesWithAudio.length} scene(s), ${totalActualDuration.toFixed(1)}s total`,
+        });
+        finishStage(production, 'sync', 'completed');
+        finishStage(production, 'sfx', 'skipped', {
+            message: 'Sound effects are applied by the renderer when configured.',
+        });
+        persistProduction();
 
         const step5Time = Date.now() - step5Start;
 
@@ -505,6 +612,7 @@ export async function generateVideo(
         return {
             success: true,
             outputPath: dataPath,
+            voiceStatus,
             metadata: {
                 scenes: parsed.scenes.length,
                 duration: parsed.totalDuration,
@@ -514,6 +622,9 @@ export async function generateVideo(
     } catch (error: any) {
         const totalTime = Date.now() - totalStartTime;
         console.error(`Video generation failed after ${totalTime}ms: ${error.message}`);
+        const failedStage = PRODUCTION_STAGE_ORDER.find((id) => production.stages[id].state === 'running');
+        if (failedStage) finishStage(production, failedStage, 'failed', { error: error.message });
+        persistProduction();
         onProgress?.('error', 0, error.message);
         return {
             success: false,

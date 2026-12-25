@@ -26,6 +26,16 @@ export type GalleryAsset = {
 };
 const MAX_DIRECTORY_ITEMS = 500;
 
+/**
+ * Absolute in a way `path.isAbsolute` misses on POSIX: Windows drive-letter
+ * (`C:\x`, `C:/x`) and UNC (`\\server\share`) paths. Without this, a request
+ * for `C:\Windows\system.ini` is treated as a harmless relative filename on
+ * Linux and only fails later as a confusing 404.
+ */
+function isForeignAbsolutePath(rawPath: string): boolean {
+    return path.isAbsolute(rawPath) || /^[a-zA-Z]:[\\/]/.test(rawPath) || /^[\\/]{2}/.test(rawPath);
+}
+
 function assertPathWithinProject(filePath: string): void {
     const resolved = path.resolve(filePath);
     // Require a path-separator boundary so a sibling directory whose name is a
@@ -245,7 +255,7 @@ export class LocalFilesystem {
         // absolute rawPath would bypass resolvePublicFilePath's normalization
         // and could reach files outside public/ (with the guard above as the
         // only backstop). Relative paths are resolved through the public root.
-        if (!rawPath || path.isAbsolute(rawPath)) {
+        if (!rawPath || isForeignAbsolutePath(rawPath)) {
             throw new BadRequestError('Only relative public paths are viewable.');
         }
         const filePath = resolvePublicFilePath(rawPath);

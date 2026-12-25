@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PipelineAppService } from './pipeline-app.service';
+import { settingsService } from '../services/settings.service';
 
 test('PipelineAppService.createJob normalizes defaults and delegates to shared job execution', async () => {
     let captured: any;
@@ -42,7 +43,8 @@ test('PipelineAppService.createJob normalizes defaults and delegates to shared j
     assert.ok(result.jobId.startsWith('job_'));
     assert.ok(result.publicId.toLowerCase().startsWith('demo_video_'));
     assert.equal(captured.title, 'Demo Video');
-    assert.equal(captured.options.language, 'english');
+    // No language was requested, so the studio default (Arabic) applies.
+    assert.equal(captured.options.language, settingsService.effective().settings.audio.language);
     assert.equal(captured.options.showText, true);
     assert.equal(captured.options.projectId, 'project_demo');
     assert.equal(captured.options.templateId, 'template_demo');
