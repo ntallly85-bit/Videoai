@@ -3,7 +3,19 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { verifyRenderedVideo } from './video-verifier';
+import { EventEmitter } from 'node:events';
+import { defaultVideoProbeRunner, verifyRenderedVideo, __setVideoVerifierSpawnForTests } from './video-verifier';
+
+function fakeProbeChild() {
+    const child: any = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdout.setEncoding = () => undefined;
+    child.stderr.setEncoding = () => undefined;
+    child.kills = [] as string[];
+    child.kill = (signal: string) => { child.kills.push(signal); return true; };
+    return child;
+}
 
 test('verifyRenderedVideo validates a silent video without requiring an audio stream', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'video-verify-'));
@@ -35,5 +47,45 @@ test('verifyRenderedVideo rejects invalid files and probe metadata', async () =>
         await assert.rejects(verifyRenderedVideo(path.join(dir, 'missing.mp4')), /does not exist/i);
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('FFprobe timeout waits for the subprocess close event before rejecting', async () => {
+    const child = fakeProbeChild();
+    const previousTimeout = process.env.AGENTIC_FFPROBE_TIMEOUT_MS;
+    process.env.AGENTIC_FFPROBE_TIMEOUT_MS = '1000';
+    __setVideoVerifierSpawnForTests((() => child) as any);
+    try {
+        let completed = false;
+        const probe = defaultVideoProbeRunner('fixture.mp4').finally(() => { completed = true; });
+        await new Promise((resolve) => setTimeout(resolve, 1050));
+        assert.deepEqual(child.kills, ['SIGTERM']);
+        assert.equal(completed, false, 'timeout must not pretend the subprocess has exited');
+        child.emit('close', null);
+        await assert.rejects(probe, /timed out/i);
+        assert.equal(completed, true);
+    } finally {
+        __setVideoVerifierSpawnForTests();
+        if (previousTimeout === undefined) delete process.env.AGENTIC_FFPROBE_TIMEOUT_MS;
+        else process.env.AGENTIC_FFPROBE_TIMEOUT_MS = previousTimeout;
+    }
+});
+
+test('FFprobe abort waits for the subprocess close event before rejecting', async () => {
+    const child = fakeProbeChild();
+    const controller = new AbortController();
+    __setVideoVerifierSpawnForTests((() => child) as any);
+    try {
+        let completed = false;
+        const probe = defaultVideoProbeRunner('fixture.mp4', controller.signal).finally(() => { completed = true; });
+        controller.abort();
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.deepEqual(child.kills, ['SIGTERM']);
+        assert.equal(completed, false);
+        child.emit('close', null);
+        await assert.rejects(probe, /aborted/i);
+        assert.equal(completed, true);
+    } finally {
+        __setVideoVerifierSpawnForTests();
     }
 });

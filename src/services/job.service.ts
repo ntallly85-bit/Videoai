@@ -11,7 +11,8 @@ import { DEFAULT_FALLBACK_VIDEO, MAX_CONCURRENT_JOBS } from '../constants/config
 import { ConflictError, NotFoundError } from '../lib/errors';
 import { appLogger } from '../lib/logger';
 import { JOB_CANCELLATION_MESSAGE, isJobCancellationError } from '../lib/job-cancellation';
-import { verifyRenderedVideo } from '../lib/video-verifier';
+import { defaultVideoProbeRunner, verifyRenderedVideo } from '../lib/video-verifier';
+import { runAbortableStage } from '../lib/with-deadline';
 
 const schedulerLogger = appLogger.child({ component: 'job-service' });
 const MAX_JOB_RETRIES = 3;
@@ -309,7 +310,14 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
         if (!finalVideo) throw new Error('Render finished without a final MP4 file.');
 
         const outputPath = path.join(outputDir, finalVideo);
-        const videoMetadata = await verifyRenderedVideo(outputPath);
+        jobStore.set(jobId, { stage: 'verification', message: 'Validating final MP4 with FFprobe.' });
+        const videoMetadata = await runAbortableStage({
+            jobId,
+            stage: 'final-mp4-verification',
+            timeoutMs: Math.max(1000, Number(process.env.AGENTIC_FFPROBE_TIMEOUT_MS || 15000)),
+            shouldCancel: () => isCancelRequested(jobId),
+            operation: (signal) => verifyRenderedVideo(outputPath, defaultVideoProbeRunner, signal),
+        });
         jobStore.set(jobId, {
             status: 'completed',
             phase: 'completed',
@@ -322,7 +330,7 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
             endTime: Date.now(),
         });
     } catch (error) {
-        if (isJobCancellationError(error) || (error instanceof Error && error.message === JOB_CANCELLATION_MESSAGE)) {
+        if (isJobCancellationError(error) || (error instanceof Error && error.message === JOB_CANCELLATION_MESSAGE) || isCancelRequested(jobId)) {
             markJobCancelled(jobId, 'Job cancelled before render verification.', 'render');
             return;
         }

@@ -3,6 +3,11 @@ import { spawn } from 'node:child_process';
 // @ts-expect-error - ffprobe-static has no type declarations
 import ffprobePath from 'ffprobe-static';
 
+let spawnProbe: typeof spawn = spawn;
+export function __setVideoVerifierSpawnForTests(value?: typeof spawn): void {
+    spawnProbe = value ?? spawn;
+}
+
 export interface VerifiedVideoMetadata {
     durationSeconds: number;
     width: number;
@@ -11,7 +16,7 @@ export interface VerifiedVideoMetadata {
     videoCodec: string | null;
 }
 
-export type VideoProbeRunner = (filePath: string) => Promise<string>;
+export type VideoProbeRunner = (filePath: string, signal?: AbortSignal) => Promise<string>;
 
 function resolveFfprobeBinary(): string {
     const configured = process.env.FFPROBE_BIN?.trim();
@@ -20,10 +25,14 @@ function resolveFfprobeBinary(): string {
     return (ffprobePath as { path?: string } | null)?.path || 'ffprobe';
 }
 
-export const defaultVideoProbeRunner: VideoProbeRunner = (filePath) =>
+export const defaultVideoProbeRunner: VideoProbeRunner = (filePath, signal) =>
     new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(signal.reason ?? new Error('FFprobe aborted.'));
+            return;
+        }
         const timeoutMs = Math.max(1000, Number.parseInt(process.env.AGENTIC_FFPROBE_TIMEOUT_MS || '15000', 10) || 15000);
-        const child = spawn(
+        const child = spawnProbe(
             resolveFfprobeBinary(),
             ['-v', 'error', '-show_entries', 'format=duration,format_name:stream=codec_type,codec_name,width,height,duration', '-of', 'json', filePath],
             { stdio: ['ignore', 'pipe', 'pipe'] },
@@ -31,33 +40,54 @@ export const defaultVideoProbeRunner: VideoProbeRunner = (filePath) =>
         let stdout = '';
         let stderr = '';
         let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            child.kill('SIGKILL');
-            reject(new Error('FFprobe timed out while validating the rendered video.'));
-        }, timeoutMs);
+        let stopReason: Error | undefined;
+        let killTimer: NodeJS.Timeout | undefined;
+        const cleanup = () => {
+            clearTimeout(timer);
+            if (killTimer) clearTimeout(killTimer);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        const stop = (reason: Error) => {
+            if (stopReason || settled) return;
+            stopReason = reason;
+            try {
+                child.kill('SIGTERM');
+                killTimer = setTimeout(() => {
+                    try { child.kill('SIGKILL'); } catch { /* process may have exited */ }
+                }, 1000);
+                killTimer.unref?.();
+            } catch { /* close event remains the completion boundary */ }
+        };
+        const onAbort = () => stop(signal?.reason instanceof Error ? signal.reason : new Error('FFprobe aborted.'));
+        const timer = setTimeout(() => stop(new Error('FFprobe timed out while validating the rendered video.')), timeoutMs);
+        timer.unref?.();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        if (signal?.aborted) onAbort();
 
         child.stdout.setEncoding('utf8');
         child.stderr.setEncoding('utf8');
         child.stdout.on('data', (chunk: string) => {
             stdout += chunk;
-            if (stdout.length > 1024 * 1024) child.kill('SIGKILL');
+            if (stdout.length > 1024 * 1024) stop(new Error('FFprobe output exceeded the validation limit.'));
         });
         child.stderr.on('data', (chunk: string) => {
             stderr += chunk;
-            if (stderr.length > 64 * 1024) child.kill('SIGKILL');
+            if (stderr.length > 64 * 1024) stop(new Error('FFprobe diagnostics exceeded the validation limit.'));
         });
         child.on('error', (error) => {
             if (settled) return;
             settled = true;
-            clearTimeout(timer);
-            reject(error);
+            cleanup();
+            reject(stopReason ?? error);
         });
         child.on('close', (code) => {
             if (settled) return;
             settled = true;
-            clearTimeout(timer);
+            cleanup();
+            if (stopReason) {
+                reject(stopReason);
+                return;
+            }
             if (code !== 0) {
                 reject(new Error(stderr.trim() || `FFprobe exited with status ${code}.`));
                 return;
@@ -69,7 +99,9 @@ export const defaultVideoProbeRunner: VideoProbeRunner = (filePath) =>
 export async function verifyRenderedVideo(
     filePath: string,
     runFfprobe: VideoProbeRunner = defaultVideoProbeRunner,
+    signal?: AbortSignal,
 ): Promise<VerifiedVideoMetadata> {
+    if (signal?.aborted) throw signal.reason ?? new Error('Video verification aborted.');
     if (!fs.existsSync(filePath)) throw new Error('Rendered video file does not exist.');
     const stat = fs.statSync(filePath);
     if (!stat.isFile() || stat.size <= 0) throw new Error('Rendered video file is empty or unreadable.');
@@ -85,7 +117,7 @@ export async function verifyRenderedVideo(
         }>;
     };
     try {
-        probe = JSON.parse(await runFfprobe(filePath));
+        probe = JSON.parse(await runFfprobe(filePath, signal));
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`FFprobe could not validate the rendered video: ${message}`);
