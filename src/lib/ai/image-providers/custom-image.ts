@@ -11,6 +11,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { genericAdapterFor, type GenericImageAdapterSpec } from './generic-http.js';
+import { PROTOCOL_IMAGE_HANDLERS } from './protocol-images.js';
 
 export type ImageGenContext = {
     kind: string;
@@ -277,9 +278,14 @@ const HANDLERS: Record<string, CustomImageHandler> = {
     ideogram: ideogram,
     leonardo: leonardo,
     replicate: replicate,
+    // Non-OpenAI protocols that the catalog advertises as image-capable.
+    ...PROTOCOL_IMAGE_HANDLERS,
 };
 
-const REFERENCE_CAPABLE = new Set(['stability', 'bfl', 'flux', 'flux-pro', 'kontext', 'black-forest-labs', 'fal', 'replicate']);
+const REFERENCE_CAPABLE = new Set([
+    'stability', 'bfl', 'flux', 'flux-pro', 'kontext', 'black-forest-labs', 'fal', 'replicate',
+    'gemini', 'google',
+]);
 
 export function customImageHandler(kind: string): CustomImageHandler | undefined {
     return HANDLERS[kind.trim().toLowerCase()];
