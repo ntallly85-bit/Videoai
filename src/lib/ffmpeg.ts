@@ -57,6 +57,8 @@ export interface RunFfmpegOptions {
     captureStdout?: boolean;
     /** Extra env for the child (merged over process.env). */
     env?: NodeJS.ProcessEnv;
+    /** Abort the invocation; rejection waits until the child has closed. */
+    signal?: AbortSignal;
 }
 
 export class FfmpegError extends Error {
@@ -76,13 +78,19 @@ export class FfmpegError extends Error {
  * FfmpegError on non-zero exit or spawn failure — callers decide whether
  * a non-zero exit is fatal (most should surface it, not swallow it).
  */
+// Kept injectable so lifecycle behavior can be tested without running FFmpeg.
+let spawnForRun: typeof spawn = spawn;
+export function __setFfmpegSpawnForTests(value?: typeof spawn): void {
+    spawnForRun = value ?? spawn;
+}
+
 export function runFfmpeg(args: string[], opts: RunFfmpegOptions = {}): Promise<{ code: number; stdout: Buffer }> {
     const bin = ffmpegPath();
     const timeoutMs = opts.timeoutMs ?? Number(process.env.AGENTIC_FFMPEG_TIMEOUT_MS || 30000);
     return new Promise((resolve, reject) => {
         let child: ReturnType<typeof spawn>;
         try {
-            child = spawn(bin, args, {
+            child = spawnForRun(bin, args, {
                 stdio: opts.captureStdout ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'],
                 env: opts.env ?? process.env,
             } as any);
@@ -94,26 +102,47 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions = {}): Promise<
         if (opts.captureStdout) child.stdout?.on('data', (d: Buffer) => chunks.push(d));
         let stderr = '';
         child.stderr?.on('data', (d: Buffer) => (stderr += d.toString('utf8')));
-        const timer = setTimeout(() => {
-            try {
-                child.kill('SIGKILL');
-            } catch {
-                /* ignore */
+        let settled = false;
+        let terminationError: FfmpegError | undefined;
+        let spawnError: Error | undefined;
+        let graceTimer: ReturnType<typeof setTimeout> | undefined;
+        const timer = setTimeout(() => terminate(new FfmpegError(`timed out after ${timeoutMs}ms`, args, null)), timeoutMs);
+        const cleanup = () => {
+            clearTimeout(timer);
+            if (graceTimer) clearTimeout(graceTimer);
+            opts.signal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => terminate(new FfmpegError('aborted', args, null));
+        const terminate = (error: FfmpegError) => {
+            if (terminationError || settled) return;
+            terminationError = error;
+            if (process.platform === 'win32' && child.pid) {
+                try {
+                    const killer = spawnForRun('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+                    killer.on('error', () => { try { child.kill('SIGTERM'); } catch { /* ignore */ } });
+                } catch { try { child.kill('SIGTERM'); } catch { /* ignore */ } }
+                // taskkill is best effort; still use a bounded fallback and wait for child close.
+                graceTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 1000);
+            } else {
+                try { child.kill('SIGTERM'); } catch { /* ignore */ }
+                graceTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 1000);
             }
-            reject(new FfmpegError(`timed out after ${timeoutMs}ms`, args, null));
-        }, timeoutMs);
-        child.on('error', (err) => {
-            clearTimeout(timer);
-            reject(new FfmpegError(`spawn error: ${err.message}`, args, null));
-        });
+        };
+        child.on('error', (err) => { spawnError = err; });
         child.on('close', (code) => {
-            clearTimeout(timer);
-            if (code === 0) {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (terminationError) reject(terminationError);
+            else if (spawnError) reject(new FfmpegError(`spawn error: ${spawnError.message}`, args, null));
+            else if (code === 0) {
                 resolve({ code: 0, stdout: Buffer.concat(chunks) });
             } else {
                 reject(new FfmpegError(`exit ${code}: ${stderr.slice(0, 400)}`, args, code));
             }
         });
+        if (opts.signal?.aborted) onAbort();
+        else opts.signal?.addEventListener('abort', onAbort, { once: true });
     });
 }
 

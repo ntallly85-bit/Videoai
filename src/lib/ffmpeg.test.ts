@@ -3,9 +3,63 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { ffmpegPath, ffmpegCanRun, runFfmpegSync, FfmpegError } from './ffmpeg.js';
+import { EventEmitter } from 'node:events';
+import { ffmpegPath, ffmpegCanRun, runFfmpegSync, FfmpegError, runFfmpeg, __setFfmpegSpawnForTests } from './ffmpeg.js';
+
+function fakeChild() {
+    const child: any = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.pid = 12345;
+    child.kills = [] as string[];
+    child.kill = (signal: string) => { child.kills.push(signal); return true; };
+    return child;
+}
 
 describe('ffmpeg runner', () => {
+    test('injected child success resolves on close and captures stdout', async () => {
+        const child = fakeChild();
+        __setFfmpegSpawnForTests((() => child) as any);
+        try {
+            const resultPromise = runFfmpeg(['synthetic'], { timeoutMs: 1000, captureStdout: true });
+            child.stdout.emit('data', Buffer.from('ok'));
+            child.emit('close', 0);
+            assert.deepEqual(await resultPromise, { code: 0, stdout: Buffer.from('ok') });
+        } finally { __setFfmpegSpawnForTests(); }
+    });
+
+    test('timeout requests termination but does not reject before child close', async () => {
+        const child = fakeChild();
+        __setFfmpegSpawnForTests((() => child) as any);
+        try {
+            let completed = false;
+            const promise = runFfmpeg(['synthetic'], { timeoutMs: 10 }).finally(() => { completed = true; });
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            assert.deepEqual(child.kills, ['SIGTERM']);
+            assert.equal(completed, false);
+            child.emit('close', null);
+            await assert.rejects(promise, (err: unknown) => err instanceof FfmpegError && err.message.includes('timed out'));
+            assert.equal(completed, true);
+        } finally { __setFfmpegSpawnForTests(); }
+    });
+
+    test('abort requests termination and waits for child close before rejecting', async () => {
+        const child = fakeChild();
+        const controller = new AbortController();
+        __setFfmpegSpawnForTests((() => child) as any);
+        try {
+            let completed = false;
+            const promise = runFfmpeg(['synthetic'], { timeoutMs: 1000, signal: controller.signal }).finally(() => { completed = true; });
+            controller.abort();
+            await new Promise((resolve) => setImmediate(resolve));
+            assert.deepEqual(child.kills, ['SIGTERM']);
+            assert.equal(completed, false);
+            child.emit('close', null);
+            await assert.rejects(promise, (err: unknown) => err instanceof FfmpegError && err.message === 'aborted');
+            assert.equal(completed, true);
+        } finally { __setFfmpegSpawnForTests(); }
+    });
+
     test('ffmpegPath resolves the bundled binary', () => {
         const p = ffmpegPath();
         assert.ok(p && p.length > 0);
