@@ -72,7 +72,7 @@ node scripts/release-smoke-check.cjs
 node scripts/release-smoke-check.cjs --artifact-only
 
 # Point at a built Docker image
-AVG_HEALTH_URL=http://localhost:3001 node scripts/release-smoke-check.cjs --artifact-only
+AVG_HEALTH_URL=http://localhost:3003 node scripts/release-smoke-check.cjs --artifact-only
 ```
 
 Exit code `0` = gate passed; non-zero = **block the release**.

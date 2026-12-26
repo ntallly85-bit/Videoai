@@ -118,7 +118,7 @@ npm run generate
 
 That's it. The CLI reads `input/scripts/input-scripts.json` (a sample job is pre-included) and renders an MP4 with AI voiceover + stock visuals + burned-in captions. With the bundled sample, find it at `output/pre7_productivity_tip/One Simple Trick To Beat Procrastination.mp4`.
 
-Prefer a GUI? Run `npm run dev` and open **http://localhost:3001** — paste a script, click **Generate Video**.
+Prefer a GUI? Run `npm run dev` and open **http://localhost:3003** — paste a script, click **Generate Video**.
 
 <div align="center">
   <img src="assets/demo/demo.gif" alt="Real pipeline output — landscape render playing" width="640" style="border-radius: 12px; box-shadow: 0 4px 24px rgba(0,0,0,0.25);">
@@ -144,7 +144,7 @@ Or the PowerShell version:
 .\Start-Automated-Video-Generator.ps1
 ```
 
-The launcher auto-installs Node.js and Python (via `winget`), creates `.env`, installs dependencies, and opens the portal at `http://localhost:3001`.
+The launcher auto-installs Node.js and Python (via `winget`), creates `.env`, installs dependencies, and opens the portal at `http://localhost:3003`.
 
 ### 🛠️ Manual Setup
 
@@ -177,14 +177,14 @@ cp .env.example .env
 npm run dev
 ```
 
-Open **http://localhost:3001/** — paste a script, click generate, and watch it render.
+Open **http://localhost:3003/** — paste a script, click generate, and watch it render.
 
 ### 🐳 Docker
 
 Pre-built image (built + scanned by CI, pushed to GHCR):
 
 ```bash
-docker run -p 3001:3001 \
+docker run -p 3003:3003 \
   -v "$(pwd)/input:/app/input" \
   -v "$(pwd)/output:/app/output" \
   ghcr.io/itspremkumar/automated-video-generator
@@ -207,7 +207,7 @@ No external services are required for the default pipeline.
 
 | Var | Default | Purpose |
 |-----|---------|---------|
-| `PORT` | `3001` | Web portal / API port |
+| `PORT` | `3003` | Web portal / API port (configurable) |
 | `PEXELS_API_KEY` | _(none)_ | Free stock video. Without it, falls back to Openverse / Wikimedia / Internet Archive. |
 | `YOUTUBE_API_KEY` | _(none)_ | YouTube metadata enrichment (optional). |
 | `OPENVERSE_ENABLED` | `true` | Use Openverse CC media when no API key is set. |
@@ -333,7 +333,7 @@ A `publish-manifest.json` is written next to each posted MP4 with the platform U
 
 ```bash
 npm run dev
-# Open http://localhost:3001
+# Open http://localhost:3003
 ```
 
 The portal lets you paste scripts, configure voice/language/orientation, track rendering progress live, and watch/download the result — all from your browser.

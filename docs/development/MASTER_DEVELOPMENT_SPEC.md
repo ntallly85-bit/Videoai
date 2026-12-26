@@ -29,7 +29,7 @@ supported platforms.
 
 ## 4. Current state
 
-- Server boots and serves the portal UI on `http://localhost:3001`.
+- Server boots and serves the portal UI on `http://localhost:3003` by default (`PORT` is configurable).
 - `ffmpeg 8.1.2` and `ffprobe 8.1.2` (system binaries) are wired in.
 - edge-tts runtime is detected.
 - Remotion is disabled by shim on Termux; will resume on non-Android.

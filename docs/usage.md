@@ -87,7 +87,7 @@ Access CC-licensed videos from **Wikimedia Commons** and **Internet Archive** wi
 curl "http://localhost:3003/api/free-video/search?keyword=nature&source=all&count=5"
 
 # Download
-curl -X POST http://localhost:3001/api/free-video/download \
+curl -X POST http://localhost:3003/api/free-video/download \
   -H "Content-Type: application/json" \
   -d '{"url":"https://...", "title":"nature-clip"}'
 ```

@@ -136,4 +136,4 @@ examples/
 - **Check your .env** before running — at minimum, `PEXELS_API_KEY` should be set
 - **No API key?** Set `OPENVERSE_ENABLED=true` in your `.env` — Openverse works without any key
 - **Monitor output** in the `output/<job-id>/` directory
-- **Watch the portal** at `http://localhost:3001/` for live progress
+- **Watch the portal** at `http://localhost:3003/` for live progress

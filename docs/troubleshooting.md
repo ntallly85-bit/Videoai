@@ -45,8 +45,8 @@ Try `python` instead of `py`, or install Python from [python.org](https://python
 
 ### Portal doesn't open
 - Check the terminal for errors
-- Ensure port 3001 is not in use
-- Try `http://localhost:3001/api/health` to verify the server is running
+- The default port is 3003; if it is occupied, set `PORT` in `.env` to another free port rather than stopping the process that owns it
+- Try `http://localhost:3003/api/health` to verify the server is running
 
 ### TypeScript type errors
 - Run `npx tsc --noEmit` for detailed error output

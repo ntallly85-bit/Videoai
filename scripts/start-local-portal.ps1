@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
-$port = if ($env:PORT) { $env:PORT } else { '3001' }
+$port = if ($env:PORT) { $env:PORT } else { '3003' }
 $baseUrl = "http://localhost:$port"
 $healthUrl = "$baseUrl/health"
 

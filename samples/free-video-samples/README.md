@@ -20,8 +20,8 @@ npx tsx src/cli.ts
 
 # 2. Or test the search API directly
 #    (requires dev server running: npx tsx src/server.ts)
-curl "http://localhost:3001/api/free-video/search?keyword=space&source=all&count=3"
-curl "http://localhost:3001/api/free-video/search?keyword=cat&source=wikimedia&count=3"
+curl "http://localhost:3003/api/free-video/search?keyword=space&source=all&count=3"
+curl "http://localhost:3003/api/free-video/search?keyword=cat&source=wikimedia&count=3"
 
 # 3. Or test via the MCP tools
 npx tsx src/mcp-server.ts
