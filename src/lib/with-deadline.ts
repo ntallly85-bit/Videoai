@@ -1,3 +1,28 @@
+import { sanitizeError } from '../agentic/services/error-sanitize.js';
+
+/**
+ * Build a SAFE, loggable description of a failed operation: the original error
+ * name + message (secret-redacted), plus the provider and operation the error
+ * was tagged with. Never includes raw API keys or credentials.
+ */
+export function describeStageFailure(error: unknown): {
+    errorName: string;
+    errorMessage: string;
+    provider?: string;
+    operation?: string;
+} {
+    const tagged = error as { name?: unknown; provider?: unknown; operation?: unknown } | undefined;
+    const errorName = typeof tagged?.name === 'string' && tagged.name ? tagged.name : typeof error;
+    const errorMessage = sanitizeError(error).replace(/\s+/g, ' ').trim().slice(0, 500);
+    const failure: { errorName: string; errorMessage: string; provider?: string; operation?: string } = {
+        errorName,
+        errorMessage,
+    };
+    if (typeof tagged?.provider === 'string' && tagged.provider) failure.provider = tagged.provider;
+    if (typeof tagged?.operation === 'string' && tagged.operation) failure.operation = tagged.operation;
+    return failure;
+}
+
 export async function withDeadline<T>(
     operation: () => Promise<T>,
     deadlineAt: number,
@@ -43,7 +68,7 @@ export async function runAbortableStage<T>({
     const controller = new AbortController();
     const startedAt = Date.now();
     const log = (event: 'start' | 'end' | 'error', fields: Record<string, unknown> = {}) => {
-        // Only identifiers, timing, and fixed reason labels are logged; error messages may contain secrets.
+        // Identifiers, timing, reason labels and a SECRET-REDACTED error summary are logged.
         console.info('[runAbortableStage]', {
             jobId,
             stage,
@@ -108,7 +133,7 @@ export async function runAbortableStage<T>({
             throw new Error(`Stage ${stage} aborted (${abortReason}).`);
         }
         if (!outcome.ok) {
-            log('error', { reason: 'operation-error' });
+            log('error', { reason: 'operation-error', ...describeStageFailure(outcome.error) });
             throw outcome.error;
         }
         log('end');

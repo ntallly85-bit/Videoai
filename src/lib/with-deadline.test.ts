@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runAbortableStage, withDeadline } from './with-deadline';
+import { describeStageFailure, runAbortableStage, withDeadline } from './with-deadline';
 
 test('withDeadline resolves when the operation finishes before the deadline', async () => {
     const result = await withDeadline(async () => 'done', Date.now() + 1000, 'test stage');
@@ -57,6 +57,60 @@ test('runAbortableStage aborts on timeout and waits for the original operation f
         },
     }), /timeout/);
     assert.equal(finalized, true);
+});
+
+test('describeStageFailure redacts secrets and keeps provider/operation context', () => {
+    const error = new Error(
+        'request failed: Bearer goodlookingtoken123 xi-api-key: abcdef123456 api_key=supersecret99 sk-proj-abcdefghij',
+    ) as Error & { provider?: string; operation?: string };
+    error.provider = 'ElevenLabs';
+    error.operation = 'text-to-speech';
+
+    const failure = describeStageFailure(error);
+    assert.equal(failure.provider, 'ElevenLabs');
+    assert.equal(failure.operation, 'text-to-speech');
+    for (const secret of ['goodlookingtoken123', 'abcdef123456', 'supersecret99', 'sk-proj-abcdefghij']) {
+        assert.ok(!failure.errorMessage.includes(secret), `message must not leak ${secret}`);
+    }
+});
+
+test('runAbortableStage logs a secret-redacted operation-error cause with provider and operation', async () => {
+    const originalInfo = console.info;
+    const entries: unknown[][] = [];
+    console.info = (...args: unknown[]) => {
+        entries.push(args);
+    };
+    try {
+        const error = new Error('provider boom while Bearer secret-token-xyz') as Error & {
+            provider?: string;
+            operation?: string;
+        };
+        error.provider = 'Saved Provider';
+        error.operation = 'image-generation';
+        await assert.rejects(
+            runAbortableStage({
+                jobId: 'job-op-error',
+                stage: 'scene-image-generation-1',
+                timeoutMs: 1000,
+                shouldCancel: () => false,
+                operation: async () => {
+                    throw error;
+                },
+            }),
+            /provider boom/,
+        );
+        const errorEntry = entries
+            .map((entry) => entry[1] as Record<string, unknown>)
+            .find((fields) => fields && fields.event === 'error');
+        assert.ok(errorEntry, 'an error log entry must be emitted');
+        assert.equal(errorEntry?.reason, 'operation-error');
+        assert.equal(errorEntry?.provider, 'Saved Provider');
+        assert.equal(errorEntry?.operation, 'image-generation');
+        assert.match(String(errorEntry?.errorMessage), /provider boom/);
+        assert.ok(!JSON.stringify(errorEntry).includes('secret-token-xyz'), 'log must not leak the bearer token');
+    } finally {
+        console.info = originalInfo;
+    }
 });
 
 test('runAbortableStage supports manual cancellation and waits for operation cleanup', async () => {
