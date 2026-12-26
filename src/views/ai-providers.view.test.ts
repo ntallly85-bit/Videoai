@@ -30,6 +30,18 @@ test('AI providers page exposes identity and adapter inputs', () => {
     assert.match(html, /IMAGE_ADAPTERS_JSON/);
 });
 
+test('AI providers page renders the unified image providers section with free discovery', () => {
+    const html = aiProvidersPage({} as Request, 'test-nonce');
+    assert.match(html, /id="image-providers"/);
+    assert.match(html, /مزوّدات الصور الموحّدة/);
+    assert.match(html, /id="img-discover-provider"/);
+    assert.match(html, /id="img-discover-btn"/);
+    assert.match(html, /\/image-discovery/);
+    // Never render a raw key or encrypted credential blob.
+    assert.doesNotMatch(html, /"apiKey"\s*:/);
+    assert.doesNotMatch(html, /encryptedValue/);
+});
+
 test('AI providers page exposes the full searchable provider catalog', () => {
     const html = aiProvidersPage({} as Request, 'test-nonce');
     assert.ok(PROVIDER_PRESETS.length >= 70, `expected at least 70 presets, got ${PROVIDER_PRESETS.length}`);
