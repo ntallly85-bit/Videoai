@@ -11,8 +11,10 @@ import { DEFAULT_FALLBACK_VIDEO, MAX_CONCURRENT_JOBS } from '../constants/config
 import { ConflictError, NotFoundError } from '../lib/errors';
 import { appLogger } from '../lib/logger';
 import { JOB_CANCELLATION_MESSAGE, isJobCancellationError } from '../lib/job-cancellation';
+import { verifyRenderedVideo } from '../lib/video-verifier';
 
 const schedulerLogger = appLogger.child({ component: 'job-service' });
+const MAX_JOB_RETRIES = 3;
 
 type QueuePhase = 'generate' | 'render';
 type RetryMode = 'generate' | 'review' | 'render';
@@ -292,42 +294,40 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
         message: 'Rendering final MP4.',
     });
 
-    const opts = getStoredRequest(jobId).options ?? {};
-    await renderJobVideo({
-        outputDir,
-        options: opts,
-        shouldCancel: () => isCancelRequested(jobId),
-        exportCaptions: opts.exportCaptions,
-        captionCueMode: opts.captionMode === 'word' ? 'word' : 'sentence',
-    });
+    try {
+        const opts = getStoredRequest(jobId).options ?? {};
+        await renderJobVideo({
+            outputDir,
+            options: opts,
+            shouldCancel: () => isCancelRequested(jobId),
+            exportCaptions: opts.exportCaptions,
+            captionCueMode: opts.captionMode === 'word' ? 'word' : 'sentence',
+        });
 
-    assertNotCancelled(jobId);
-    const finalVideo = findVideoFile(outputDir);
-    if (!finalVideo) {
+        assertNotCancelled(jobId);
+        const finalVideo = findVideoFile(outputDir);
+        if (!finalVideo) throw new Error('Render finished without a final MP4 file.');
+
+        const outputPath = path.join(outputDir, finalVideo);
+        const videoMetadata = await verifyRenderedVideo(outputPath);
         jobStore.set(jobId, {
-            status: 'failed',
-            phase: 'render',
-            stage: 'verification',
+            status: 'completed',
+            phase: 'completed',
+            stage: 'completed',
             progress: 100,
-            message: 'Render finished without a final MP4.',
-            error: 'No final video file found.',
-            errorDetails: `The Remotion process completed but output directory ${outputDir} is missing the MP4 file.`,
+            message: 'Video verified and ready for playback and download.',
+            outputPath,
+            videoMetadata,
             cancelRequested: false,
             endTime: Date.now(),
         });
-        return;
+    } catch (error) {
+        if (isJobCancellationError(error) || (error instanceof Error && error.message === JOB_CANCELLATION_MESSAGE)) {
+            markJobCancelled(jobId, 'Job cancelled before render verification.', 'render');
+            return;
+        }
+        markJobFailed(jobId, 'Final render failed or produced an invalid MP4.', error, 'render');
     }
-
-    jobStore.set(jobId, {
-        status: 'completed',
-        phase: 'completed',
-        stage: 'completed',
-        progress: 100,
-        message: 'Video ready for playback and download.',
-        outputPath: path.join(outputDir, finalVideo),
-        cancelRequested: false,
-        endTime: Date.now(),
-    });
 }
 
 async function runGenerationPipeline(
@@ -368,6 +368,8 @@ async function runGenerationPipeline(
             });
         },
     });
+
+    jobStore.set(jobId, { audioStatus: result.audioStatus || 'unavailable' });
 
     if (!result.success) {
         if (isCancelRequested(jobId) || result.error === JOB_CANCELLATION_MESSAGE) {
@@ -464,6 +466,7 @@ export async function createAndRunJob(
         message: 'Queued for processing.',
         cancelRequested: false,
         retryCount: 0,
+        audioStatus: 'pending',
         request: {
             title,
             script,
@@ -602,6 +605,9 @@ export async function retryJob(jobId: string): Promise<{ alreadyQueued: boolean;
     const job = getJobOrThrow(jobId);
     if (job.status !== 'failed' && job.status !== 'cancelled') {
         throw new ConflictError('Only failed or cancelled jobs can be retried.');
+    }
+    if (job.retryCount >= MAX_JOB_RETRIES) {
+        throw new ConflictError(`Maximum retry limit (${MAX_JOB_RETRIES}) reached for this job.`);
     }
 
     getStoredRequest(jobId);

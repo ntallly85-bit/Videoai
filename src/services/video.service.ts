@@ -184,6 +184,8 @@ export function getJobData(job: JobStatus, req: Request) {
         message: job.message,
         error: job.error || null,
         errorDetails: job.errorDetails || null,
+        audioStatus: job.audioStatus || null,
+        videoMetadata: job.videoMetadata || null,
         startedAt: new Date(job.startTime).toISOString(),
         updatedAt: new Date(job.updatedAt).toISOString(),
         finishedAt: job.endTime ? new Date(job.endTime).toISOString() : null,

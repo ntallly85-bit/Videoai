@@ -77,6 +77,16 @@ export const listJobsQuerySchema = z
     })
     .strict();
 
+export const listVideosQuerySchema = z
+    .object({
+        q: z.string().trim().max(100).optional(),
+        status: z.enum(['pending', 'processing', 'awaiting_review', 'cancelling', 'cancelled', 'completed', 'failed']).optional(),
+        sort: z.enum(['newest', 'oldest']).default('newest'),
+        page: z.coerce.number().int().min(1).max(10000).optional(),
+        pageSize: z.coerce.number().int().min(1).max(100).optional(),
+    })
+    .strict();
+
 export const catalogIdParamsSchema = z
     .object({ id: z.string().trim().min(3).max(160).regex(/^[a-zA-Z0-9_-]+$/, 'Invalid catalog ID.') })
     .strict();

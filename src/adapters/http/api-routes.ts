@@ -48,6 +48,7 @@ import {
     directorPreviewBodySchema,
     jobIdParamsSchema,
     listJobsQuerySchema,
+    listVideosQuerySchema,
     catalogIdParamsSchema,
     projectBodySchema,
     projectUpdateBodySchema,
@@ -87,7 +88,10 @@ const aiLimiter = createMemoryRateLimiter({
 });
 
 router.get('/health', asyncHandler(SetupController.healthCheck));
-router.get('/videos', asyncHandler(VideosController.getVideos));
+router.get('/videos', validateRequest({ query: listVideosQuerySchema }), asyncHandler(VideosController.getVideos));
+router.get('/videos/:videoId/status', validateRequest({ params: videoIdParamsSchema }), asyncHandler(VideosController.getVideoStatus));
+router.get('/videos/:videoId/stream', validateRequest({ params: videoIdParamsSchema }), asyncHandler(VideosController.streamVideo));
+router.get('/videos/:videoId/download', validateRequest({ params: videoIdParamsSchema }), asyncHandler(VideosController.downloadVideo));
 router.get(
     '/videos/:videoId',
     validateRequest({ params: videoIdParamsSchema }),

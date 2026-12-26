@@ -125,6 +125,8 @@ export type JobStatus = {
     outputPath?: string;
     error?: string;
     errorDetails?: string;
+    audioStatus?: 'pending' | 'available' | 'unavailable' | 'failed';
+    videoMetadata?: { durationSeconds: number; width: number; height: number; hasAudio: boolean; videoCodec: string | null };
     startTime: number;
     updatedAt: number;
     endTime?: number;

@@ -10,18 +10,19 @@ import assert from 'node:assert/strict';
  */
 
 const serviceState: {
-    listImpl: (req: unknown) => unknown[];
+    listImpl: (req: unknown) => { items: unknown[]; meta: { page: number; pageSize: number; total: number; totalPages: number } };
     getImpl: (id: string, req: unknown) => unknown;
 } = {
-    listImpl: () => [],
+    listImpl: () => ({ items: [], meta: { page: 1, pageSize: 0, total: 0, totalPages: 1 } }),
     getImpl: () => undefined,
 };
 
 mock.module('../../application/media-app.service', {
     namedExports: {
         mediaAppService: {
-            listPublishedVideos: (req: unknown) => serviceState.listImpl(req),
-            getPublishedVideo: (id: string, req: unknown) => serviceState.getImpl(id, req),
+            listVideoLibrary: (req: unknown) => serviceState.listImpl(req),
+            getVideoLibraryDetails: (id: string, req: unknown) => serviceState.getImpl(id, req),
+            getVideoLibraryStatus: (id: string) => ({ id }),
         },
     },
 });
@@ -31,7 +32,8 @@ test('videos-controller getVideos returns success with data from service', async
         { id: 'v1', title: 'Test Video 1', url: '/media/v1.mp4' },
         { id: 'v2', title: 'Test Video 2', url: '/media/v2.mp4' },
     ];
-    serviceState.listImpl = () => fakeVideos;
+    const meta = { page: 1, pageSize: 2, total: 2, totalPages: 1 };
+    serviceState.listImpl = () => ({ items: fakeVideos, meta });
 
     const { getVideos } = await import('./videos-controller.js');
 
@@ -42,7 +44,7 @@ test('videos-controller getVideos returns success with data from service', async
     getVideos(req as any, res as any);
 
     assert.ok(responseJson, 'getVideos should call res.json');
-    assert.deepStrictEqual(responseJson, { success: true, data: fakeVideos });
+    assert.deepStrictEqual(responseJson, { success: true, data: fakeVideos, meta });
 });
 
 test('videos-controller getVideoById returns success with single video', async () => {

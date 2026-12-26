@@ -13,6 +13,7 @@ import { INPUT_ASSET_ROOT, inputAssetPath } from './lib/path-safety';
 
 import { createPipelineWorkspace, ensurePipelineWorkspace, toPublicRelativePath } from './pipeline-workspace';
 import { JobCancellationError } from './lib/job-cancellation';
+import { withDeadline } from './lib/with-deadline';
 
 const console = {
     log: (...args: unknown[]) => logInfo(...args),
@@ -24,6 +25,7 @@ interface GenerationResult {
     success: boolean;
     outputPath?: string;
     error?: string;
+    audioStatus?: 'available' | 'unavailable' | 'failed';
     metadata?: {
         scenes: number;
         duration: number;
@@ -90,19 +92,23 @@ export async function generateVideo(
     }
 
     const totalStartTime = Date.now();
+    const PIPELINE_TIMEOUT_MS = 30 * 60 * 1000;
+    const pipelineDeadline = totalStartTime + PIPELINE_TIMEOUT_MS;
     const workspace = createPipelineWorkspace(outputDir, publicId);
 
     const reportProgress = (step: string, percent: number, message: string) => {
         throwIfCancelled(shouldCancel);
+        if (Date.now() >= pipelineDeadline) {
+            throw new Error(`Pipeline deadline exceeded during ${step}.`);
+        }
         onProgress?.(step, percent, message);
         throwIfCancelled(shouldCancel);
     };
 
+    let audioStatus: 'available' | 'unavailable' | 'failed' = 'unavailable';
+
     try {
         reportProgress('init', 0, 'Starting video generation');
-
-        const PIPELINE_TIMEOUT_MS = 30 * 60 * 1000;
-        const pipelineDeadline = Date.now() + PIPELINE_TIMEOUT_MS;
 
         // STEP 1: Validate Script
         const step1Start = Date.now();
@@ -114,7 +120,7 @@ export async function generateVideo(
         // STEP 2: Parse Script
         const step2Start = Date.now();
         reportProgress('parse', 10, 'Parsing script into scenes');
-        const parsed = await parseScript(script);
+        const parsed = await withDeadline(() => parseScript(script), pipelineDeadline, 'script analysis');
         throwIfCancelled(shouldCancel);
 
         const hasManualVisuals = parsed.scenes.some((s) => s.localAsset);
@@ -128,7 +134,7 @@ export async function generateVideo(
 
             if (fs.existsSync(personalAudioPath)) {
                 try {
-                    totalDuration = await getAudioDuration(personalAudioPath);
+                    totalDuration = await withDeadline(() => getAudioDuration(personalAudioPath), pipelineDeadline, 'personal audio probe');
                 } catch {
                     console.warn('Failed to get audio duration, using 30s default');
                 }
@@ -220,7 +226,7 @@ export async function generateVideo(
                         };
 
                         if (isVideo) {
-                            const videoMetadata = await getVideoMetadata(targetPath);
+                            const videoMetadata = await withDeadline(() => getVideoMetadata(targetPath), pipelineDeadline, `probe scene ${i + 1}`);
                             visual.videoDuration = videoMetadata.durationSeconds;
                             visual.videoTrimAfterFrames = videoMetadata.trimAfterFrames;
                         }
@@ -228,12 +234,20 @@ export async function generateVideo(
                 }
 
                 if (!visual) {
-                    visual = await fetchVisualsForScene(scene.searchKeywords, true, orientation, scene.voiceoverText);
+                    visual = await withDeadline(
+                        () => fetchVisualsForScene(scene.searchKeywords, true, orientation, scene.voiceoverText),
+                        pipelineDeadline,
+                        `visual search for scene ${i + 1}`,
+                    );
 
                     if (visual && visual.type === 'video') {
                         try {
                             const filename = `scene_${i + 1}.mp4`;
-                            const downloadResult = await downloadMedia(visual.url, videoDir, filename);
+                            const downloadResult = await withDeadline(
+                                () => downloadMedia(visual.url, videoDir, filename),
+                                pipelineDeadline,
+                                `visual download for scene ${i + 1}`,
+                            );
                             if (downloadResult.videoTrimAfterFrames && downloadResult.videoTrimAfterFrames < 5) {
                                 throw new Error(`Downloaded video clip is too short to render reliably: ${filename}`);
                             }
@@ -242,7 +256,11 @@ export async function generateVideo(
                             visual.videoTrimAfterFrames = downloadResult.videoTrimAfterFrames;
 
                             if (MEDIA_VERIFICATION_ENABLED) {
-                                const verification = await verifyMedia(downloadResult.path, scene.searchKeywords);
+                                const verification = await withDeadline(
+                                    () => verifyMedia(downloadResult.path, scene.searchKeywords),
+                                    pipelineDeadline,
+                                    `visual verification for scene ${i + 1}`,
+                                );
                                 if (!verificationPasses(verification)) {
                                     invalidateCachedVisual(scene.searchKeywords, orientation);
                                     try {
@@ -277,7 +295,11 @@ export async function generateVideo(
                             localPath: toPublicRelativePath(fallbackPathVisuals),
                         };
                         if (!isImage) {
-                            const videoMetadata = await getVideoMetadata(fallbackPathVisuals);
+                            const videoMetadata = await withDeadline(
+                                () => getVideoMetadata(fallbackPathVisuals),
+                                pipelineDeadline,
+                                `probe fallback for scene ${i + 1}`,
+                            );
                             visual.videoDuration = videoMetadata.durationSeconds;
                             visual.videoTrimAfterFrames = videoMetadata.trimAfterFrames;
                         }
@@ -285,11 +307,10 @@ export async function generateVideo(
                 }
 
                 if (!visual) {
-                    const imageFallback = await fetchVisualsForScene(
-                        scene.searchKeywords,
-                        false,
-                        orientation,
-                        scene.voiceoverText,
+                    const imageFallback = await withDeadline(
+                        () => fetchVisualsForScene(scene.searchKeywords, false, orientation, scene.voiceoverText),
+                        pipelineDeadline,
+                        `image fallback for scene ${i + 1}`,
                     );
                     const imageFallbackSingle = Array.isArray(imageFallback)
                         ? imageFallback[0]
@@ -306,11 +327,33 @@ export async function generateVideo(
             } catch (err: any) {
                 visuals[i] = null;
                 throwIfCancelled(shouldCancel);
+                throw err instanceof Error ? err : new Error(String(err));
             }
         };
 
+        const processSceneWithRetries = async (i: number): Promise<void> => {
+            let lastError: unknown;
+            const maxAttempts = 3;
+            for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+                try {
+                    await processScene(i);
+                    if (visuals[i]) return;
+                    lastError = new Error('No usable image or video asset was found.');
+                } catch (error) {
+                    lastError = error;
+                    throwIfCancelled(shouldCancel);
+                }
+                if (attempt < maxAttempts) {
+                    reportProgress('visuals', 15 + Math.floor((i / parsed.scenes.length) * 35), `Retrying scene ${i + 1} (${attempt + 1}/${maxAttempts})`);
+                    await new Promise((resolve) => setTimeout(resolve, Math.min(1000, 250 * (2 ** (attempt - 1)))));
+                }
+            }
+            const detail = lastError instanceof Error ? lastError.message : String(lastError || 'No asset found.');
+            throw new Error(`Scene ${i + 1} failed to obtain a visual after ${maxAttempts} attempts: ${detail}`);
+        };
+
         for (let i = 0; i < parsed.scenes.length; i++) {
-            const p = processScene(i)
+            const p = processSceneWithRetries(i)
                 .catch((err: any) => {
                     visuals[i] = null;
                 })
@@ -326,6 +369,13 @@ export async function generateVideo(
 
         const visualsFound = visuals.filter((v) => v !== null).length;
         const step3Time = Date.now() - step3Start;
+
+        if (visualsFound !== parsed.scenes.length) {
+            const missingScenes = visuals
+                .map((visual, index) => visual ? null : index + 1)
+                .filter((scene): scene is number => scene !== null);
+            throw new Error(`Visual assets are missing for required scenes: ${missingScenes.join(', ')}.`);
+        }
 
         // Publish a partial manifest so the dashboard can preview visuals while
         // voiceover generation and final scene assembly are still running.
@@ -345,36 +395,59 @@ export async function generateVideo(
         reportProgress('audio', 55, 'Generating voiceovers');
         const audioDir = workspace.audioDir;
 
-        let audioFiles: Map<number, { path: string; duration: number; captionSegments?: AudioCaptionSegment[] }>;
+        let audioFiles = new Map<number, { path: string; duration: number; captionSegments?: AudioCaptionSegment[] }>();
 
-        if (personalAudio) {
-            reportProgress('audio', 55, 'Processing personal audio recording');
-            const personalAudioPath = resolveProjectPath('input', 'voiceover', personalAudio);
+        try {
+            if (personalAudio) {
+                reportProgress('audio', 55, 'Processing personal audio recording');
+                const personalAudioPath = resolveProjectPath('input', 'voiceover', personalAudio);
 
-            if (fs.existsSync(personalAudioPath)) {
-                const totalDuration = await getAudioDuration(personalAudioPath);
+                if (!fs.existsSync(personalAudioPath)) {
+                    throw new Error(`Personal audio file not found: ${personalAudio}`);
+                }
+
+                const totalDuration = await withDeadline(
+                    () => getAudioDuration(personalAudioPath),
+                    pipelineDeadline,
+                    'personal audio duration',
+                );
                 const durationPerScene = totalDuration / parsed.scenes.length;
                 const durations = parsed.scenes.map(() => durationPerScene);
-                audioFiles = await splitAudioFile(personalAudioPath, durations, audioDir);
+                audioFiles = await withDeadline(
+                    () => splitAudioFile(personalAudioPath, durations, audioDir),
+                    pipelineDeadline,
+                    'personal audio splitting',
+                );
             } else {
-                throw new Error(`Personal audio file not found: ${personalAudio}`);
+                const voiceConfig = {
+                    ...DEFAULT_VOICE_CONFIG,
+                    voice: voice || DEFAULT_VOICE_CONFIG.voice,
+                    language,
+                };
+                audioFiles = await withDeadline(
+                    () => generateVoiceovers(parsed.scenes, audioDir, voiceConfig),
+                    pipelineDeadline,
+                    'voice generation',
+                );
             }
-        } else {
-            const voiceConfig = {
-                ...DEFAULT_VOICE_CONFIG,
-                voice: voice || DEFAULT_VOICE_CONFIG.voice,
-                language,
-            };
-            audioFiles = await generateVoiceovers(parsed.scenes, audioDir, voiceConfig);
+            audioStatus = audioFiles.size > 0 ? 'available' : 'unavailable';
+        } catch (audioError) {
+            audioFiles = new Map();
+            audioStatus = 'failed';
+            const audioMessage = audioError instanceof Error ? audioError.message : String(audioError);
+            console.warn(`Narration unavailable; continuing with silent scenes: ${audioMessage}`);
+            reportProgress('audio', 70, 'Narration unavailable; continuing without voice audio');
         }
 
         // Background Music & Auto-Ducking
         let resolvedMusicPath: string | undefined = undefined;
         if (!backgroundMusic) {
             try {
-                const freeMusic = await resolveFreeBackgroundMusic({
-                    query: title || parsed.videoStyle || 'ambient lofi',
-                });
+                const freeMusic = await withDeadline(
+                    () => resolveFreeBackgroundMusic({ query: title || parsed.videoStyle || 'ambient lofi' }),
+                    pipelineDeadline,
+                    'background music lookup',
+                );
                 if (freeMusic) {
                     // resolveFreeBackgroundMusic already returns a fully-resolved
                     // absolute path under input/bgm/__auto__/. Re-wrapping it as
@@ -399,13 +472,21 @@ export async function generateVideo(
                     if (audioResult?.path) {
                         duckingVoicePaths.push(audioResult.path);
                     } else {
-                        const silencePath = await generateSilence(actualDuration, audioDir, scene.sceneNumber);
+                        const silencePath = await withDeadline(
+                            () => generateSilence(actualDuration, audioDir, scene.sceneNumber),
+                            pipelineDeadline,
+                            `silent audio for scene ${i + 1}`,
+                        );
                         duckingVoicePaths.push(silencePath);
                     }
                 }
 
                 try {
-                    const duckedBgmPath = await applyAutoDucking(musicInputPath, duckingVoicePaths, audioDir);
+                    const duckedBgmPath = await withDeadline(
+                        () => applyAutoDucking(musicInputPath, duckingVoicePaths, audioDir),
+                        pipelineDeadline,
+                        'background music mixing',
+                    );
                     resolvedMusicPath = toPublicRelativePath(duckedBgmPath);
                 } catch (duckError: any) {
                     const targetPath = path.join(audioDir, backgroundMusic);
@@ -448,6 +529,7 @@ export async function generateVideo(
             textConfig,
             backgroundMusic: resolvedMusicPath,
             musicVolume: typeof musicVolume === 'number' ? musicVolume : undefined,
+            audioStatus,
             assetNamespace: workspace.publicNamespace,
         };
 
@@ -485,7 +567,11 @@ export async function generateVideo(
 
         try {
             const { generateMetadataAI } = await import('./services/ai.service.js');
-            const aiMeta = await generateMetadataAI(title || 'Video', parsed.scenes);
+            const aiMeta = await withDeadline(
+                () => generateMetadataAI(title || 'Video', parsed.scenes),
+                pipelineDeadline,
+                'metadata generation',
+            );
             if (aiMeta.description) description = aiMeta.description;
             if (aiMeta.hashtags) hashtags = aiMeta.hashtags;
         } catch {
@@ -505,6 +591,7 @@ export async function generateVideo(
         return {
             success: true,
             outputPath: dataPath,
+            audioStatus,
             metadata: {
                 scenes: parsed.scenes.length,
                 duration: parsed.totalDuration,
@@ -518,6 +605,7 @@ export async function generateVideo(
         return {
             success: false,
             error: error.message,
+            audioStatus,
         };
     }
 }

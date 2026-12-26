@@ -1,5 +1,6 @@
 import { utilityFunctions } from './utils';
 import { formLogic } from './form';
+import { libraryLogic } from './library';
 
 /**
  * The build page only needs script metrics plus the lean build form.
@@ -9,6 +10,7 @@ export function assembleHomeScript(_voicesJson: string): string {
     return `
 ${utilityFunctions()}
 ${formLogic()}
+${libraryLogic()}
 
 // ─── Initialization ─────────────────────────────────────────────────────────────
 updateScriptMetrics();

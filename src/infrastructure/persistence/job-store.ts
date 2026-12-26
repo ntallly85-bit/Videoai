@@ -13,6 +13,7 @@ import {
 import { resolveProjectPath, resolveWorkspacePath } from '../../shared/runtime/paths';
 import { jobProgressBus } from './job-progress-bus';
 import { nextJobState, type JobEvent } from './job-state-machine';
+import { videoLibraryStore } from './video-library-store';
 
 const JOBS_FILE = resolveWorkspacePath('cache', 'jobs.json');
 
@@ -138,6 +139,23 @@ function normalizeCheckpoint(value: unknown): JobCheckpoint | undefined {
     return { phase: raw.phase, stage: isJobStage(raw.stage) ? raw.stage : undefined, savedAt: raw.savedAt, artifactPaths, artifactFingerprint: typeof raw.artifactFingerprint === 'string' ? raw.artifactFingerprint.slice(0, 200) : undefined };
 }
 
+function normalizeVideoMetadata(value: unknown): JobStatus['videoMetadata'] {
+    if (!value || typeof value !== 'object') return undefined;
+    const raw = value as Record<string, unknown>;
+    if (
+        typeof raw.durationSeconds !== 'number' || !Number.isFinite(raw.durationSeconds) || raw.durationSeconds <= 0 ||
+        typeof raw.width !== 'number' || !Number.isInteger(raw.width) || raw.width <= 0 ||
+        typeof raw.height !== 'number' || !Number.isInteger(raw.height) || raw.height <= 0
+    ) return undefined;
+    return {
+        durationSeconds: raw.durationSeconds,
+        width: raw.width,
+        height: raw.height,
+        hasAudio: raw.hasAudio === true,
+        videoCodec: typeof raw.videoCodec === 'string' ? raw.videoCodec.slice(0, 64) : null,
+    };
+}
+
 function resolveJobOutputDir(job: Pick<JobStatus, 'publicId' | 'outputPath'>): string | null {
     if (job.publicId) {
         return resolveProjectPath('output', job.publicId);
@@ -201,6 +219,11 @@ function normalizeJobRecord(value: unknown): JobStatus | null {
         outputPath: typeof raw.outputPath === 'string' ? raw.outputPath : undefined,
         error: typeof raw.error === 'string' ? raw.error : undefined,
         errorDetails: typeof raw.errorDetails === 'string' ? raw.errorDetails : undefined,
+        audioStatus:
+            raw.audioStatus === 'pending' || raw.audioStatus === 'available' || raw.audioStatus === 'unavailable' || raw.audioStatus === 'failed'
+                ? raw.audioStatus
+                : undefined,
+        videoMetadata: normalizeVideoMetadata(raw.videoMetadata),
         startTime,
         updatedAt,
         endTime: typeof raw.endTime === 'number' && Number.isFinite(raw.endTime) ? raw.endTime : undefined,
@@ -217,11 +240,14 @@ function normalizeJobRecord(value: unknown): JobStatus | null {
 export class JobStore {
     private jobs: Map<string, JobStatus> = new Map();
     private readonly jobsFile: string;
+    private readonly syncVideoLibrary: boolean;
 
     constructor(jobsFile = JOBS_FILE) {
         this.jobsFile = jobsFile;
+        this.syncVideoLibrary = jobsFile === JOBS_FILE;
         this.load();
         this.recoverInterruptedJobs();
+        if (this.syncVideoLibrary) videoLibraryStore.syncJobs(this.jobs.values());
     }
 
     private load() {
@@ -325,6 +351,7 @@ export class JobStore {
 
         this.jobs.set(id, updated);
         this.save();
+        if (this.syncVideoLibrary) videoLibraryStore.upsertJob(updated);
         jobProgressBus.publish(updated);
         return updated;
     }
