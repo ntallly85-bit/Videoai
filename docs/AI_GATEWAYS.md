@@ -164,3 +164,43 @@ A real HTTP mock on port 3002 and VideoAI on its independent portal port confirm
 
 Real external generation and real Ollama were not exercised in the CI sandbox; the commands
 above are the acceptance test to run on Termux.
+
+## Registering FreeLLMAPI on the device (no key in repo)
+
+The gateway key is never committed. Register it once on the phone/PC so it is
+stored encrypted in the same provider store the AI center uses:
+
+```bash
+export FREELLMAPI_URL=http://127.0.0.1:3001/v1   # optional, this is the default
+export FREELLMAPI_KEY=...                        # required, never printed
+npx tsx scripts/setup-freellmapi.ts --test
+```
+
+`--test` performs one real request (only when you add it) and prints the model
+count plus a short reply. The script prints the provider id, base URL and
+`hasApiKey` only — never the key. A gateway (FreeLLMAPI) is **chat-only**: it is
+used for text/models, never as an image source.
+
+## Image providers (independent of the chat default)
+
+- The default image engine is image generation per scene. The video engine is
+  attempted only when `preferVideo` is requested and a video provider exists.
+- **Settings → مكتبة الوسائط → مزوّد توليد الصور** stores
+  `media.imageProviderId`. Empty means "automatic": the default image provider
+  first, then local providers.
+- When a provider is picked explicitly, only local providers may be tried as a
+  fallback. A second **paid** provider is used only when
+  `IMAGE_ALLOW_PAID_FALLBACK=true`, so a failed scene never silently spends on
+  another vendor.
+- Chat-only providers (e.g. `freellmapi`) are skipped for image generation even
+  though they speak the OpenAI protocol.
+- Strict mode failures name every provider that was tried and why it failed,
+  with keys redacted.
+
+## Ollama discovery
+
+`POST /api/ai/ollama/discover` tries `OLLAMA_HOST` → `OLLAMA_URL` →
+`OLLAMA_BASE_URL` → `http://127.0.0.1:11434` → `http://localhost:11434`
+(unless a URL is supplied). It merges `/api/tags` with `/v1/models`, records
+each model's parameter size when available, and on total failure returns the
+addresses it tried plus a Termux hint instead of a bare connection error.

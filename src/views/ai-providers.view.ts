@@ -408,9 +408,20 @@ ${providerManagerScript()}
     var ollamaFeedback = document.getElementById('ollama-feedback');
     ollamaForm.addEventListener('submit', function (event) {
         event.preventDefault();
+        var url = String(ollamaForm.elements.baseUrl.value || '').trim();
+        var payload = url ? { baseUrl: url } : {};
         ollamaFeedback.textContent = 'جارٍ فحص Ollama...';
-        api('/api/ai/ollama/discover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ baseUrl: ollamaForm.elements.baseUrl.value }) })
-            .then(function (data) { ollamaFeedback.textContent = 'تم الاتصال. النماذج (' + data.models.length + '): ' + (data.models.join(', ') || 'لا توجد'); })
+        api('/api/ai/ollama/discover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), timeoutMs: 30000 })
+            .then(function (data) {
+                var info = Array.isArray(data.modelInfo) ? data.modelInfo : [];
+                var lines = info.map(function (m) {
+                    var parts = [m.name];
+                    if (m.parameterSize) parts.push(m.parameterSize);
+                    if (typeof m.size === 'number' && m.size > 0) parts.push(Math.round(m.size / 1e6) + 'MB');
+                    return parts.join(' · ');
+                });
+                ollamaFeedback.textContent = 'تم الاتصال عبر ' + data.baseUrl + '. النماذج (' + data.models.length + '): ' + (lines.join(' | ') || data.models.join(', ') || 'لا توجد نماذج مثبتة — شغّل "ollama pull" ثم أعد الاكتشاف');
+            })
             .catch(function (error) { ollamaFeedback.textContent = 'تعذر اكتشاف Ollama: ' + error.message; });
     });
 

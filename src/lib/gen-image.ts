@@ -29,12 +29,13 @@ import { logInfo } from '../shared/logging/runtime-logging.js';
 import { isSafeDevelopmentMode } from '../shared/runtime/safe-development-mode.js';
 import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
 import {
-    getPreset,
     protocolFor,
     requiresApiKey,
     supportsCapability,
     type ProviderProtocol,
 } from './ai/provider-catalog.js';
+import { ImageProvidersService, type UnifiedImageProvider } from '../services/image-providers.service.js';
+import { redactSecrets } from '../services/llm/provider-adapters.js';
 import {
     composeIdentityPrompt,
     identityNegativePrompt,
@@ -142,9 +143,15 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
     if (requiresApiKey(record.kind) && !key) return null;
 
     const protocol = protocolFor(record.kind);
-    const preset = getPreset(record.kind);
     const spec = (record as { imageAdapter?: GenericImageAdapterSpec }).imageAdapter;
     const customHandler = resolveCustomHandler(record.kind, spec);
+    // Chat-only providers (e.g. a FreeLLMAPI router without a proven image
+    // endpoint) must never be used for image generation just because they are
+    // OpenAI-compatible.
+    if (!customHandler && !supportsCapability(record.kind, 'image-generation')) {
+        logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) is chat-only or has no image capability — skipping`);
+        return null;
+    }
     if (customHandler) {
         return {
             name: record.name,
@@ -166,10 +173,6 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
         logInfo(`[GEN-IMAGE] provider ${record.name} uses the "${protocol}" protocol; only OpenAI-compatible and adapted vendors are supported here — falling back to stock`);
         return null;
     }
-    if (preset && !preset.capabilities.includes('image-generation')) {
-        logInfo(`[GEN-IMAGE] provider ${record.name} has no image-generation capability — falling back to stock`);
-        return null;
-    }
     return {
         name: record.name,
         baseUrl: record.baseUrl,
@@ -180,20 +183,51 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
     };
 }
 
-function resolveGenProvider(providerId?: string): GenProvider | null {
-    if (providerId) return resolveRecordProvider(providerId);
+function resolveCandidateProviders(explicitId?: string): {
+    providers: GenProvider[];
+    reasons: { id: string; reason: string }[];
+} {
+    const providers: GenProvider[] = [];
+    const reasons: { id: string; reason: string }[] = [];
+    const seen = new Set<string>();
+    const add = (id: string) => {
+        if (!id || seen.has(id)) return;
+        seen.add(id);
+        const resolved = resolveRecordProvider(id);
+        if (resolved) providers.push(resolved);
+        else reasons.push({ id, reason: 'unusable' });
+    };
+
+    if (explicitId) add(explicitId);
+
+    let ordered: UnifiedImageProvider[] = [];
     try {
-        const configured = aiProviderRepository.all()
-            .filter((provider) => provider.enabled && supportsCapability(provider.kind, 'image-generation'))
-            .sort((left, right) => Number(right.isDefault) - Number(left.isDefault) || (left.priority ?? 999) - (right.priority ?? 999));
-        for (const provider of configured) {
-            const resolved = resolveRecordProvider(provider.id);
-            if (resolved) return resolved;
-        }
+        const ranked = new ImageProvidersService(aiProviderRepository).rank({ allowPaidFallback: process.env.IMAGE_ALLOW_PAID_FALLBACK === 'true' });
+        ranked.skipped.forEach((item) => reasons.push({ id: item.id, reason: item.reason }));
+        ordered = ranked.ordered;
     } catch {
-        // Use the legacy environment provider when saved provider storage is unavailable.
+        // Provider store unavailable — fall back to the env provider below.
     }
-    return resolveEnvProvider();
+    for (const row of ordered) {
+        const id = row.providerId || row.id;
+        // With an explicit pick, only local providers may be auto-tried as fallback.
+        if (explicitId && !row.isLocal) continue;
+        add(id);
+    }
+
+    if (providers.length === 0 && !explicitId) {
+        const env = resolveEnvProvider();
+        if (env) providers.push(env);
+    }
+    return { providers, reasons };
+}
+
+async function generateWithProvider(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
+    if (provider.customKind) return generateViaCustom(provider, opts, dest, timeout);
+    const useReference = provider.supportsReference && identityReferenceImages(opts.identity).length > 0;
+    return useReference
+        ? generateViaEdits(provider, opts, dest, timeout)
+        : generateViaGenerations(provider, opts, dest, timeout);
 }
 
 /** True when a generation key is configured OR a provider/ComfyUI is reachable. */
@@ -369,38 +403,33 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
     const local = await tryLocalGenImage(opts);
     if (local) return local;
 
-    const provider = resolveGenProvider(opts.providerId);
-    if (!provider) {
-        if (opts.strict) {
-            throw tagProviderError(
-                new Error('No usable image provider: check the kind, the API key, and the image adapter spec.'),
-                'none',
-                'image-generation',
-            );
-        }
+    const { providers, reasons } = resolveCandidateProviders(opts.providerId);
+    const timeout = Math.max(8000, Number(process.env.IMAGE_GEN_TIMEOUT_MS || 60000));
+    if (providers.length === 0) {
+        const detail = reasons.length ? ` (${reasons.map((r) => `${r.id}:${r.reason}`).join(', ')})` : '';
+        const message = 'No usable image provider: add an image-capable provider (OpenAI-compatible or a configured adapter) or run ComfyUI locally.' + detail;
+        if (opts.strict) throw tagProviderError(new Error(message), 'none', 'image-generation');
+        logInfo(message);
         return '';
     }
 
     fs.mkdirSync(opts.outDir, { recursive: true });
     const dest = path.join(opts.outDir, opts.filename);
-    const timeout = Math.max(8000, Number(process.env.IMAGE_GEN_TIMEOUT_MS || 60000));
-    try {
-        if (provider.customKind) {
-            const custom = await generateViaCustom(provider, opts, dest, timeout);
-            if (custom) return custom;
-            if (opts.strict) throw tagProviderError(new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`), provider.name, 'image-generation');
-            return '';
+    const failures: string[] = [];
+    for (const provider of providers) {
+        try {
+            const out = await generateWithProvider(provider, opts, dest, timeout);
+            if (out && fs.existsSync(out) && fs.statSync(out).size > 0) return out;
+            failures.push(`${provider.name}: returned no image (check base URL, key and adapter response path)`);
+        } catch (error) {
+            const failed = tagProviderError(error, provider.name, 'image-generation');
+            failures.push(`${provider.name}: ${redactSecrets(failed.message)}`);
+            logInfo(`[GEN-IMAGE] provider ${provider.name} failed; trying the next candidate`);
         }
-        const useReference = provider.supportsReference && identityReferenceImages(opts.identity).length > 0;
-        const out = useReference
-            ? await generateViaEdits(provider, opts, dest, timeout)
-            : await generateViaGenerations(provider, opts, dest, timeout);
-        if (out) return out;
-        if (opts.strict) throw tagProviderError(new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`), provider.name, 'image-generation');
-        return '';
-    } catch (error) {
-        if (opts.strict) throw tagProviderError(error, provider.name, 'image-generation');
-        logInfo(`[GEN-IMAGE] generation failed, falling back to stock: ${(error as Error)?.message ?? error}`);
-        return '';
     }
+
+    const message = `No usable image provider produced an image. ${failures.join(' | ')}`;
+    if (opts.strict) throw tagProviderError(new Error(message), providers[0]?.name ?? 'none', 'image-generation');
+    logInfo(`[GEN-IMAGE] ${message}`);
+    return '';
 }

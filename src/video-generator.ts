@@ -55,6 +55,8 @@ interface GenerationOptions {
     language?: string;
     /** Attempt the video-generation engine for scenes (image generation stays the default). */
     preferVideo?: boolean;
+    /** Explicit image-generation provider (overrides the studio media setting). */
+    imageProviderId?: string;
     textConfig?: {
         color?: string;
         fontSize?: number;
@@ -93,6 +95,7 @@ export async function generateVideo(
     let backgroundMusic = options.backgroundMusic;
 
     const studioSettings = studioSettingsRepository.get();
+    const imageProviderId = options.imageProviderId || studioSettings.media.imageProviderId || undefined;
     const savedAudioSettings = studioSettings.audio;
     const activeChannelId = options.channelId || studioSettings.identity.channelId || undefined;
     const channelVoice = activeChannelId
@@ -370,6 +373,7 @@ export async function generateVideo(
                                 outDir: visualsDir,
                                 filename: `scene_${i + 1}.png`,
                                 orientation,
+                                providerId: imageProviderId,
                                 strict: true,
                             }),
                         );

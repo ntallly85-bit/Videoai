@@ -78,6 +78,8 @@ export type MediaSettings = {
     allowedExtensions: string[];
     /** Local library files a project pins for reuse; an empty list means "any". */
     boundAssets: string[];
+    /** Independently chosen image-generation provider (separate from the LLM default). */
+    imageProviderId: string | null;
 };
 
 export type AssistantSettings = {
@@ -179,6 +181,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         autoFetch: true,
         allowedExtensions: ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'webp', 'mp3', 'wav', 'm4a'],
         boundAssets: [],
+        imageProviderId: null,
     },
     assistant: {
         enabled: true,
@@ -357,6 +360,7 @@ export function normalizeStudioSettings(raw: unknown): StudioSettings {
             boundAssets: Array.isArray(media.boundAssets)
                 ? media.boundAssets.map((item: unknown) => String(item).trim()).filter(Boolean).slice(0, 200)
                 : [],
+            imageProviderId: nullableId(media.imageProviderId, null),
         },
         assistant: {
             enabled: bool(assistant.enabled, true),

@@ -34,6 +34,28 @@ function normalizeBaseUrl(value: string): string {
     return value.trim().replace(/\/+$/, '');
 }
 
+/** Ordered Ollama endpoints: explicit (or env) first, then Termux-friendly defaults. */
+function ollamaCandidateUrls(explicit?: string): string[] {
+    const urls: string[] = [];
+    const push = (value?: string) => {
+        if (!value) return;
+        let v = value.trim();
+        if (!v) return;
+        if (!/^https?:\/\//i.test(v)) v = `http://${v}`;
+        v = v.replace(/\/+$/, '').replace('://0.0.0.0', '://127.0.0.1');
+        if (!urls.includes(v)) urls.push(v);
+    };
+    push(explicit);
+    if (!explicit) {
+        push(process.env.OLLAMA_HOST);
+        push(process.env.OLLAMA_URL);
+        push(process.env.OLLAMA_BASE_URL);
+        push('http://127.0.0.1:11434');
+        push('http://localhost:11434');
+    }
+    return urls;
+}
+
 function providerTimeoutMs(): number {
     const raw = Number(process.env.AI_PROVIDER_TIMEOUT_MS ?? 60000);
     if (!Number.isFinite(raw)) return 60000;
@@ -97,11 +119,22 @@ function headerSecret(headers: Record<string, string>): string | undefined {
     return headers['x-api-key'] || headers['api-key'];
 }
 
+/** Turn an HTTP status into an actionable message (no keys, no URLs). */
+function describeHttpError(label: string, status: number, body?: string): string {
+    const detail = body ? `: ${body.slice(0, 200)}` : '';
+    if (status === 401) return `${label}: مفتاح API غير صالح أو مفقود (HTTP 401). تحقّق من المفتاح${detail}`;
+    if (status === 403) return `${label}: الوصول ممنوع (HTTP 403). المفتاح لا يملك صلاحية لهذا المسار${detail}`;
+    if (status === 404) return `${label}: المسار غير موجود (HTTP 404). تحقّق من Base URL (غالبًا يجب أن ينتهي بـ /v1)${detail}`;
+    if (status === 429) return `${label}: تجاوز حد الاستخدام (HTTP 429). انتظر قليلًا ثم أعد المحاولة${detail}`;
+    if (status >= 500) return `${label}: خطأ في الخادم (HTTP ${status}). قد يكون المزوّد متوقفًا مؤقتًا${detail}`;
+    return `${label} returned HTTP ${status}${detail}`;
+}
+
 async function postJson(url: string, headers: Record<string, string>, body: unknown, label: string): Promise<any> {
     const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(body) }, label);
     if (!response.ok) {
         const text = redactSecrets(await response.text().catch(() => ''), [headerSecret(headers)]);
-        throw new Error(`${label} returned HTTP ${response.status}${text ? `: ${text.slice(0, 240)}` : ''}`);
+        throw new Error(describeHttpError(label, response.status, text));
     }
     return response.json();
 }
@@ -300,7 +333,7 @@ export class AiProviderService {
         const key = this.repo.secret(id);
         if (protocol === 'ollama') {
             const response = await fetchWithTimeout(`${normalizeBaseUrl(provider.baseUrl)}/api/tags`, {}, provider.name);
-            if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
+            if (!response.ok) throw new Error(describeHttpError('Ollama', response.status));
             const json = await response.json();
             const models = Array.isArray(json?.models) ? json.models.map((m: any) => String(m.name || '')).filter(Boolean) : [];
             this.repo.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
@@ -309,7 +342,7 @@ export class AiProviderService {
         if (protocol === 'gemini') {
             const url = `${normalizeBaseUrl(provider.baseUrl)}/v1beta/models${key ? `?key=${encodeURIComponent(key)}` : ''}`;
             const response = await fetchWithTimeout(url, {}, provider.name);
-            if (!response.ok) throw new Error(`${provider.name} returned HTTP ${response.status}`);
+            if (!response.ok) throw new Error(describeHttpError(provider.name, response.status));
             const json = await response.json();
             const models = Array.isArray(json?.models)
                 ? json.models.map((m: any) => String(m.name || '').replace(/^models\//, '')).filter(Boolean)
@@ -318,40 +351,100 @@ export class AiProviderService {
             return models;
         }
         const response = await fetchWithTimeout(openaiModelsUrl(provider.baseUrl), { headers: authHeaders(provider, protocol, key) }, provider.name);
-        if (!response.ok) throw new Error(`${provider.name} returned HTTP ${response.status}`);
+        if (!response.ok) throw new Error(describeHttpError(provider.name, response.status));
         const json = await response.json();
         const models = Array.isArray(json?.data) ? json.data.map((m: any) => String(m.id || '')).filter(Boolean) : [];
         this.repo.update(id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
         return models;
     }
 
-    async discoverOllama(baseUrl = process.env.OLLAMA_URL || process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434') {
-        const normalized = normalizeBaseUrl(baseUrl);
-        const existing = this.list().find((provider) => provider.kind === 'ollama' && normalizeBaseUrl(provider.baseUrl) === normalized);
-        let json: any;
-        try {
-            const response = await fetchWithTimeout(`${normalized}/api/tags`, {}, 'Ollama');
-            if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}`);
-            json = await response.json();
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            if (existing) {
-                this.update(existing.id, { status: 'failed', lastError: message.slice(0, 500), lastTestAt: new Date().toISOString() });
+    async discoverOllama(baseUrl?: string): Promise<{
+        reachable: true;
+        baseUrl: string;
+        models: string[];
+        modelInfo: { name: string; size?: number; modifiedAt?: string; family?: string; parameterSize?: string; quantization?: string }[];
+        attempts: { url: string; error: string }[];
+        provider: PublicProvider | null;
+    }> {
+        const explicit = typeof baseUrl === 'string' && baseUrl.trim() ? baseUrl.trim() : undefined;
+        const candidates = ollamaCandidateUrls(explicit);
+        const attempts: { url: string; error: string }[] = [];
+
+        let chosen: { url: string; models: string[]; modelInfo: { name: string; size?: number; modifiedAt?: string; family?: string; parameterSize?: string; quantization?: string }[] } | null = null;
+        for (const url of candidates) {
+            try {
+                const response = await fetchWithTimeout(`${url}/api/tags`, {}, 'Ollama');
+                if (!response.ok) throw new Error(describeHttpError('Ollama', response.status));
+                const json: any = await response.json().catch(() => ({}));
+                const modelInfo = Array.isArray(json?.models)
+                    ? json.models.map((m: any) => ({
+                        name: String(m?.name || m?.model || ''),
+                        size: typeof m?.size === 'number' ? m.size : undefined,
+                        modifiedAt: typeof m?.modified_at === 'string' ? m.modified_at : undefined,
+                        family: m?.details?.family ? String(m.details.family) : undefined,
+                        parameterSize: m?.details?.parameter_size ? String(m.details.parameter_size) : undefined,
+                        quantization: m?.details?.quantization_level ? String(m.details.quantization_level) : undefined,
+                    })).filter((m: any) => m.name)
+                    : [];
+                const models = modelInfo.map((m: any) => m.name);
+                if (models.length === 0) {
+                    // Some builds only expose the OpenAI-compatible list.
+                    try {
+                        const v1 = await fetchWithTimeout(`${url}/v1/models`, {}, 'Ollama');
+                        if (v1.ok) {
+                            const j: any = await v1.json().catch(() => ({}));
+                            const more = Array.isArray(j?.data) ? j.data.map((m: any) => String(m?.id || '')).filter(Boolean) : [];
+                            for (const name of more) {
+                                if (!models.includes(name)) { models.push(name); modelInfo.push({ name }); }
+                            }
+                        }
+                    } catch {
+                        // /v1 is optional; ignore.
+                    }
+                }
+                chosen = { url, models, modelInfo };
+                break;
+            } catch (error) {
+                attempts.push({ url, error: redactSecrets(error instanceof Error ? error.message : String(error)) });
             }
-            throw error;
         }
-        const models = Array.isArray(json?.models) ? json.models.map((m: any) => String(m.name || '')).filter(Boolean) : [];
+
+        if (!chosen) {
+            const hint = 'تأكد من تشغيل Ollama وسماعه على المنفذ 11434. على Android/Termux شغّله على 0.0.0.0 واستخدم عنوان الجهاز، أو أدخل العنوان الصحيح في الحقل.';
+            const detail = attempts.length ? ` (${attempts.map((a) => `${a.url} → ${a.error}`).join(' | ')})` : '';
+            const message = `تعذّر الوصول إلى Ollama من العناوين: ${candidates.join(', ')}. ${hint}${detail}`;
+            const saved = this.list().find((provider) => provider.kind === 'ollama' && candidates.includes(normalizeBaseUrl(provider.baseUrl)));
+            if (saved) {
+                this.update(saved.id, { status: 'failed', lastError: message.slice(0, 500), lastTestAt: new Date().toISOString() });
+            }
+            throw new Error(message);
+        }
+
+        const normalized = chosen.url;
+        const existing = this.list().find((provider) => provider.kind === 'ollama' && normalizeBaseUrl(provider.baseUrl) === normalized);
+        const models = chosen.models;
+        const reachableResult = {
+            reachable: true as const,
+            baseUrl: normalized,
+            modelInfo: chosen.modelInfo,
+            attempts,
+        };
         if (models.length === 0) {
-            return { reachable: true, baseUrl: normalized, models, provider: existing ?? null };
+            const provider = existing
+                ? this.update(existing.id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined })
+                : null;
+            return { ...reachableResult, models, provider };
         }
-        const selectedModel = models.includes(process.env.OLLAMA_SCRIPT_MODEL || '')
-            ? process.env.OLLAMA_SCRIPT_MODEL!
-            : models.includes('qwen2.5:0.5b') ? 'qwen2.5:0.5b' : models[0] || 'qwen2.5:0.5b';
+        const requested = process.env.OLLAMA_SCRIPT_MODEL || process.env.OLLAMA_MODEL || '';
+        const selectedModel = models.includes(requested) ? requested : models.includes('qwen2.5:0.5b') ? 'qwen2.5:0.5b' : models[0];
         const provider = existing
             ? this.update(existing.id, { model: selectedModel, models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined })
             : this.create({ name: this.uniqueOllamaName(), kind: 'ollama', baseUrl: normalized, model: selectedModel, enabled: true, isDefault: false });
         const created = !existing ? this.list().find((item) => item.id === provider.id) : undefined;
-        return { reachable: true, baseUrl: normalized, models, provider: created ? this.update(created.id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined }) : provider };
+        const finalProvider = created
+            ? this.update(created.id, { models, status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined })
+            : provider;
+        return { ...reachableResult, models, provider: finalProvider };
     }
 
     private uniqueOllamaName(): string {

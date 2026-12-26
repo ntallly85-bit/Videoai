@@ -142,7 +142,13 @@ export function providerManagerScript(): string {
         return '<span class="pm-badge">غير مُختبَر</span>';
     }
     function api(url, options) {
-        return fetch(url, options).then(function (response) {
+        var opts = {};
+        if (options) for (var k in options) if (Object.prototype.hasOwnProperty.call(options, k)) opts[k] = options[k];
+        var timeoutMs = opts.timeoutMs || 30000;
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
+        if (controller) opts.signal = controller.signal;
+        return fetch(url, opts).then(function (response) {
             return response.json().catch(function () { return { success: false, error: 'استجابة غير صالحة' }; }).then(function (json) {
                 if (!response.ok || !json.success) {
                     var error = new Error(json.error || ('HTTP ' + response.status));
@@ -151,6 +157,19 @@ export function providerManagerScript(): string {
                 }
                 return json.data;
             });
+        }, function (error) {
+            if (error && error.name === 'AbortError') {
+                var timeoutError = new Error('انتهت مهلة الطلب (' + Math.round(timeoutMs / 1000) + 'ث) — تحقق من الاتصال ثم أعد المحاولة.');
+                timeoutError.status = 0;
+                throw timeoutError;
+            }
+            throw error;
+        }).then(function (value) {
+            if (timer) clearTimeout(timer);
+            return value;
+        }, function (error) {
+            if (timer) clearTimeout(timer);
+            throw error;
         });
     }
     function feedback(root, message, ok) {
@@ -205,7 +224,7 @@ export function providerManagerScript(): string {
 
     function card(p, group) {
         var others = ALL.filter(function (item) { return item.id !== p.id && item.enabled; });
-        var modelItems = (p.models || []).map(function (model) {
+        var modelItems = modelsOf(p).map(function (model) {
             return '<li><label><input type="radio" name="modelPick" value="' + esc(model) + '"' + (model === p.model ? ' checked' : '') + '> ' + esc(model) + '</label></li>';
         }).join('');
         return '<article class="pm-card" data-id="' + esc(p.id) + '">' +
@@ -250,7 +269,7 @@ export function providerManagerScript(): string {
                     return '<option value="' + esc(item.id) + '"' + ((p.fallbackProviderIds || []).indexOf(item.id) >= 0 ? ' selected' : '') + '>' + esc(item.name) + '</option>';
                 }).join('') + '</select></label>' +
                 '<label>نماذج مستبعدة (فاصلة)<input name="excludedModels" value="' + esc((p.excludedModels || []).join(', ')) + '"></label>' +
-                '<label>النماذج المتاحة (فاصلة)<input name="models" value="' + esc((p.models || []).join(', ')) + '"></label>' +
+                '<label>النماذج المتاحة (فاصلة)<input name="models" value="' + esc(modelsOf(p).join(', ')) + '"></label>' +
                 '<div class="pm-edit-flags">' +
                     '<label><input name="autoModel" type="checkbox"' + (p.autoModel ? ' checked' : '') + '> دعم auto</label>' +
                     '<label><input name="modelRotation" type="checkbox"' + (p.modelRotation ? ' checked' : '') + '> تدوير النماذج داخل البوابة</label>' +
@@ -260,29 +279,60 @@ export function providerManagerScript(): string {
         '</article>';
     }
 
+    function modelsOf(p) {
+        return Array.isArray(p && p.models) ? p.models : [];
+    }
     function render(root, group) {
         var list = root.querySelector('.pm-list');
-        var items = ALL.filter(function (p) { return group === 'gateways' ? isGateway(p.kind) : !isGateway(p.kind); });
-        items.sort(function (a, b) { return a.priority - b.priority; });
-        list.innerHTML = items.length
-            ? items.map(function (p) { return card(p, group); }).join('')
-            : '<p class="muted">لا توجد عناصر في هذه المجموعة بعد. اضغط "+ إضافة".</p>';
+        if (!list) return;
+        var items = (Array.isArray(ALL) ? ALL : []).filter(function (p) { return group === 'gateways' ? isGateway(p.kind) : !isGateway(p.kind); });
+        items.sort(function (a, b) { return (a.priority == null ? 999 : a.priority) - (b.priority == null ? 999 : b.priority); });
+        if (items.length === 0) {
+            list.innerHTML = '<p class="muted">لا توجد عناصر في هذه المجموعة بعد. اضغط "+ إضافة".</p>';
+            return;
+        }
+        // A single malformed record must not blank out the whole list.
+        list.innerHTML = items.map(function (p) {
+            try { return card(p, group); }
+            catch (error) { return '<article class="pm-card"><p class="pm-error">تعذر عرض المزوّد ' + esc(p && p.id) + ': ' + esc(error.message) + '</p></article>'; }
+        }).join('');
     }
 
     function load(root, group) {
         var list = root.querySelector('.pm-list');
-        list.innerHTML = '<p class="muted">جارٍ التحميل...</p>';
-        Promise.all([api('/api/ai/providers'), api('/api/ai/providers/presets')]).then(function (results) {
-            ALL = results[0] || [];
-            PRESETS = (results[1] && results[1].presets) || [];
+        if (!list) return;
+        var token = (root.__pmLoad = (root.__pmLoad || 0) + 1);
+        var current = function () { return token === root.__pmLoad; };
+        list.innerHTML = '<p class="muted">جارٍ تحميل المزوّدين...</p>';
+
+        // Providers render as soon as they arrive — never wait for presets.
+        api('/api/ai/providers', { timeoutMs: 20000 }).then(function (providers) {
+            if (!current()) return;
+            ALL = Array.isArray(providers) ? providers : [];
+            render(root, group);
+        }).catch(function (error) {
+            if (!current()) return;
+            list.innerHTML = '<p class="pm-error">تعذر تحميل المزوّدين: ' + esc(error.message) +
+                ' <button type="button" class="secondary pm-retry">إعادة المحاولة</button></p>';
+            var retry = list.querySelector('.pm-retry');
+            if (retry) retry.addEventListener('click', function () { load(root, group); });
+        });
+
+        // Presets only feed the "add" form; a failure there must not block listing.
+        api('/api/ai/providers/presets', { timeoutMs: 20000 }).then(function (data) {
+            if (!current()) return;
+            PRESETS = (data && Array.isArray(data.presets)) ? data.presets : [];
             var presets = PRESETS.filter(function (p) { return group === 'gateways' ? isGateway(p.kind) : !isGateway(p.kind); });
             var select = root.querySelector('.pm-add-kind');
-            select.innerHTML = presets.map(function (p) { return '<option value="' + p.kind + '">' + esc(p.label) + '</option>'; }).join('');
-            applyPreset(root, presets[0]);
-            render(root, group);
+            if (select) {
+                select.innerHTML = presets.map(function (p) { return '<option value="' + esc(p.kind) + '">' + esc(p.label) + '</option>'; }).join('');
+                applyPreset(root, presets[0]);
+            }
             if (group === 'direct') loadCatalog(root, presets);
         }).catch(function (error) {
-            list.innerHTML = '<p class="muted">تعذر تحميل المزوّدين: ' + esc(error.message) + '</p>';
+            if (!current()) return;
+            var select = root.querySelector('.pm-add-kind');
+            if (select) select.innerHTML = '<option value="">تعذر تحميل القوالب: ' + esc(error.message) + '</option>';
         });
     }
 

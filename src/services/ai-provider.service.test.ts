@@ -4,6 +4,9 @@ import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-
 import { resetGenericAdapterCache } from '../lib/ai/image-providers/generic-http.js';
 import { AiProviderService } from './ai-provider.service.js';
 
+// Image probes go through gen-image, which is disabled outside production.
+process.env.NODE_ENV = 'production';
+
 test('Model Router prefers enabled Ollama when no default is configured', () => {
     const service = new AiProviderService();
     const local = { id: 'ollama-1', kind: 'ollama', enabled: true, baseUrl: 'http://127.0.0.1:11434', model: 'qwen2.5:0.5b' } as any;

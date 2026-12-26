@@ -30,8 +30,14 @@ export const testProvider = async (req: Request, res: Response) => {
 };
 
 export const listModels = async (req: Request, res: Response) => {
-    const models = await aiProviderService.listModels(String(req.params.id));
-    res.json({ success: true, data: models });
+    try {
+        const models = await aiProviderService.listModels(String(req.params.id));
+        res.json({ success: true, data: models });
+    } catch (error) {
+        // Keep the provider's actionable status message (401/403/404/429/5xx) visible.
+        const message = error instanceof Error ? error.message : String(error);
+        res.status(502).json({ success: false, error: message, code: 'models_unavailable' });
+    }
 };
 
 export const testImageProvider = async (req: Request, res: Response) => {
@@ -58,8 +64,14 @@ export const discoverImageSupport = async (req: Request, res: Response) => {
 };
 
 export const discoverOllama = async (req: Request, res: Response) => {
-    const result = await aiProviderService.discoverOllama(typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined);
-    res.json({ success: true, data: result });
+    try {
+        const result = await aiProviderService.discoverOllama(typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined);
+        res.json({ success: true, data: result });
+    } catch (error) {
+        // Surface the actionable message (addresses tried + Termux hint) instead of a generic 500.
+        const message = error instanceof Error ? error.message : String(error);
+        res.status(502).json({ success: false, error: message, code: 'ollama_unreachable' });
+    }
 };
 
 export const listPresets = (_req: Request, res: Response) => {

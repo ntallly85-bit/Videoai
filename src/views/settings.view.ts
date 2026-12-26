@@ -238,6 +238,12 @@ export function settingsPage(req: Request, nonce?: string): string {
                     ${toggleField('فحص الملفات قبل الاستخدام', 'media.verifyAssets', media.verifyAssets)}
                     ${toggleField('جلب الوسائط تلقائيًا', 'media.autoFetch', media.autoFetch)}
                     <label class="wide">الامتدادات المسموحة (فاصلة)<input data-path="media.allowedExtensions" value="${esc(media.allowedExtensions.join(', '))}"></label>
+                    <label class="wide">مزوّد توليد الصور (مستقل عن مزوّد المحادثة)
+                        <select data-path="media.imageProviderId" id="media-image-provider">
+                            <option value="">تلقائي (الأفضل المتاح ثم المحلي)</option>
+                        </select>
+                    </label>
+                    <p id="media-image-provider-status" class="muted">جارٍ تحميل مزوّدي الصور...</p>
                 </div>
                 <div class="sub-card">
                     <h3>استيراد ملف من الجهاز</h3>
@@ -433,6 +439,7 @@ ${providerManagerScript()}
                 if (input.type === 'checkbox') value = input.checked;
                 else if (input.type === 'number') value = Number(input.value);
                 else if (path === 'media.allowedExtensions' || path === 'assistant.allowedTasks') value = input.value.split(',').map(function (v) { return v.trim(); }).filter(Boolean);
+                else if (path === 'media.imageProviderId') value = input.value || null;
                 else value = input.value;
                 setPath(patch, path, value);
             });
@@ -660,6 +667,26 @@ ${providerManagerScript()}
         }).catch(function (error) { box.textContent = 'تعذر التحميل: ' + error.message; });
     }
     loadMedia();
+    // Independent image-provider selector (separate from the LLM default).
+    (function initImageProviderSelect() {
+        var select = document.getElementById('media-image-provider');
+        var statusText = document.getElementById('media-image-provider-status');
+        if (!select) return;
+        var saved = ${JSON.stringify(media.imageProviderId || '')};
+        api('/api/ai/image-providers').then(function (list) {
+            var usable = (Array.isArray(list) ? list : []).filter(function (p) { return p && p.supportsImageGeneration; });
+            var options = ['<option value="">تلقائي (الأفضل المتاح ثم المحلي)</option>'];
+            usable.forEach(function (p) {
+                options.push('<option value="' + esc(p.providerId) + '">' + esc(p.name) + ' — ' + esc(p.model || p.kind || '') + (p.isLocal ? ' (محلي)' : '') + '</option>');
+            });
+            if (saved && !usable.some(function (p) { return p.providerId === saved; })) {
+                options.push('<option value="' + esc(saved) + '">المحدد سابقًا: ' + esc(saved) + ' (غير متاح الآن)</option>');
+            }
+            select.innerHTML = options.join('');
+            if (saved) select.value = saved;
+            statusText.textContent = usable.length ? (usable.length + ' مزوّد صور صالح.') : 'لا يوجد مزوّد صور جاهز؛ سيعمل ComfyUI المحلي إن كان متاحًا وإلا يُستخدم البديل.';
+        }).catch(function (error) { statusText.textContent = 'تعذر تحميل مزوّدي الصور: ' + error.message; });
+    })();
     var importButton = document.getElementById('media-import-btn');
     if (importButton) {
         importButton.addEventListener('click', function () {
