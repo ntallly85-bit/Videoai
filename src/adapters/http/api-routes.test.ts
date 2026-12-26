@@ -119,7 +119,7 @@ test('api-routes registers all expected routes', async () => {
         namedExports: { healthCheck: () => {}, getStatus: () => {}, updateEnv: () => {} },
     });
     mock.module('./videos-controller', {
-        namedExports: { getVideos: () => {}, getVideoById: () => {} },
+        namedExports: { getVideos: () => {}, getVideoStatus: () => {}, streamVideo: () => {}, downloadVideo: () => {}, getVideoById: () => {} },
     });
     mock.module('./video-download-controller', {
         namedExports: { processDownloadRequest: () => {} },
@@ -185,6 +185,9 @@ test('api-routes registers all expected routes', async () => {
     const expectedRoutes: RouteInfo[] = [
         { method: 'GET', path: '/health' },
         { method: 'GET', path: '/videos' },
+        { method: 'GET', path: '/videos/:videoId/status' },
+        { method: 'GET', path: '/videos/:videoId/stream' },
+        { method: 'GET', path: '/videos/:videoId/download' },
         { method: 'GET', path: '/videos/:videoId' },
         { method: 'GET', path: '/voices' },
         { method: 'GET', path: '/setup/status' },
@@ -248,6 +251,9 @@ test('api-routes registers all expected routes', async () => {
         { method: 'DELETE', path: '/tts/elevenlabs' },
         { method: 'POST', path: '/tts/elevenlabs/test' },
         { method: 'GET', path: '/tts/elevenlabs/voices' },
+        { method: 'GET', path: '/tts/elevenlabs/models' },
+        { method: 'GET', path: '/tts/elevenlabs/usage' },
+        { method: 'POST', path: '/tts/elevenlabs/estimate' },
         { method: 'GET', path: '/ai/director/analytics' },
         { method: 'POST', path: '/ai/ollama/discover' },
         { method: 'GET', path: '/ai/providers/presets' },

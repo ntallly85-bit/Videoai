@@ -17,6 +17,12 @@ export interface VoiceConfig {
     rate: string; // e.g. '+0%', '-10%', '+20%'
     pitch: string; // e.g. '+0Hz', '-5Hz', '+10Hz'
     language?: string;
+    provider?: 'edge-tts' | 'elevenlabs' | 'voicebox' | 'openai-local' | 'xtts';
+    model?: string;
+    stability?: number;
+    similarityBoost?: number;
+    style?: number;
+    fallbackAllowed?: boolean;
 }
 
 /** A single speech-timed caption cue (relative to scene start, milliseconds). */
@@ -30,6 +36,7 @@ export interface AudioCaptionSegment {
 export interface AudioResult {
     path: string;
     duration: number;
+    provider?: string;
     /** Speech-timed caption cues captured from the TTS engine (Edge-TTS word boundaries). */
     captionSegments?: AudioCaptionSegment[];
 }

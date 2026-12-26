@@ -50,6 +50,10 @@ const getPexelsApiKey = () => process.env.PEXELS_API_KEY || '';
 const getGeminiApiKey = () => process.env.GEMINI_API_KEY || '';
 const getPixabayApiKey = () => process.env.PIXABAY_API_KEY || '';
 
+function throwIfAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) throw signal.reason ?? new Error('Visual search aborted.');
+}
+
 // ========================================================================
 // Gemini keyword optimization (shared between search and fetchVisualsForScene)
 // ========================================================================
@@ -155,7 +159,9 @@ export async function searchVideos(
     count: number = 15,
     page: number = 1,
     orientation: 'portrait' | 'landscape' | 'square' | '' = '',
+    signal?: AbortSignal,
 ): Promise<MediaAsset[]> {
+    throwIfAborted(signal);
     const apiKey = getPexelsApiKey();
     if (!apiKey) {
         console.log('⚠ [PEXELS] No API key set — skipping Pexels video search. Free sources will be used as fallback.');
@@ -176,6 +182,7 @@ export async function searchVideos(
             headers: { Authorization: apiKey },
             params,
             timeout: 15000,
+            signal,
         });
 
         const videos: MediaAsset[] = (response.data?.videos || []).map((v: any) => {
@@ -201,10 +208,12 @@ export async function searchVideos(
 
         return videos.filter((v) => v.url && v.width >= MIN_WIDTH);
     } catch (error: any) {
+        if (signal?.aborted) throw signal.reason ?? error;
         if (error?.response?.status === 429) {
             console.log('⚠ [PEXELS] Rate limited (429), retrying after 5s…');
             await sleep(5000);
-            return searchVideos(query, count, page, orientation);
+            throwIfAborted(signal);
+            return searchVideos(query, count, page, orientation, signal);
         }
         recordProviderFailure('pexels', error?.message || String(error));
         console.log(`⚠ [PEXELS] Video search error: ${error?.message || error}`);
@@ -222,7 +231,9 @@ export async function searchImages(
     page: number = 1,
     orientation: 'portrait' | 'landscape' | 'square' | '' = '',
     minWidth?: number,
+    signal?: AbortSignal,
 ): Promise<MediaAsset[]> {
+    throwIfAborted(signal);
     const apiKey = getPexelsApiKey();
     if (!apiKey) {
         console.log('⚠ [PEXELS] No API key set — skipping Pexels image search. Free sources will be used as fallback.');
@@ -242,6 +253,7 @@ export async function searchImages(
             headers: { Authorization: apiKey },
             params,
             timeout: 15000,
+            signal,
         });
 
         let photos = (response.data?.photos || response.data?.media || []).map((p: any) => ({
@@ -258,9 +270,11 @@ export async function searchImages(
 
         return photos;
     } catch (error: any) {
+        if (signal?.aborted) throw signal.reason ?? error;
         if (error?.response?.status === 429) {
             await sleep(5000);
-            return searchImages(query, count, page, orientation, minWidth);
+            throwIfAborted(signal);
+            return searchImages(query, count, page, orientation, minWidth, signal);
         }
         recordProviderFailure('pexels', error?.message || String(error));
         return [];
@@ -353,7 +367,9 @@ export async function searchPixabayVideos(
     query: string,
     count: number = 15,
     orientation: 'portrait' | 'landscape' | 'all' = 'all',
+    signal?: AbortSignal,
 ): Promise<MediaAsset[]> {
+    throwIfAborted(signal);
     const apiKey = getPixabayApiKey();
     if (!apiKey) return [];
 
@@ -369,6 +385,7 @@ export async function searchPixabayVideos(
         const response = await axios.get('https://pixabay.com/api/videos/', {
             params,
             timeout: 15000,
+            signal,
         });
 
         const hits = response.data?.hits || [];
@@ -399,9 +416,11 @@ export async function searchPixabayVideos(
 
         return videos.filter((v) => v.url && v.width >= MIN_WIDTH);
     } catch (error: any) {
+        if (signal?.aborted) throw signal.reason ?? error;
         if (error?.response?.status === 429) {
             await sleep(5000);
-            return searchPixabayVideos(query, count, orientation);
+            throwIfAborted(signal);
+            return searchPixabayVideos(query, count, orientation, signal);
         }
         recordProviderFailure('pixabay', error?.message || String(error));
         return [];
@@ -418,7 +437,9 @@ export async function fetchVisualsForScene(
     orientation: 'portrait' | 'landscape' | 'none' | 'square' = 'portrait',
     _outputDir?: string,
     resultIndex: number = 0,
+    signal?: AbortSignal,
 ): Promise<MediaAsset | MediaAsset[] | null> {
+    throwIfAborted(signal);
     if (!keywords || keywords.length === 0) return null;
 
     // 'square' is a valid final-frame aspect but the cache-key helpers and
@@ -468,11 +489,12 @@ export async function fetchVisualsForScene(
     }
 
     for (const q of queriesToTry) {
+        throwIfAborted(signal);
         try {
             // ── PEXELS (★ RECOMMENDED PRIMARY) ──────────────────────────
             if (hasPexelsKey) {
                 if (preferVideo) {
-                    const videos = await searchVideos(q, 15, 1, orientation === 'none' ? '' : orientation);
+                    const videos = await searchVideos(q, 15, 1, orientation === 'none' ? '' : orientation, signal);
                     if (videos.length > 0) {
                         const pickIndex = Math.min(resultIndex, videos.length - 1);
                         const pick = videos[pickIndex];
@@ -485,7 +507,7 @@ export async function fetchVisualsForScene(
                     }
                     console.log(`  ⚠ [PEXELS] No video results for "${q}" — trying fallback sources…`);
                 } else {
-                    const images = await searchImages(q, 15, 1, orientation === 'none' ? '' : orientation);
+                    const images = await searchImages(q, 15, 1, orientation === 'none' ? '' : orientation, undefined, signal);
                     if (images.length > 0) {
                         const pickIndex = Math.min(resultIndex, images.length - 1);
                         const pick = images[pickIndex];
@@ -502,7 +524,7 @@ export async function fetchVisualsForScene(
 
             // ── PIXABAY (secondary fallback) ────────────────────────────
             if (preferVideo) {
-                const pixabayVideos = await searchPixabayVideos(q, 15, orientation === 'none' ? 'all' : orientation as any);
+                const pixabayVideos = await searchPixabayVideos(q, 15, orientation === 'none' ? 'all' : orientation as any, signal);
                 if (pixabayVideos.length > 0) {
                     const pickIndex = Math.min(resultIndex, pixabayVideos.length - 1);
                     const pick = pixabayVideos[pickIndex];
@@ -589,6 +611,7 @@ export async function fetchVisualsForScene(
                 } catch { /* next source / placeholder */ }
             }
         } catch (e) {
+            if (signal?.aborted) throw signal.reason ?? e;
             console.log(`⚠ [FETCH] Error querying "${q}": ${(e as Error).message}`);
             continue;
         }
@@ -597,7 +620,7 @@ export async function fetchVisualsForScene(
     // Last resort: try the opposite type (image → video or video → image)
     try {
         const oppositeKind = preferVideo ? 'image' : 'video';
-        const result = await fetchVisualsForScene(keywords, oppositeKind !== 'image', orientation, undefined, resultIndex);
+        const result = await fetchVisualsForScene(keywords, oppositeKind !== 'image', orientation, undefined, resultIndex, signal);
         if (result) {
             if (Array.isArray(result)) {
                 if (result.length > 0) {
@@ -611,10 +634,14 @@ export async function fetchVisualsForScene(
                 return result;
             }
         }
-    } catch { /* give up */ }
+    } catch (error) {
+        if (signal?.aborted) throw signal.reason ?? error;
+        /* give up */
+    }
 
     console.log(`  ✗ No visual assets found for "${query}" from any source — generating offline placeholder card.`);
     try {
+        throwIfAborted(signal);
         return await generatePlaceholderAsset(query, cacheOrientation);
     } catch (e) {
         console.log(`  ✗ Placeholder generation also failed: ${(e as Error).message}`);

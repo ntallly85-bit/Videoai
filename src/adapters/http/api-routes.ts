@@ -115,6 +115,9 @@ router.put('/tts/elevenlabs', requireLocalAccess, validateRequest({ body: eleven
 router.delete('/tts/elevenlabs', requireLocalAccess, ElevenLabsController.remove);
 router.post('/tts/elevenlabs/test', requireLocalAccess, asyncHandler(ElevenLabsController.test));
 router.get('/tts/elevenlabs/voices', requireLocalAccess, asyncHandler(ElevenLabsController.voices));
+router.get('/tts/elevenlabs/models', requireLocalAccess, asyncHandler(ElevenLabsController.models));
+router.get('/tts/elevenlabs/usage', requireLocalAccess, asyncHandler(ElevenLabsController.usage));
+router.post('/tts/elevenlabs/estimate', requireLocalAccess, ElevenLabsController.estimate);
 router.patch('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: aiProviderUpdateSchema }), AiProvidersController.updateProvider);
 router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.deleteProvider);
 router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));

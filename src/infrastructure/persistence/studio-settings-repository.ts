@@ -47,6 +47,8 @@ export type SavedVoice = {
     language: string;
     speed: number;
     pitch: number;
+    model?: string;
+    channelId?: string | null;
 };
 
 export type AudioSettings = {
@@ -54,6 +56,8 @@ export type AudioSettings = {
     provider: 'edge-tts' | 'elevenlabs' | 'voicebox' | 'openai-local' | 'xtts';
     language: string;
     voice: string;
+    model: string;
+    elevenLabsFallback: boolean;
     speed: number;
     pitch: number;
     personalAudio: string;
@@ -154,6 +158,8 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         provider: 'edge-tts',
         language: 'arabic',
         voice: '',
+        model: 'eleven_multilingual_v2',
+        elevenLabsFallback: true,
         speed: 0,
         pitch: 0,
         personalAudio: '',
@@ -262,6 +268,8 @@ export function normalizeStudioSettings(raw: unknown): StudioSettings {
                       language: str(voice.language, 'arabic', 40),
                       speed: num(voice.speed, -100, 100, 0),
                       pitch: num(voice.pitch, -50, 50, 0),
+                      model: str(voice.model, 'eleven_multilingual_v2', 100),
+                      channelId: nullableId(voice.channelId, null),
                   } as SavedVoice;
               })
               .filter((entry: SavedVoice | undefined): entry is SavedVoice => Boolean(entry))
@@ -323,6 +331,8 @@ export function normalizeStudioSettings(raw: unknown): StudioSettings {
             ),
             language: str(audio.language, 'arabic', 40),
             voice: str(audio.voice, '', 120),
+            model: str(audio.model, 'eleven_multilingual_v2', 100),
+            elevenLabsFallback: bool(audio.elevenLabsFallback, true),
             speed: num(audio.speed, -100, 100, 0),
             pitch: num(audio.pitch, -50, 50, 0),
             personalAudio: str(audio.personalAudio, '', 200),

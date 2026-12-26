@@ -14,7 +14,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPowerShellEncodedAsync } from './voice-engine.js';
 
-test('async runner: a slow command is killed by the tree-kill timer, never hangs', async () => {
+const windowsOnly = process.platform === 'win32' ? false : 'PowerShell process-tree tests require Windows';
+
+test('async runner: a slow command is killed by the tree-kill timer, never hangs', { skip: windowsOnly }, async () => {
     const t0 = Date.now();
     // `timeout 600` is a command that sleeps — but we cap at 2s so the
     // hard timer MUST fire and resolve well before 600s.
@@ -25,7 +27,7 @@ test('async runner: a slow command is killed by the tree-kill timer, never hangs
     assert.strictEqual(typeof r.status, 'number'); // null (killed) or exit code
 });
 
-test('async runner: a fast command resolves normally', async () => {
+test('async runner: a fast command resolves normally', { skip: windowsOnly }, async () => {
     const t0 = Date.now();
     const r = await runPowerShellEncodedAsync('Write-Output "ok"', process.env, 10000);
     assert.strictEqual(r.timedOut, false);

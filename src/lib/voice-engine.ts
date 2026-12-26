@@ -402,6 +402,57 @@ export function runEdgeTts(args: string[], timeout = 60000): string {
     return result.stdout || '';
 }
 
+export function runEdgeTtsAsync(args: string[], timeoutMs = 60000, signal?: AbortSignal): Promise<string> {
+    const runtime = resolveEdgeTtsRuntime();
+    if (!runtime) return Promise.reject(new Error(buildVoiceEngineUnavailableMessage()));
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Edge-TTS aborted.'));
+
+    return new Promise((resolve, reject) => {
+        const child = spawn(runtime.command, [...runtime.argsPrefix, ...args], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            shell: false,
+            windowsHide: true,
+        });
+        let stdout = '';
+        let stderr = '';
+        let stopReason: Error | undefined;
+        let settled = false;
+        let escalation: NodeJS.Timeout | undefined;
+        const cleanup = () => {
+            clearTimeout(timeout);
+            if (escalation) clearTimeout(escalation);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        const terminate = (reason: Error) => {
+            if (stopReason || settled) return;
+            stopReason = reason;
+            try { child.kill('SIGTERM'); } catch { /* close remains the completion boundary */ }
+            escalation = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* exited */ } }, 1000);
+            escalation.unref?.();
+        };
+        const onAbort = () => terminate(signal?.reason instanceof Error ? signal.reason : new Error('Edge-TTS aborted.'));
+        const timeout = setTimeout(() => terminate(new Error(`Edge-TTS timed out after ${timeoutMs}ms.`)), timeoutMs);
+        timeout.unref?.();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        if (signal?.aborted) onAbort();
+        child.stdout?.on('data', (chunk: Buffer | string) => { stdout += chunk.toString(); });
+        child.stderr?.on('data', (chunk: Buffer | string) => { stderr += chunk.toString(); });
+        child.on('error', (error) => {
+            settled = true;
+            cleanup();
+            reject(stopReason ?? error);
+        });
+        child.on('close', (code) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (stopReason) reject(stopReason);
+            else if (code === 0) resolve(stdout);
+            else reject(new Error(`Edge-TTS failed (exit ${code}). ${stderr.trim().slice(0, 500)}`));
+        });
+    });
+}
+
 // ─── Dynamic voice list ───────────────────────────────────────────────────────
 
 export function getDynamicVoices(): Record<string, VoiceMetadata[]> {

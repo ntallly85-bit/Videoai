@@ -80,10 +80,12 @@ import ffprobePath from 'ffprobe-static';
 export async function getVideoMetadata(
     filePath: string,
     renderFps: number = DEFAULT_RENDER_FPS,
+    signal?: AbortSignal,
 ): Promise<VideoMetadata> {
     try {
+        if (signal?.aborted) throw signal.reason ?? new Error('FFprobe aborted.');
         const ffprobeCmd = typeof ffprobePath === 'string' ? ffprobePath : (ffprobePath as any)?.path || 'ffprobe';
-        const timeoutMs = Number(process.env.AGENTIC_FFPROBE_TIMEOUT_MS || 15000);
+        const timeoutMs = Math.max(1, Number(process.env.AGENTIC_FFPROBE_TIMEOUT_MS || 15000));
         const out = await new Promise<string>((resolve, reject) => {
             const child = spawn(
                 ffprobeCmd,
@@ -95,19 +97,42 @@ export async function getVideoMetadata(
                     'format=duration:stream=codec_type,duration,avg_frame_rate,r_frame_rate,nb_frames,nb_read_frames',
                     filePath,
                 ],
-                { encoding: 'utf-8' as const, stdio: ['pipe', 'pipe', 'pipe'] } as any,
+                { stdio: ['ignore', 'pipe', 'pipe'] },
             );
             let stdout = '';
             let stderr = '';
-            const t = setTimeout(() => {
-                try { child.kill('SIGKILL'); } catch { /* ignore */ }
-                reject(new Error('ffprobe timed out'));
-            }, timeoutMs);
+            let stopReason: Error | undefined;
+            let killTimer: NodeJS.Timeout | undefined;
+            const cleanup = () => {
+                clearTimeout(t);
+                if (killTimer) clearTimeout(killTimer);
+                signal?.removeEventListener('abort', onAbort);
+            };
+            const stop = (reason: Error) => {
+                if (stopReason) return;
+                stopReason = reason;
+                try {
+                    child.kill('SIGTERM');
+                    killTimer = setTimeout(() => {
+                        try { child.kill('SIGKILL'); } catch { /* process may have exited */ }
+                    }, 1000);
+                    killTimer.unref?.();
+                } catch { /* close/error event below settles only after process ends */ }
+            };
+            const onAbort = () => stop(signal?.reason instanceof Error ? signal.reason : new Error('FFprobe aborted.'));
+            const t = setTimeout(() => stop(new Error(`FFprobe timed out after ${timeoutMs}ms.`)), timeoutMs);
+            t.unref?.();
+            signal?.addEventListener('abort', onAbort, { once: true });
+            if (signal?.aborted) onAbort();
             child.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
             child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
-            child.on('error', (e: Error) => { clearTimeout(t); reject(e); });
+            child.on('error', (e: Error) => {
+                cleanup();
+                reject(stopReason ?? e);
+            });
             child.on('close', (code: number) => {
-                clearTimeout(t);
+                cleanup();
+                if (stopReason) return reject(stopReason);
                 if (code !== 0) reject(new Error(stderr?.trim() || 'FFprobe failed'));
                 else resolve(stdout);
             });
@@ -131,7 +156,8 @@ export async function getVideoMetadata(
         const frameCount = parsePositiveInteger(framesStr) ?? Math.floor(duration * frameRate);
         const trimAfterFrames = Math.max(1, frameCount - SAFE_VIDEO_END_BUFFER_FRAMES);
         return { durationSeconds: duration, trimAfterFrames };
-    } catch {
+    } catch (error) {
+        if (signal?.aborted || (error instanceof Error && /timed out/i.test(error.message))) throw error;
         const fallbackDuration = estimateVideoDurationFromSize(filePath) ?? 10;
         return {
             durationSeconds: fallbackDuration,

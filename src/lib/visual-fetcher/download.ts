@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import axios from 'axios';
+import { randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import { logInfo } from '../../runtime';
 import { getCached as assetGetCached, storeCached as assetStoreCached } from '../asset-cache';
 import { isSafeUrl } from '../net-safety';
@@ -72,7 +74,8 @@ function getRetryAfterMs(err: unknown): number {
  * Stream a URL to `partPath` with resume + stall guard. Re-issuing with a Range
  * header continues a partially downloaded `.part` instead of restarting.
  */
-async function streamToFile(url: string, partPath: string, resumeFrom = 0): Promise<number> {
+async function streamToFile(url: string, partPath: string, resumeFrom = 0, signal?: AbortSignal): Promise<number> {
+    if (signal?.aborted) throw signal.reason ?? new Error('Download aborted.');
     const headers: Record<string, string> = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
         'Referer': 'https://www.google.com/',
@@ -96,6 +99,7 @@ async function streamToFile(url: string, partPath: string, resumeFrom = 0): Prom
         // hangs the pipeline forever (observed in matrix QA).
         timeout: 30000,
         headers,
+        signal,
     });
 
     const supportsResume = response.status === 206;
@@ -119,33 +123,11 @@ async function streamToFile(url: string, partPath: string, resumeFrom = 0): Prom
     stallTimer.unref?.(); // never hold the process open on its own
 
     try {
-        await new Promise<void>((resolve, reject) => {
-            response.data.on('data', (chunk: Buffer) => {
-                lastChunk = Date.now();
-                written += chunk.length;
-            });
-            response.data.on('error', (err: Error) => {
-                clearInterval(stallTimer);
-                writer.destroy();
-                reject(err);
-            });
-            writer.on('error', (err: Error) => {
-                clearInterval(stallTimer);
-                reject(err);
-            });
-            writer.on('finish', () => {
-                clearInterval(stallTimer);
-                resolve();
-            });
-            // Belt-and-braces: if either stream closes without 'finish' or
-            // 'error' having settled the promise, settle it here instead of
-            // hanging (destroy() without an error emits only 'close').
-            writer.on('close', () => {
-                clearInterval(stallTimer);
-                reject(new Error(stalled ? `Download stalled after ${DOWNLOAD_STALL_TIMEOUT_MS}ms (${written} bytes)` : 'download stream closed prematurely'));
-            });
-            response.data.pipe(writer);
+        response.data.on('data', (chunk: Buffer) => {
+            lastChunk = Date.now();
+            written += chunk.length;
         });
+        await pipeline(response.data, writer, signal ? { signal } : {});
     } catch (err) {
         clearInterval(stallTimer);
         if (stalled) throw new Error(`Download stalled after ${DOWNLOAD_STALL_TIMEOUT_MS}ms (${written} bytes)`);
@@ -168,11 +150,17 @@ export async function downloadMedia(
     url: string,
     outputDir: string,
     filename: string,
+    options: { signal?: AbortSignal } = {},
 ): Promise<DownloadResult> {
+    const { signal } = options;
+    let temporaryPath: string | undefined;
     try {
+        if (signal?.aborted) throw signal.reason ?? new Error('Download aborted.');
         const outputPath = path.resolve(outputDir, filename);
         fs.mkdirSync(outputDir, { recursive: true });
-        const partPath = `${outputPath}.part`;
+        // A retry/job must never append into another attempt's partial file.
+        const partPath = `${outputPath}.${process.pid}.${randomUUID()}.part`;
+        temporaryPath = partPath;
 
         // Check cache first
         const cached = assetGetCached(url, 0);
@@ -193,24 +181,21 @@ export async function downloadMedia(
         const safe = isSafeUrl(url);
         if (!safe.ok) throw new Error(`refused unsafe download URL: ${safe.reason}`);
 
-        const existing = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
-        await withRetry(() => streamToFile(url, partPath, existing), {
+        await withRetry(() => {
+            if (signal?.aborted) throw signal.reason ?? new Error('Download aborted.');
+            const existing = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
+            return streamToFile(url, partPath, existing, signal);
+        }, {
             retries: 3,
             baseMs: 8000,
             maxMs: 60000,
             jitter: 0.3,
             label: `download:${filename}`,
-            shouldRetry: isDownloadRetryable,
+            shouldRetry: (error) => !signal?.aborted && isDownloadRetryable(error),
             getRetryAfter: getRetryAfterMs,
         });
 
-        if (fs.existsSync(partPath)) {
-            // On Windows, rename over an existing file fails with EPERM.
-            // A stale outputPath means a previous (possibly concurrent) attempt
-            // produced it — drop it so the fresh download wins.
-            if (fs.existsSync(outputPath)) fs.rmSync(outputPath, { force: true });
-            fs.renameSync(partPath, outputPath);
-        } else if (!fs.existsSync(outputPath)) {
+        if (!fs.existsSync(partPath)) {
             // The .part file vanished between streamToFile finishing and the
             // rename (e.g. a concurrent session pruning workspace/jobs). Treat
             // it as a clean, retryable failure instead of a raw ENOENT.
@@ -219,13 +204,20 @@ export async function downloadMedia(
             );
         }
 
-        // Cache the downloaded file
+        if (signal?.aborted) throw signal.reason ?? new Error('Download aborted.');
+        const meta = await getVideoMetadata(partPath, DEFAULT_RENDER_FPS, signal);
+        // Publish only after the temporary download has been probed. Replacing
+        // an older destination is safe here because the new file is complete.
+        if (fs.existsSync(outputPath)) fs.rmSync(outputPath, { force: true });
+        fs.renameSync(partPath, outputPath);
+        temporaryPath = undefined;
+
+        // Cache the downloaded file only after atomic publication.
         const stat = fs.statSync(outputPath);
         if (stat.size > 0) {
             assetStoreCached(url, outputPath);
         }
 
-        const meta = await getVideoMetadata(outputPath);
         return {
             path: outputPath,
             width: 0,
@@ -234,8 +226,10 @@ export async function downloadMedia(
             videoTrimAfterFrames: meta.trimAfterFrames,
         };
     } catch (error: any) {
+        if (temporaryPath && fs.existsSync(temporaryPath)) {
+            try { fs.unlinkSync(temporaryPath); } catch { /* best effort after stream closes */ }
+        }
         console.log(`⚠ [DOWNLOAD] Failed to download ${url}: ${error?.message || error}`);
         throw error;
     }
 }
-

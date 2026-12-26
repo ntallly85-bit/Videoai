@@ -1,8 +1,8 @@
 import { bundle } from '@remotion/bundler';
-import { renderMedia, selectComposition, renderStill } from '@remotion/renderer';
+import { renderMedia, selectComposition, renderStill, makeCancelSignal } from '@remotion/renderer';
 import * as path from 'path';
 import * as fs from 'fs';
-import { spawnSync } from 'child_process';
+import { runFfmpeg } from './lib/ffmpeg';
 import { cleanupAssets } from './lib/cleaner';
 import { logError, logInfo, logWarn, writeProgress } from './shared/logging/runtime-logging';
 import { resolveProjectPath, resolvePublicFilePath, resolveRuntimePublicPath, resolveWorkspacePath } from './shared/runtime/paths';
@@ -82,6 +82,27 @@ function throwIfCancelled(shouldCancel?: () => boolean): void {
     if (shouldCancel?.()) {
         throw new JobCancellationError();
     }
+}
+
+export function monitorRemotionCancellation(shouldCancel: (() => boolean) | undefined, cancel: () => void): () => void {
+    if (!shouldCancel) return () => undefined;
+    let cancelled = false;
+    const timer = setInterval(() => {
+        try {
+            if (shouldCancel()) {
+                cancelled = true;
+                clearInterval(timer);
+                cancel();
+            }
+        } catch {
+            if (cancelled) return;
+            cancelled = true;
+            clearInterval(timer);
+            cancel();
+        }
+    }, 100);
+    timer.unref?.();
+    return () => clearInterval(timer);
 }
 
 function getChromiumOptions() {
@@ -267,6 +288,7 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
                 serveUrl: bundleLocation,
                 id: 'SingleScene',
                 browserExecutable,
+                timeoutInMilliseconds: 60_000,
                 inputProps: {
                     scene: firstScene,
                     isFirstScene: true,
@@ -283,10 +305,14 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
             thumbnailComposition.height = height;
             thumbnailComposition.durationInFrames = Math.round(firstScene.duration * fps);
 
-            await renderStill({
+            const stillCancellation = makeCancelSignal();
+            const stopStillCancellationMonitor = monitorRemotionCancellation(shouldCancel, stillCancellation.cancel);
+            try {
+                await renderStill({
                 composition: thumbnailComposition,
                 serveUrl: bundleLocation,
                 output: thumbnailLocation,
+                cancelSignal: stillCancellation.cancelSignal,
                 frame: Math.min(30, Math.floor(thumbnailComposition.durationInFrames / 2)),
                 inputProps: {
                     scene: firstScene,
@@ -300,7 +326,10 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
                     captionSegments: sceneCaptionSegments[0],
                     subtitleMode,
                 },
-            });
+                });
+            } finally {
+                stopStillCancellationMonitor();
+            }
 
             console.log(`✅ [RENDER] Thumbnail saved: ${thumbnailLocation}`);
         } else {
@@ -350,6 +379,7 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
             console.log(`\n🎬 Scene ${i + 1}/${sceneData.scenes.length}: "${scene.voiceoverText.substring(0, 40)}..."`);
             console.log(`   Duration: ${scene.duration}s (${sceneDurationFrames} frames)`);
 
+            let stopRenderCancellationMonitor: () => void = () => undefined;
             try {
                 // SAFETY CHECK: Ensure visual asset exists
                 if (scene.visual?.localPath) {
@@ -380,6 +410,7 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
                     serveUrl: bundleLocation,
                     id: 'SingleScene',
                     browserExecutable,
+                    timeoutInMilliseconds: 60_000,
                     inputProps: {
                         scene,
                         isFirstScene,
@@ -399,7 +430,9 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
                 composition.height = height;
                 composition.durationInFrames = sceneDurationFrames;
 
-                // Render the segment
+                // Render the segment. Remotion's CancelSignal closes the active render work.
+                const renderCancellation = makeCancelSignal();
+                stopRenderCancellationMonitor = monitorRemotionCancellation(shouldCancel, renderCancellation.cancel);
                 await renderMedia({
                     composition,
                     serveUrl: bundleLocation,
@@ -420,6 +453,7 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
                     },
                     crf: 18,
                     timeoutInMilliseconds: 300000, // 5 min per scene max
+                    cancelSignal: renderCancellation.cancelSignal,
                     concurrency: 1,
                     chromiumOptions: getChromiumOptions(),
                     onProgress: ({ progress }) => {
@@ -428,6 +462,7 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
                         writeProgress(`\r   ⏳ Progress: ${percent}%`);
                     },
                 });
+                stopRenderCancellationMonitor();
                 throwIfCancelled(shouldCancel);
 
                 const sceneTime = Date.now() - sceneStart;
@@ -440,8 +475,10 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
                 cumulativeFrames += sceneDurationFrames;
                 renderedCount++;
             } catch (sceneError: any) {
+                stopRenderCancellationMonitor();
                 // Per-scene crash isolation: log the failure and continue to the next scene
                 // instead of crashing the entire render pipeline.
+                throwIfCancelled(shouldCancel);
                 if (isJobCancellationError(sceneError)) {
                     throw sceneError; // Always respect cancellation
                 }
@@ -479,6 +516,7 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
             console.warn(
                 `⚠️ [RENDER] Failed scenes: ${failedScenes.join(', ')} — these will be missing from the final video`,
             );
+            throw new Error(`Required scene renders failed (${failedScenes.join(', ')}); refusing partial-video completion.`);
         }
 
         // ══════════════════════════════════════════════════════════════════
@@ -515,24 +553,18 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
         const concatList = validSegments.map((segmentPath) => `file '${segmentPath.replace(/\\/g, '/')}'`).join('\n');
         fs.writeFileSync(concatListPath, concatList);
 
-        // Run FFmpeg concat (lossless copy)
-        // Detect FFmpeg path - try to use ffmpeg-static
-        let ffmpegPath = 'ffmpeg';
-        try {
-            const ffmpegStatic = _require('ffmpeg-static');
-            if (ffmpegStatic) ffmpegPath = ffmpegStatic;
-        } catch (e) {
-            console.log('⚠️ [RENDER] Could not resolve ffmpeg-static, falling back to global command');
-        }
-
-        console.log(`   🛠️  Using FFmpeg: ${ffmpegPath}`);
+        // Run FFmpeg concat (lossless copy) through the shared async runner.
+        console.log(`   🛠️  Using FFmpeg: ${process.env.FFMPEG_BIN || 'configured ffmpeg binary'}`);
 
         const concatArgs = ['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', finalOutput];
 
+        const concatAbort = new AbortController();
+        const stopConcatMonitor = monitorRemotionCancellation(shouldCancel, () => concatAbort.abort());
         try {
-            const result = spawnSync(ffmpegPath, concatArgs, { stdio: 'pipe', encoding: 'utf-8' });
-            if (result.status !== 0) throw new Error(result.stderr?.trim() || 'FFmpeg concat failed');
+            await runFfmpeg(concatArgs, { timeoutMs: 10 * 60_000, signal: concatAbort.signal });
         } catch (ffmpegError: any) {
+            throwIfCancelled(shouldCancel);
+            if (/timed out|aborted/i.test(ffmpegError?.message || '')) throw ffmpegError;
             // Try with re-encoding if concat copy fails
             console.log('⚠️ [RENDER] Lossless concat failed, trying with re-encode...');
             throwIfCancelled(shouldCancel);
@@ -554,12 +586,14 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
             ];
 
             try {
-                const result = spawnSync(ffmpegPath, reencodeArgs, { stdio: 'pipe', encoding: 'utf-8' });
-                if (result.status !== 0) throw new Error(result.stderr?.trim() || 'FFmpeg re-encode failed');
+                await runFfmpeg(reencodeArgs, { timeoutMs: 10 * 60_000, signal: concatAbort.signal });
             } catch (reencodeError: any) {
+                throwIfCancelled(shouldCancel);
                 console.error(`❌ [RENDER] FFmpeg failed: ${reencodeError.message}`);
                 throw reencodeError;
             }
+        } finally {
+            stopConcatMonitor();
         }
 
         // Get final file info
@@ -658,6 +692,7 @@ export const renderVideo = async (outputDir: string = resolveProjectPath('output
         console.log(`   Duration: ${sceneData.totalDuration}s`);
         console.log('\n');
     } catch (err: any) {
+        throwIfCancelled(shouldCancel);
         const totalTime = Date.now() - totalStartTime;
 
         console.log('\n╔════════════════════════════════════════════════════════════════╗');

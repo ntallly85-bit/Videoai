@@ -13,7 +13,8 @@ import { INPUT_ASSET_ROOT, inputAssetPath } from './lib/path-safety';
 
 import { createPipelineWorkspace, ensurePipelineWorkspace, toPublicRelativePath } from './pipeline-workspace';
 import { JobCancellationError } from './lib/job-cancellation';
-import { withDeadline } from './lib/with-deadline';
+import { runAbortableStage, withDeadline } from './lib/with-deadline';
+import { studioSettingsRepository } from './infrastructure/persistence/studio-settings-repository';
 
 const console = {
     log: (...args: unknown[]) => logInfo(...args),
@@ -38,6 +39,9 @@ interface GenerationOptions {
     shouldCancel?: () => boolean;
     orientation?: 'portrait' | 'landscape';
     voice?: string;
+    voiceProvider?: 'edge-tts' | 'elevenlabs' | 'voicebox' | 'openai-local' | 'xtts';
+    voiceModel?: string;
+    channelId?: string;
     title?: string;
     showText?: boolean;
     defaultVideo?: string;
@@ -83,7 +87,13 @@ export async function generateVideo(
 
     let backgroundMusic = options.backgroundMusic;
 
-    let voice = options.voice;
+    const studioSettings = studioSettingsRepository.get();
+    const savedAudioSettings = studioSettings.audio;
+    const activeChannelId = options.channelId || studioSettings.identity.channelId || undefined;
+    const channelVoice = activeChannelId
+        ? savedAudioSettings.savedVoices.find((profile) => profile.channelId === activeChannelId)
+        : undefined;
+    let voice = options.voice || channelVoice?.voice || savedAudioSettings.voice;
     if (!voice && language) {
         voice = LANGUAGE_DEFAULTS[language.toLowerCase()];
     }
@@ -95,6 +105,15 @@ export async function generateVideo(
     const PIPELINE_TIMEOUT_MS = 30 * 60 * 1000;
     const pipelineDeadline = totalStartTime + PIPELINE_TIMEOUT_MS;
     const workspace = createPipelineWorkspace(outputDir, publicId);
+    const jobId = publicId || path.basename(path.resolve(outputDir));
+    const runStage = <T>(stage: string, timeoutMs: number, operation: (signal: AbortSignal) => Promise<T>) =>
+        runAbortableStage({
+            jobId,
+            stage,
+            timeoutMs: Math.max(1, Math.min(timeoutMs, pipelineDeadline - Date.now())),
+            shouldCancel: () => Boolean(shouldCancel?.()),
+            operation,
+        });
 
     const reportProgress = (step: string, percent: number, message: string) => {
         throwIfCancelled(shouldCancel);
@@ -226,7 +245,9 @@ export async function generateVideo(
                         };
 
                         if (isVideo) {
-                            const videoMetadata = await withDeadline(() => getVideoMetadata(targetPath), pipelineDeadline, `probe scene ${i + 1}`);
+                            const videoMetadata = await runStage(`ffprobe-scene-${i + 1}`, 30_000, (signal) =>
+                                getVideoMetadata(targetPath, undefined, signal),
+                            );
                             visual.videoDuration = videoMetadata.durationSeconds;
                             visual.videoTrimAfterFrames = videoMetadata.trimAfterFrames;
                         }
@@ -234,19 +255,15 @@ export async function generateVideo(
                 }
 
                 if (!visual) {
-                    visual = await withDeadline(
-                        () => fetchVisualsForScene(scene.searchKeywords, true, orientation, scene.voiceoverText),
-                        pipelineDeadline,
-                        `visual search for scene ${i + 1}`,
+                    visual = await runStage(`visual-search-${i + 1}`, 120_000, (signal) =>
+                        fetchVisualsForScene(scene.searchKeywords, true, orientation, scene.voiceoverText, 0, signal),
                     );
 
                     if (visual && visual.type === 'video') {
                         try {
                             const filename = `scene_${i + 1}.mp4`;
-                            const downloadResult = await withDeadline(
-                                () => downloadMedia(visual.url, videoDir, filename),
-                                pipelineDeadline,
-                                `visual download for scene ${i + 1}`,
+                            const downloadResult = await runStage(`visual-download-${i + 1}`, 5 * 60_000, (signal) =>
+                                downloadMedia(visual.url, videoDir, filename, { signal }),
                             );
                             if (downloadResult.videoTrimAfterFrames && downloadResult.videoTrimAfterFrames < 5) {
                                 throw new Error(`Downloaded video clip is too short to render reliably: ${filename}`);
@@ -295,10 +312,10 @@ export async function generateVideo(
                             localPath: toPublicRelativePath(fallbackPathVisuals),
                         };
                         if (!isImage) {
-                            const videoMetadata = await withDeadline(
-                                () => getVideoMetadata(fallbackPathVisuals),
-                                pipelineDeadline,
-                                `probe fallback for scene ${i + 1}`,
+                            const videoMetadata = await runStage(
+                                `ffprobe-fallback-${i + 1}`,
+                                30_000,
+                                (signal) => getVideoMetadata(fallbackPathVisuals, undefined, signal),
                             );
                             visual.videoDuration = videoMetadata.durationSeconds;
                             visual.videoTrimAfterFrames = videoMetadata.trimAfterFrames;
@@ -307,10 +324,8 @@ export async function generateVideo(
                 }
 
                 if (!visual) {
-                    const imageFallback = await withDeadline(
-                        () => fetchVisualsForScene(scene.searchKeywords, false, orientation, scene.voiceoverText),
-                        pipelineDeadline,
-                        `image fallback for scene ${i + 1}`,
+                    const imageFallback = await runStage(`visual-image-fallback-${i + 1}`, 120_000, (signal) =>
+                        fetchVisualsForScene(scene.searchKeywords, false, orientation, scene.voiceoverText, 0, signal),
                     );
                     const imageFallbackSingle = Array.isArray(imageFallback)
                         ? imageFallback[0]
@@ -422,12 +437,15 @@ export async function generateVideo(
                 const voiceConfig = {
                     ...DEFAULT_VOICE_CONFIG,
                     voice: voice || DEFAULT_VOICE_CONFIG.voice,
-                    language,
+                    language: language || channelVoice?.language || savedAudioSettings.language,
+                    provider: options.voiceProvider || (channelVoice?.provider as typeof DEFAULT_VOICE_CONFIG.provider) || savedAudioSettings.provider,
+                    model: options.voiceModel || channelVoice?.model || savedAudioSettings.model,
+                    fallbackAllowed: savedAudioSettings.elevenLabsFallback,
+                    rate: channelVoice ? `${channelVoice.speed >= 0 ? '+' : ''}${channelVoice.speed}%` : `${savedAudioSettings.speed >= 0 ? '+' : ''}${savedAudioSettings.speed}%`,
+                    pitch: channelVoice ? `${channelVoice.pitch >= 0 ? '+' : ''}${channelVoice.pitch}Hz` : `${savedAudioSettings.pitch >= 0 ? '+' : ''}${savedAudioSettings.pitch}Hz`,
                 };
-                audioFiles = await withDeadline(
-                    () => generateVoiceovers(parsed.scenes, audioDir, voiceConfig),
-                    pipelineDeadline,
-                    'voice generation',
+                audioFiles = await runStage('audio-generation', 10 * 60_000, (signal) =>
+                    generateVoiceovers(parsed.scenes, audioDir, voiceConfig, { signal }),
                 );
             }
             audioStatus = audioFiles.size > 0 ? 'available' : 'unavailable';

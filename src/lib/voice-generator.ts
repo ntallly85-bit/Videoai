@@ -37,10 +37,12 @@ import {
     getVoiceEngineStatus,
     getWindowsSapiStatus,
     runEdgeTts,
+    runEdgeTtsAsync,
     runPowerShellEncoded,
     readSpawnOutput,
 } from './voice-engine';
 import { WINDOWS_SAPI_LANGUAGE_MAP } from './voice-data';
+import { isElevenLabsConfigured, synthesize as synthesizeElevenLabs } from '../agentic/services/tts/elevenlabs.js';
 
 const console = {
     log: (...args: unknown[]) => logInfo(...args),
@@ -216,18 +218,20 @@ export async function generateVoiceovers(
     scenes: Scene[],
     outputDir: string,
     config: VoiceConfig = DEFAULT_VOICE_CONFIG,
+    options: { signal?: AbortSignal } = {},
 ): Promise<Map<number, AudioResult>> {
+    const { signal } = options;
     const voiceEngine = getVoiceEngineStatus();
 
     console.log('\n[VOICE-GEN] ================================================');
     console.log('[VOICE-GEN] Starting voiceover generation...');
     console.log(`[VOICE-GEN] Total scenes: ${scenes.length}`);
     console.log(`[VOICE-GEN] Voice: ${config.voice}`);
-    console.log(`[VOICE-GEN] Engine: ${voiceEngine.activeEngine}`);
+    console.log(`[VOICE-GEN] Engine: ${config.provider || process.env.TTS_PROVIDER || (isElevenLabsConfigured() ? 'elevenlabs' : voiceEngine.activeEngine)}`);
     console.log(`[VOICE-GEN] Detail: ${voiceEngine.detail}`);
     console.log('[VOICE-GEN] ================================================\n');
 
-    if (!voiceEngine.generationReady) throw new Error(voiceEngine.detail);
+    if (!voiceEngine.generationReady && !isElevenLabsConfigured()) throw new Error(voiceEngine.detail);
 
     if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
 
@@ -239,6 +243,7 @@ export async function generateVoiceovers(
     const failedScenes: number[] = [];
 
     for (let i = 0; i < scenes.length; i++) {
+        if (signal?.aborted) throw signal.reason ?? new Error('Voice generation aborted.');
         const scene = scenes[i];
         writeProgress(`\r[VOICE-GEN] Processing scene ${i + 1}/${scenes.length}...`);
 
@@ -254,8 +259,9 @@ export async function generateVoiceovers(
                 }
             }
 
-            const result = await generateSceneVoiceoverWithRetry(scene, outputDir, sceneConfig, voiceEngine);
+            const result = await generateSceneVoiceoverWithRetry(scene, outputDir, sceneConfig, voiceEngine, signal);
             audioFiles.set(scene.sceneNumber, result);
+            console.log(`[VOICE-GEN] Scene ${scene.sceneNumber} audio provider: ${result.provider || (result.path ? 'local-voice-engine' : 'silent/unavailable')}`);
 
             if (result.path) {
                 successCount++;
@@ -266,6 +272,7 @@ export async function generateVoiceovers(
                 failedScenes.push(scene.sceneNumber);
             }
         } catch (error: any) {
+            if (signal?.aborted) throw signal.reason ?? error;
             console.error(
                 `\n[VOICE-GEN] Scene ${scene.sceneNumber} failed after ${MAX_RETRIES} retries: ${error.message}`,
             );
@@ -409,8 +416,24 @@ async function generateSceneVoiceoverWithRetry(
     outputDir: string,
     config: VoiceConfig,
     voiceEngine: VoiceEngineStatus,
+    signal?: AbortSignal,
 ): Promise<AudioResult> {
     const provider = (process.env.TTS_PROVIDER || '').toLowerCase().trim();
+    const selectedProvider = config.provider || (provider || (isElevenLabsConfigured() ? 'elevenlabs' : ''));
+
+    if (selectedProvider === 'elevenlabs') {
+        try {
+            return await generateSceneVoiceoverWithElevenLabs(scene, outputDir, config, signal);
+        } catch (error: any) {
+            if (signal?.aborted) throw signal.reason ?? error;
+            console.warn(`[VOICE-GEN] ElevenLabs failed for scene ${scene.sceneNumber}; using configured fallback if available (${error?.message || 'request failed'}).`);
+            if (config.fallbackAllowed === false || process.env.ELEVENLABS_FALLBACK === 'false') return makeSilentTrack(outputDir, scene, config);
+            // One ElevenLabs attempt only: a retry could spend credits again.
+            if (voiceEngine.activeEngine === 'edge-tts') return generateSceneVoiceover(scene, outputDir, config, signal);
+            if (voiceEngine.activeEngine === 'windows-sapi-fallback') return generateSceneVoiceoverWithWindowsSapi(scene, outputDir, config);
+            return makeSilentTrack(outputDir, scene, config);
+        }
+    }
 
     if (provider === 'kokoro') {
         let lastError: Error | null = null;
@@ -418,6 +441,7 @@ async function generateSceneVoiceoverWithRetry(
             try {
                 return await generateSceneVoiceoverWithKokoroWrapper(scene, outputDir);
             } catch (error: any) {
+                if (signal?.aborted) throw signal.reason ?? error;
                 lastError = error;
                 if (attempt < MAX_RETRIES) await sleep(RETRY_DELAY_MS * attempt);
             }
@@ -437,6 +461,7 @@ async function generateSceneVoiceoverWithRetry(
                     return await generateSceneVoiceoverWithLocalOpenAIWrapper(scene, outputDir);
                 }
             } catch (error: any) {
+                if (signal?.aborted) throw signal.reason ?? error;
                 lastError = error;
                 if (attempt < MAX_RETRIES) await sleep(RETRY_DELAY_MS * attempt);
             }
@@ -448,13 +473,14 @@ async function generateSceneVoiceoverWithRetry(
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
         try {
-            if (voiceEngine.activeEngine === 'edge-tts') return await generateSceneVoiceover(scene, outputDir, config);
+            if (voiceEngine.activeEngine === 'edge-tts') return await generateSceneVoiceover(scene, outputDir, config, signal);
             if (voiceEngine.activeEngine === 'windows-sapi-fallback')
                 return await generateSceneVoiceoverWithWindowsSapi(scene, outputDir, config);
             throw new Error(
                 `No usable voice engine configured for scene ${scene.sceneNumber}. Enable Edge-TTS or Windows offline speech.`,
             );
         } catch (error: any) {
+            if (signal?.aborted) throw signal.reason ?? error;
             lastError = error;
             if (attempt < MAX_RETRIES) await sleep(RETRY_DELAY_MS * attempt);
         }
@@ -466,6 +492,7 @@ async function generateSceneVoiceoverWithRetry(
             console.log(
                 `[VOICE-GEN] Falling back to Windows offline speech for scene ${scene.sceneNumber} after Edge-TTS retries failed.`,
             );
+            if (signal?.aborted) throw signal.reason ?? new Error('Voice generation aborted.');
             return generateSceneVoiceoverWithWindowsSapi(scene, outputDir, config);
         }
         console.log(
@@ -527,9 +554,28 @@ async function generateSceneVoiceoverWithRetry(
     return makeSilentTrack(outputDir, scene, config);
 }
 
+async function generateSceneVoiceoverWithElevenLabs(
+    scene: Scene, outputDir: string, config: VoiceConfig, signal?: AbortSignal,
+): Promise<AudioResult> {
+    const outputPath = path.join(outputDir, `scene_${scene.sceneNumber}_voice_elevenlabs.mp3`);
+    const existing = resolveExistingAudio(outputPath, scene.voiceoverText);
+    if (existing) return existing;
+    if (signal?.aborted) throw signal.reason ?? new Error('Voice generation aborted.');
+    const cleanText = cleanVoiceoverText(scene.voiceoverText);
+    if (!cleanText) return { path: '', duration: Math.max(3, scene.duration || 3) };
+    await synthesizeElevenLabs(cleanText, {
+        voice_id: config.voice && !/Neural$/i.test(config.voice) ? config.voice : undefined, model: config.model,
+        stability: config.stability, similarity_boost: config.similarityBoost,
+        style: config.style, outputPath, signal,
+    });
+    assertGeneratedAudioFile(outputPath);
+    writeAudioHashSidecar(outputPath, scene.voiceoverText);
+    return { path: outputPath, duration: getAudioDuration(outputPath, scene.voiceoverText), provider: 'elevenlabs' };
+}
+
 // ─── Edge-TTS scene generation ────────────────────────────────────────────────
 
-async function generateSceneVoiceover(scene: Scene, outputDir: string, config: VoiceConfig): Promise<AudioResult> {
+async function generateSceneVoiceover(scene: Scene, outputDir: string, config: VoiceConfig, signal?: AbortSignal): Promise<AudioResult> {
     const outputPath = path.join(outputDir, `scene_${scene.sceneNumber}_voice.mp3`);
     const existingAudio = resolveExistingAudio(outputPath, scene.voiceoverText);
     if (existingAudio) return existingAudio;
@@ -542,7 +588,7 @@ async function generateSceneVoiceover(scene: Scene, outputDir: string, config: V
     const subtitlePath = outputPath.replace(/\.(mp3|wav|ogg|m4a)$/i, '.srt');
 
     try {
-        runEdgeTts([
+        await runEdgeTtsAsync([
             '--voice',
             config.voice,
             `--rate=${config.rate}`,
@@ -553,7 +599,7 @@ async function generateSceneVoiceover(scene: Scene, outputDir: string, config: V
             outputPath,
             '--write-subtitles',
             subtitlePath,
-        ]);
+        ], 120000, signal);
         assertGeneratedAudioFile(outputPath);
 
         // Capture speech-timed caption segments from Edge-TTS word boundaries.
@@ -570,6 +616,7 @@ async function generateSceneVoiceover(scene: Scene, outputDir: string, config: V
         return {
             path: outputPath,
             duration: getAudioDuration(outputPath, scene.voiceoverText),
+            provider: 'edge-tts',
             captionSegments,
         };
     } catch (error: any) {

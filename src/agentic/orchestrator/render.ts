@@ -16,6 +16,7 @@ import type { PipelineResult } from './types.js';
 import { AGENTIC_OUTPUT_DIR } from '../management/workspace.js';
 import { logInfo, logWarn, logError } from '../../shared/logging/runtime-logging.js';
 import { ffmpegPath } from '../../lib/ffmpeg.js';
+import { JobCancellationError } from '../../lib/job-cancellation.js';
 
 /* eslint-disable no-control-regex -- intentional: the \x00-\x1F\x7F char-class
    strips control characters from logged ffmpeg args (log-injection defense,
@@ -402,6 +403,7 @@ export async function renderAgenticSlideshow(
         verbose?: boolean;
         /** When true, auto-detect the best available GPU encoder (nvenc/amf/qsv) for HW-accelerated encoding. */
         gpu?: boolean;
+        shouldCancel?: () => boolean;
     } = {},
 ): Promise<string> {
     const ffmpeg: string = ffmpegPath();
@@ -616,12 +618,40 @@ export async function renderAgenticSlideshow(
 
     const runFfmpegSpawn = (args: string[], totalSec = 0, sceneDurations?: number[]): Promise<void> =>
         new Promise<void>((resolve, reject) => {
+            if (opts.shouldCancel?.()) {
+                reject(new JobCancellationError());
+                return;
+            }
             if (opts.verbose) {
                 logError(('[ffmpeg] ' + ffmpeg + ' ' + args.join(' ')).replace(/[\r\n]/g, ' '));
             }
             const cp = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] });
             let lastPct = -1;
             let buf = '';
+            let stopReason: Error | undefined;
+            let escalation: NodeJS.Timeout | undefined;
+            const terminate = (reason: Error) => {
+                if (stopReason) return;
+                stopReason = reason;
+                try { cp.kill('SIGTERM'); } catch { /* close event remains the completion boundary */ }
+                escalation = setTimeout(() => { try { cp.kill('SIGKILL'); } catch { /* exited */ } }, 1000);
+                escalation.unref?.();
+            };
+            const cancellationPoll = setInterval(() => {
+                try {
+                    if (opts.shouldCancel?.()) terminate(new JobCancellationError());
+                } catch {
+                    terminate(new JobCancellationError());
+                }
+            }, 100);
+            const timeout = setTimeout(() => terminate(new Error('FFmpeg render stage timed out.')), Math.max(1000, Number(process.env.AGENTIC_FFMPEG_TIMEOUT_MS || 10 * 60_000)));
+            cancellationPoll.unref?.();
+            timeout.unref?.();
+            const cleanup = () => {
+                clearInterval(cancellationPoll);
+                clearTimeout(timeout);
+                if (escalation) clearTimeout(escalation);
+            };
             cp.stderr.on('data', (d: Buffer) => {
                 buf += d.toString();
                 const m = /time=(\d+):(\d+):(\d+\.\d+)/.exec(buf);
@@ -649,8 +679,10 @@ export async function renderAgenticSlideshow(
                 }
                 if (buf.length > 4096) buf = buf.slice(-2048);
             });
-            cp.on('error', (e: any) => reject(e));
+            cp.on('error', (e: any) => { cleanup(); reject(stopReason ?? e); });
             cp.on('close', (code: number) => {
+                cleanup();
+                if (stopReason) return reject(stopReason);
                 if (code === 0) return resolve();
                 logError('[ffmpeg stderr tail]\n' + buf.split('\n').slice(-25).join('\n'));
                 reject(new Error('ffmpeg failed (exit ' + code + ')'));
@@ -1103,7 +1135,11 @@ const af = `[1:a]${afBase}${fadeFilter}${volFilter}[a]`;
             let segOk = false;
             for (let attempt = 0; attempt < 3; attempt++) {
                 try { await runFfmpegSpawn(args, dur); segOk = true; break; }
-                catch (e) { lastErr = e; logWarn(`⚠ segment ${ci} attempt ${attempt + 1} failed, retrying`); }
+                catch (e) {
+                    if (e instanceof JobCancellationError) throw e;
+                    lastErr = e;
+                    logWarn(`⚠ segment ${ci} attempt ${attempt + 1} failed, retrying`);
+                }
             }
             // BUG C2: a failed ffmpeg run can leave a headerless/0-byte file
             // behind, so existsSync alone let a hard per-scene failure become a

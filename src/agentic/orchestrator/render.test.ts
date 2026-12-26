@@ -14,6 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sceneVoicePath } from './render.js';
+import { monitorRemotionCancellation } from '../../render.js';
 
 test('sceneVoicePath: full voiceovers shape returns the indexed audio path', () => {
   const vo = {
@@ -48,4 +49,15 @@ test('sceneVoicePath: null/undefined voiceovers must NOT throw', () => {
 test('sceneVoicePath: scenes present but entry missing audioPath → undefined', () => {
   const vo = { scenes: [{}, { audioPath: 'x.wav' }] } as any;
   assert.equal(sceneVoicePath(vo, 0), undefined);
+});
+
+test('monitorRemotionCancellation: requests cancellation once when job is cancelled', async () => {
+  let cancelCalls = 0;
+  const stopMonitoring = monitorRemotionCancellation(() => true, () => { cancelCalls++; });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 130));
+    assert.equal(cancelCalls, 1);
+  } finally {
+    stopMonitoring();
+  }
 });

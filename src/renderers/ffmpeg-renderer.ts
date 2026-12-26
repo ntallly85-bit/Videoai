@@ -162,6 +162,7 @@ export class FfmpegRenderer implements Renderer {
             captions: data.showText === false ? 'none' : 'burned',
             burnCaptions: data.showText !== false,
             kenBurns: false,
+            shouldCancel: context.shouldCancel,
         });
         return outputPath;
     }

@@ -1,5 +1,5 @@
 import { secureCredentialRepository } from '../infrastructure/persistence/secure-credential-repository.js';
-import { getVoices, checkConnection } from '../agentic/services/tts/elevenlabs.js';
+import { estimateUsage, getModels, getUsage, getVoices, checkConnection } from '../agentic/services/tts/elevenlabs.js';
 
 const CREDENTIAL_ID = 'tts.elevenlabs.apiKey';
 
@@ -17,6 +17,9 @@ export class ElevenLabsCredentialsService {
     }
     async test() { return checkConnection(); }
     async voices() { return getVoices(); }
+    async models() { return getModels(); }
+    async usage() { return getUsage(); }
+    estimate(text: string) { return estimateUsage(text); }
 }
 
 export const elevenLabsCredentialsService = new ElevenLabsCredentialsService();

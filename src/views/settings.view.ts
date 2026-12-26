@@ -154,6 +154,7 @@ export function settingsPage(req: Request, nonce?: string): string {
                 <div class="grid-fields">
                     ${textField('اسم الشخصية', 'identity.characterName', identity.characterName)}
                     ${textField('صوت الشخصية', 'identity.characterVoice', identity.characterVoice)}
+                    <label>القناة النشطة للصوت<select data-path="identity.channelId" id="active-channel"><option value="">إعداد عام</option></select></label>
                     ${selectField('ستايل المظهر', 'identity.appearance.style', identity.appearance.style, [['realistic', 'واقعي'], ['cartoon', 'كرتوني'], ['anime', 'أنيمي'], ['3d', 'ثلاثي الأبعاد']])}
                     ${selectField('لوحة الألوان', 'identity.appearance.palette', identity.appearance.palette, [['warm', 'دافئة'], ['cool', 'باردة'], ['neutral', 'محايدة'], ['vivid', 'زاهية']])}
                     ${textField('الملابس', 'identity.appearance.outfit', identity.appearance.outfit)}
@@ -202,8 +203,10 @@ export function settingsPage(req: Request, nonce?: string): string {
                 <div class="grid-fields">
                     ${selectField('طريقة السرد', 'audio.narratorMode', audio.narratorMode, [['ai', 'صوت الذكاء الاصطناعي'], ['personal', 'تسجيلي الشخصي']])}
                     ${selectField('مزوّد الصوت', 'audio.provider', audio.provider, [['edge-tts', 'Edge TTS (مجاني)'], ['elevenlabs', 'ElevenLabs'], ['voicebox', 'Voicebox'], ['openai-local', 'OpenAI محلي'], ['xtts', 'XTTS']])}
+                    ${toggleField('السماح بالتحويل إلى المحرك البديل عند فشل ElevenLabs', 'audio.elevenLabsFallback', audio.elevenLabsFallback)}
                     <label>اللغة<select data-path="audio.language" id="audio-language" data-current="${esc(audio.language)}"></select></label>
                     <label>الصوت العربي<select data-path="audio.voice" id="audio-voice" data-current="${esc(audio.voice)}"></select></label>
+                    <label>نموذج ElevenLabs<select data-path="audio.model" id="audio-model" data-current="${esc(audio.model)}"><option value="${esc(audio.model)}">${esc(audio.model)} (محفوظ)</option></select></label>
                     ${numberField('السرعة', 'audio.speed', audio.speed, -100, 100)}
                     ${numberField('النبرة', 'audio.pitch', audio.pitch, -50, 50)}
                     ${textField('الملف الصوتي الشخصي', 'audio.personalAudio', audio.personalAudio)}
@@ -212,6 +215,8 @@ export function settingsPage(req: Request, nonce?: string): string {
                     ${numberField('مستوى المؤثرات (0-1)', 'audio.sfxVolume', audio.sfxVolume, 0, 1, '0.05')}
                     ${toggleField('تفعيل المؤثرات الصوتية', 'audio.sfxEnabled', audio.sfxEnabled)}
                 </div>
+                <audio id="eleven-voice-preview" controls hidden></audio>
+                <p id="eleven-usage" class="muted" role="status"></p>
                 <div class="sub-card">
                     <h3>ملفات صوت محفوظة</h3>
                     <div class="inline-list">
@@ -490,6 +495,19 @@ ${providerManagerScript()}
                 .catch(function (error) { alert('تعذر الإضافة: ' + error.message); });
         });
     });
+    var activeAudioChannel = document.getElementById('active-channel');
+    api('/api/channels').then(function (channels) {
+        return api('/api/settings/studio').then(function (settings) {
+            activeAudioChannel.innerHTML = '<option value="">إعداد عام</option>' + channels.map(function (channel) {
+                return '<option value="' + esc(channel.id) + '">' + esc(channel.name) + '</option>';
+            }).join('');
+            activeAudioChannel.value = settings.identity.channelId || '';
+        });
+    }).catch(function () {});
+    activeAudioChannel.addEventListener('change', function () {
+        api('/api/settings/studio', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { identity: { channelId: activeAudioChannel.value || null } } }) })
+            .catch(function (error) { setStatus('identity', 'تعذر حفظ القناة النشطة: ' + error.message, false); });
+    });
     document.addEventListener('click', function (event) {
         var button = event.target.closest('[data-delete-kind]');
         if (!button) return;
@@ -501,6 +519,28 @@ ${providerManagerScript()}
 
     // Voices
     function loadVoices() {
+        var providerSelect = document.querySelector('[data-path="audio.provider"]');
+        var languageSelect = document.getElementById('audio-language');
+        var voiceSelect = document.getElementById('audio-voice');
+        if (providerSelect && providerSelect.value === 'elevenlabs') {
+            var modelSelect = document.getElementById('audio-model');
+            var savedModel = modelSelect.getAttribute('data-current') || 'eleven_multilingual_v2';
+            api('/api/tts/elevenlabs/models').then(function (models) {
+                modelSelect.innerHTML = models.map(function (m) { return '<option value="' + esc(m.model_id) + '"' + (m.model_id === savedModel ? ' selected' : '') + '>' + esc(m.name) + ' (' + esc(m.model_id) + ')</option>'; }).join('');
+                if (!models.some(function (m) { return m.model_id === savedModel; })) modelSelect.value = models[0] ? models[0].model_id : '';
+            }).catch(function (error) { modelSelect.innerHTML = '<option value="' + esc(savedModel) + '">' + esc(savedModel) + ' (تعذر تحديث القائمة: ' + esc(error.message) + ')</option>'; });
+            api('/api/tts/elevenlabs/voices').then(function (voices) {
+                var selected = voiceSelect.getAttribute('data-current') || '';
+                voiceSelect.innerHTML = '<option value="">اختر صوتاً من الحساب</option>' + voices.map(function (v) {
+                    return '<option value="' + esc(v.voice_id) + '" data-preview="' + esc(v.preview_url || '') + '"' + (v.voice_id === selected ? ' selected' : '') + '>' + esc(v.name) + ' · ' + esc(v.voice_id) + '</option>';
+                }).join('');
+                languageSelect.innerHTML = '<option value="ar" selected>العربية</option>';
+            }).catch(function (error) { voiceSelect.innerHTML = '<option value="">تعذر جلب الأصوات: ' + esc(error.message) + '</option>'; });
+            api('/api/tts/elevenlabs/usage').then(function (usage) {
+                document.getElementById('eleven-usage').textContent = 'استهلاك الحساب: ' + usage.character_count + ' / ' + usage.character_limit + ' حرفاً' + (usage.tier ? ' · ' + usage.tier : '');
+            }).catch(function (error) { document.getElementById('eleven-usage').textContent = 'بيانات الاستخدام غير متاحة: ' + error.message; });
+            return;
+        }
         api('/api/voices').then(function (data) {
             var languages = new Set();
             var byLanguage = {};
@@ -544,26 +584,34 @@ ${providerManagerScript()}
         }).catch(function () {});
     }
     loadVoices();
+    document.querySelector('[data-path="audio.provider"]').addEventListener('change', loadVoices);
+    document.getElementById('audio-voice').addEventListener('change', function () {
+        var option = this.options[this.selectedIndex];
+        var preview = document.getElementById('eleven-voice-preview');
+        var url = option && option.getAttribute('data-preview');
+        if (url) { preview.src = url; preview.hidden = false; } else { preview.removeAttribute('src'); preview.hidden = true; }
+    });
 
     // Saved voice profiles
     function renderSavedVoices() {
         api('/api/settings/studio').then(function (settings) {
             var box = document.getElementById('saved-voices');
             var voices = settings.audio.savedVoices || [];
-            box.innerHTML = voices.length ? '<table class="mini-table"><thead><tr><th>الاسم</th><th>المزوّد</th><th>الصوت</th><th>اللغة</th><th></th></tr></thead><tbody>' + voices.map(function (v, index) {
-                return '<tr><td>' + esc(v.name) + '</td><td>' + esc(v.provider) + '</td><td>' + esc(v.voice) + '</td><td>' + esc(v.language) + '</td><td><button type="button" data-remove-voice="' + index + '">حذف</button></td></tr>';
+            box.innerHTML = voices.length ? '<table class="mini-table"><thead><tr><th>الاسم</th><th>المزوّد</th><th>الصوت</th><th>الموديل</th><th>القناة</th><th>اللغة</th><th></th></tr></thead><tbody>' + voices.map(function (v, index) {
+                return '<tr><td>' + esc(v.name) + '</td><td>' + esc(v.provider) + '</td><td>' + esc(v.voice) + '</td><td>' + esc(v.model || '—') + '</td><td>' + esc(v.channelId || 'عام') + '</td><td>' + esc(v.language) + '</td><td><button type="button" data-remove-voice="' + index + '">حذف</button></td></tr>';
             }).join('') + '</tbody></table>' : '<p class="muted">لا توجد ملفات صوت محفوظة.</p>';
         }).catch(function () {});
     }
     document.getElementById('save-voice-profile').addEventListener('click', function () {
         var name = prompt('اسم ملف الصوت:');
         if (!name) return;
-        var provider = 'edge-tts';
+        var provider = document.querySelector('[data-path="audio.provider"]').value;
         var language = document.getElementById('audio-language').value;
         var voice = document.getElementById('audio-voice').value;
+        var model = document.getElementById('audio-model').value;
         api('/api/settings/studio').then(function (settings) {
             var saved = (settings.audio.savedVoices || []).slice();
-            saved.push({ id: 'voice_' + Date.now(), name: name, provider: provider, voice: voice, language: language, speed: Number(settings.audio.speed), pitch: Number(settings.audio.pitch) });
+            saved.push({ id: 'voice_' + Date.now(), name: name, provider: provider, voice: voice, model: model, channelId: activeAudioChannel.value || null, language: language, speed: Number(settings.audio.speed), pitch: Number(settings.audio.pitch) });
             return api('/api/settings/studio', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { audio: { savedVoices: saved } } }) });
         }).then(function () { renderSavedVoices(); }).catch(function (error) { alert('تعذر الحفظ: ' + error.message); });
     });
