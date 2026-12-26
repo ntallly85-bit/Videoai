@@ -39,6 +39,14 @@ test('unified: custom vendor with an adapter is declared; without one is incompa
     assert.equal(midjourney.supportsImageGeneration, false);
 });
 
+test('unified: local ComfyUI stays declared (env-driven) and is not marked incompatible', () => {
+    const comfy = toUnifiedImageProvider(provider({ kind: 'comfyui', name: 'ComfyUI', baseUrl: 'http://127.0.0.1:8188', model: 'sd15' }));
+    assert.equal(comfy.imageSupport, 'declared');
+    assert.equal(comfy.supportsImageGeneration, true);
+    assert.equal(comfy.isLocal, true);
+    assert.match(String(comfy.note), /COMFYUI_URL/);
+});
+
 test('unified: text-only vendor is chat-only and excluded from selection', () => {
     const groq = toUnifiedImageProvider(provider({ kind: 'groq', name: 'Groq' }));
     assert.equal(groq.imageSupport, 'chat-only');

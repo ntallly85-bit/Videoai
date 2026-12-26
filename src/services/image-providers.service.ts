@@ -75,10 +75,16 @@ export function toUnifiedImageProvider(provider: PublicProvider): UnifiedImagePr
     const isFreeLlm = FREELLM_KINDS.has(provider.kind);
     const declared = supportsCapability(provider.kind, 'image-generation');
     const adapter = imageAdapterAvailable(provider);
+    // Local ComfyUI generates through COMFYUI_URL in gen-image, independent of a
+    // per-record base URL; keep it "declared" and distinct from cloud Comfy.
+    const localComfy = provider.kind === 'comfyui';
 
     let imageSupport: ImageSupport;
     let note: string | undefined;
-    if (isFreeLlm) {
+    if (localComfy) {
+        imageSupport = 'declared';
+        note = 'Local ComfyUI via COMFYUI_URL; cloud Comfy services are separate.';
+    } else if (isFreeLlm) {
         // FreeLLMAPI routes are chat-first. Only a discovered image model plus a
         // present images route makes it a candidate; never "declared" or proven.
         if (adapter && provider.models.some(looksLikeImageModel)) {
