@@ -8,7 +8,7 @@
 
 ## Manual checks (Termux)
 
-- `curl http://127.0.0.1:3001/` returns 200.
+- `curl http://127.0.0.1:3003/` returns 200 by default (or the configured `PORT`).
 - Portal page loads in browser.
 - `/api/health` (if exists) reports OK.
 - Assets (logo, manifest) serve.

@@ -28,7 +28,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         model: 'auto',
         supportsModelList: true,
         supportsAutoModel: true,
-        notes: 'Run FreeLLMAPI on port 3002; VideoAI keeps port 3001. Paste the unified key from its dashboard.',
+        notes: 'Run FreeLLMAPI on port 3002; VideoAI defaults to port 3003. Paste the unified key from its dashboard.',
     },
     {
         kind: 'freellmapi-extended',

@@ -13,10 +13,9 @@ and error responses.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PORT` | `3001` | HTTP server bind port. Resolution order: `AVG_PORT` > `.env` `PORT` > `3001`. Ambient `process.env.PORT` from the shell is intentionally ignored unless `AVG_PORT` is set. |
+| `PORT` | `3003` | HTTP server bind port. Set this to an available port; ambient environment values and `.env` are honored. |
 | `HOST` | `127.0.0.1` | HTTP server bind address. |
-| `AVG_PORT` | — | Explicit port override. When set, takes priority over both `PORT` and ambient shell `PORT`. |
-| `AVG_PORT_IGNORE_ENV` | — | When set to any truthy value, skip reading `PORT` from `.env` entirely (only use `AVG_PORT` or hard default `3001`). |
+| `AVG_PORT` | — | Legacy explicit port override. When set, it takes priority over `PORT`; prefer `PORT` for new installations. |
 | `ALLOWED_ORIGINS` | — | Comma-separated CORS allow-list. Loopback origins are auto-allowed. |
 | `TRUST_PROXY` | — | Set to `1` to enable Express `trust proxy` (needed behind a reverse proxy). |
 | `ALLOW_UNSAFE_REMOTE_ADMIN` | `0` | Set to `1` to disable the local-only admin gate. **DANGER — exposes admin endpoints to LAN.** |

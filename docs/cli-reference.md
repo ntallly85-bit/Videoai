@@ -74,7 +74,7 @@ Fine-grained batch stage control:
 
 | Script | Command | Description |
 |--------|---------|-------------|
-| `dev` | `tsx watch src/server.ts` | Start the local web portal on port 3001 (hot-reload enabled) |
+| `dev` | `tsx watch src/server.ts` | Start the local web portal on port 3003 by default (override with PORT; hot-reload enabled) |
 
 ### MCP
 
@@ -126,7 +126,7 @@ Fine-grained batch stage control:
 | Script | Command | Description |
 |--------|---------|-------------|
 | `docker:build` | `docker build -t automated-video-generator .` | Build the Docker image for the project |
-| `docker:run` | `docker run -p 3001:3001 -v "$(pwd)/input:/app/input" -v "$(pwd)/output:/app/output" automated-video-generator` | Run the Docker container (maps ports 3001, mounts input/output volumes) |
+| `docker:run` | `docker run -p 3003:3003 -e PORT=3003 -v "$(pwd)/input:/app/input" -v "$(pwd)/output:/app/output" automated-video-generator` | Run the Docker container (maps portal port 3003, mounts input/output volumes) |
 
 ### Voice
 
@@ -188,7 +188,7 @@ The project is configured through environment variables in a `.env` file at the 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PORT` | `3001` | Web portal server port |
+| `PORT` | `3003` | Web portal server port; choose another free port if needed |
 | `PEXELS_API_KEY` | — | API key for Pexels stock media (recommended) |
 | `PIXABAY_API_KEY` | — | API key for Pixabay stock media (fallback) |
 | `GPU_ACCEL` | `false` | Set to `true` to enable GPU-accelerated rendering |

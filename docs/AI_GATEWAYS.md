@@ -111,19 +111,19 @@ exception, not a second routing system.
 
 ## Running FreeLLMAPI and OmniRoute
 
-Both are OpenAI-compatible servers. Use distinct ports to avoid the portal's 3001:
+Both are OpenAI-compatible servers. Keep each service on its own port:
 
 ```bash
 # example ports; follow each project's own README for its start command
 FreeLLMAPI  -> http://127.0.0.1:3002/v1
 OmniRoute   -> http://127.0.0.1:3102/v1
 Ollama      -> http://127.0.0.1:11434
-VideoAI     -> http://127.0.0.1:3001   (the portal; never point FreeLLMAPI here)
+VideoAI     -> http://127.0.0.1:3003   (the portal; never point FreeLLMAPI here)
 ```
 
 Add each gateway in `/ai-providers`, paste its unified key, test the connection, discover
-models, then set priority. FreeLLMAPI defaults to `http://127.0.0.1:3002/v1`; VideoAI keeps
-port 3001. Keep the encryption key stable:
+models, then set priority. FreeLLMAPI defaults to `http://127.0.0.1:3002/v1`; VideoAI defaults
+to port 3003. Keep the encryption key stable:
 
 ```bash
 export AI_PROVIDER_ENCRYPTION_KEY="a-long-stable-secret"
@@ -155,7 +155,7 @@ A two-gateway end-to-end run (fake OpenAI-compatible servers) confirmed:
 - usage log and per-provider success/failure counters;
 - credential add/delete with no key present in any API response.
 
-A real HTTP mock on port 3002 and VideoAI on port 3001 confirmed:
+A real HTTP mock on port 3002 and VideoAI on its independent portal port confirmed:
 
 - model discovery returned `free-fast` and `auto` with the Bearer key;
 - the provider test and `/api/ai/complete` both generated a real chat response;

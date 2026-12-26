@@ -6,6 +6,10 @@ import { getDesktopLogFilePath, writeDesktopLog } from './app-logger';
 type ServerManagerOptions = {
     appRoot: string;
     port: number;
+    host: string;
+    startupTimeoutMs?: number;
+    /** Optional executable CLI path for isolated tests; production uses appRoot/node_modules/tsx. */
+    tsxCliPath?: string;
     /** Called when the server process dies unexpectedly after a successful startup */
     onRuntimeCrash?: (exitCode: number | null, signal: string | null, lastLog: string) => void;
 };
@@ -16,6 +20,8 @@ function logTag(method: string): string {
 
 export class ServerManager {
     private serverProcess: ChildProcess | null = null;
+    private startPromise: Promise<void> | null = null;
+    private stopPromise: Promise<void> | null = null;
     private serverStartedSuccessfully = false;
     private lastErrorLog = '';
     private restartCount = 0;
@@ -40,14 +46,21 @@ export class ServerManager {
 
     async startServer(): Promise<void> {
         const tag = logTag('startServer');
+        if (this.stopPromise) await this.stopPromise;
+        if (this.serverProcess) {
+            if (this.serverStartedSuccessfully) return;
+            if (this.startPromise) return this.startPromise;
+            throw new Error('Backend server shutdown is still in progress.');
+        }
         console.log(tag, '=== Starting backend server ===');
 
         // Reset crash tracking for fresh starts (but not for auto-restarts)
         this.serverStartedSuccessfully = false;
         this.lastErrorLog = '';
 
-        return new Promise((resolve, reject) => {
-            const tsxPath = path.join(this.options.appRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+        const startupPromise = new Promise<void>((resolve, reject) => {
+            const tsxPath = this.options.tsxCliPath
+                ?? path.join(this.options.appRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
             const serverPath = path.join(this.options.appRoot, 'src', 'server.ts');
 
             // Validate that required files exist before spawning
@@ -75,6 +88,8 @@ export class ServerManager {
                 AUTOMATED_VIDEO_GENERATOR_DATA_ROOT: process.env.AUTOMATED_VIDEO_GENERATOR_DATA_ROOT || '',
                 AUTOMATED_VIDEO_GENERATOR_DESKTOP_LOG: getDesktopLogFilePath(),
                 PORT: String(this.options.port),
+                HOST: this.options.host,
+                AVG_PORT: '',
                 ELECTRON_RUN_AS_NODE: '1',
                 ELECTRON_BACKEND_SERVER: '1',
                 ELECTRON_RESOURCES_PATH: process.resourcesPath || '',
@@ -82,7 +97,7 @@ export class ServerManager {
             };
 
             // Log environment (redact sensitive values)
-            const safeEnvKeys = ['PORT', 'ELECTRON_RUN_AS_NODE', 'ELECTRON_BACKEND_SERVER', 'ELECTRON_RESOURCES_PATH', 'ELECTRON_APP_ROOT', 'NODE_ENV', 'PATH'];
+            const safeEnvKeys = ['HOST', 'PORT', 'ELECTRON_RUN_AS_NODE', 'ELECTRON_BACKEND_SERVER', 'ELECTRON_RESOURCES_PATH', 'ELECTRON_APP_ROOT', 'NODE_ENV', 'PATH'];
             const envSnapshot: Record<string, string> = {};
             const envRecord = env as Record<string, string | undefined>;
             for (const key of safeEnvKeys) {
@@ -121,18 +136,21 @@ export class ServerManager {
             let started = false;
             const timeout = setTimeout(() => {
                 if (!started) {
+                    const error = new Error(`Backend server did not report readiness within ${this.options.startupTimeoutMs ?? 15000}ms.`);
+                    console.error(tag, error.message);
                     started = true;
-                    console.warn(tag, '⚠ Server did not emit "running on" within 15s — resolving anyway (server may still be starting)');
-                    this.serverStartedSuccessfully = true;
-                    resolve();
+                    void this.stopServer().finally(() => {
+                        this.startPromise = null;
+                        reject(error);
+                    });
                 }
-            }, 15000);
+            }, this.options.startupTimeoutMs ?? 15000);
 
             this.serverProcess.stdout?.on('data', (data: Buffer) => {
                 const message = data.toString();
                 console.log('[Server:stdout]', message.trimEnd());
                 writeDesktopLog('info', `[Server:stdout] ${message.trimEnd()}`);
-                if (message.includes('running on') && !started) {
+                if ((message.includes('HTTP server ready') || message.includes('running on')) && !started) {
                     started = true;
                     clearTimeout(timeout);
                     this.serverStartedSuccessfully = true;
@@ -159,7 +177,10 @@ export class ServerManager {
                 if (!started) {
                     started = true;
                     clearTimeout(timeout);
-                    reject(new Error(`Server process error: ${error.message}`));
+                    void this.stopServer().finally(() => {
+                        this.startPromise = null;
+                        reject(new Error(`Server process error: ${error.message}`));
+                    });
                 }
             });
 
@@ -169,7 +190,8 @@ export class ServerManager {
                 writeDesktopLog('warn', `${tag} server exited | code=${code} signal=${signal} pid=${pid ?? 'none'}`);
 
                 const wasRunning = this.serverStartedSuccessfully;
-                this.serverProcess = null;
+                if (this.serverProcess?.pid === pid) this.serverProcess = null;
+                this.startPromise = null;
                 clearTimeout(timeout);
 
                 if (!started) {
@@ -200,6 +222,8 @@ export class ServerManager {
                 }
             });
         });
+        this.startPromise = startupPromise;
+        return startupPromise;
     }
 
     /**
@@ -225,7 +249,7 @@ export class ServerManager {
         console.log(tag, `Restarting server (attempt ${this.restartCount}/${this.MAX_AUTO_RESTARTS})...`);
 
         // Clean up any lingering process
-        this.stopServer();
+        await this.stopServer();
 
         // Wait a brief moment for the port to release
         await new Promise<void>((resolve) => setTimeout(resolve, 1500));
@@ -240,39 +264,46 @@ export class ServerManager {
         }
     }
 
-    stopServer() {
+    stopServer(): Promise<void> {
         const tag = logTag('stopServer');
+        if (this.stopPromise) return this.stopPromise;
         if (!this.serverProcess) {
             console.log(tag, 'No server process to stop');
-            return;
+            return Promise.resolve();
         }
 
-        console.log(tag, 'Stopping server process, PID:', this.serverProcess.pid);
+        const child = this.serverProcess;
+        console.log(tag, 'Stopping server process, PID:', child.pid);
         this.serverStartedSuccessfully = false;
-
-        try {
-            // On Windows, kill the entire process tree to prevent zombie children
-            if (process.platform === 'win32' && this.serverProcess.pid) {
-                try {
-                    const { execSync } = require('child_process');
-                    execSync(`taskkill /F /T /PID ${this.serverProcess.pid}`, {
-                        stdio: 'pipe',
-                        windowsHide: true,
-                        timeout: 5000,
-                    });
-                    console.log(tag, '✓ Process tree killed via taskkill');
-                } catch {
-                    // taskkill failed — fall back to regular kill
-                    this.serverProcess.kill();
-                    console.log(tag, '✓ Server process kill signal sent (fallback)');
-                }
-            } else {
-                this.serverProcess.kill();
-                console.log(tag, '✓ Server process kill signal sent');
+        const stopPromise = new Promise<void>((resolve) => {
+            if (child.exitCode !== null || child.signalCode !== null) {
+                resolve();
+                return;
             }
-        } catch (error: any) {
-            console.warn(tag, 'Failed to kill server process (may have already exited):', error.message);
-        }
-        this.serverProcess = null;
+            let forceTimer: NodeJS.Timeout;
+            const onClose = () => {
+                clearTimeout(forceTimer);
+                if (this.serverProcess === child) this.serverProcess = null;
+                resolve();
+            };
+            child.once('close', onClose);
+            forceTimer = setTimeout(() => {
+                if (child.exitCode === null && child.signalCode === null) {
+                    console.warn(tag, 'Graceful termination timed out; sending SIGKILL');
+                    try { child.kill('SIGKILL'); } catch (error: any) {
+                        console.warn(tag, 'Failed to force-stop process:', error.message);
+                    }
+                }
+            }, 5000);
+            try {
+                child.kill('SIGTERM');
+                console.log(tag, 'SIGTERM sent; waiting for process exit');
+            } catch (error: any) {
+                console.warn(tag, 'Failed to signal server process:', error.message);
+                    if (child.exitCode !== null || child.signalCode !== null) onClose();
+            }
+        });
+        this.stopPromise = stopPromise.finally(() => { this.stopPromise = null; });
+        return this.stopPromise;
     }
 }

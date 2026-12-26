@@ -12,7 +12,7 @@ cd Automated-Video-Generator
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 npm install
-npm run dev          # opens web portal at http://localhost:3001
+npm run dev          # opens web portal at http://localhost:3003 by default; override with PORT
 ```
 
 ### Before opening a PR

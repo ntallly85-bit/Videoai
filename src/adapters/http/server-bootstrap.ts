@@ -1,24 +1,27 @@
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
+import type { Server } from 'node:http';
 import { HOST, PORT } from '../../constants/config';
 import app from '../../app';
 import { redactSecrets } from '../../agentic/operations/security.js';
 
 export { app as expressApp };
 
+export type ServerReadinessState = 'stopped' | 'starting' | 'ready' | 'failed';
+export interface ServerReadiness {
+    state: ServerReadinessState;
+    host: string;
+    port: number;
+    error?: string;
+}
+
+let readiness: ServerReadiness = { state: 'stopped', host: HOST, port: PORT };
+let activeServer: Server | null = null;
+let startPromise: Promise<void> | null = null;
 let crashGuardsInstalled = false;
 
-/**
- * Install global process crash handlers to keep the server alive
- * when a video generation job throws an unhandled rejection or exception.
- *
- * Without these, a single unhandled error from Remotion, edge-tts, or
- * any async pipeline step kills the entire Node.js process.
- */
+/** Install process-level crash reporting once without exposing secrets. */
 function installCrashGuards(): void {
-    if (crashGuardsInstalled) {
-        return;
-    }
-
+    if (crashGuardsInstalled) return;
     crashGuardsInstalled = true;
     let unhandledRejectionCount = 0;
     let uncaughtExceptionCount = 0;
@@ -26,98 +29,133 @@ function installCrashGuards(): void {
     process.on('unhandledRejection', (reason: unknown) => {
         unhandledRejectionCount++;
         const raw = reason instanceof Error ? `${reason.message}\n${reason.stack ?? ''}` : String(reason);
-        const message = redactSecrets(raw);
-        console.error('[SERVER] ======== UNHANDLED REJECTION ========');
-        console.error(`[SERVER] Rejection #${unhandledRejectionCount}: ${message}`);
-        console.error('[SERVER] The server will continue running.');
-        console.error('[SERVER] ======================================');
+        console.error(`[SERVER] Unhandled rejection #${unhandledRejectionCount}: ${redactSecrets(raw)}`);
     });
 
     process.on('uncaughtException', (error: Error, origin: string) => {
         uncaughtExceptionCount++;
         const raw = `${error.message}\n${error.stack ?? ''}`;
-        const message = redactSecrets(raw);
-
-        console.error('[SERVER] ======== UNCAUGHT EXCEPTION ========');
-        console.error(`[SERVER] Exception #${uncaughtExceptionCount} (origin: ${origin})`);
-        console.error(`[SERVER] Error: ${message}`);
-        console.error('[SERVER] =====================================');
-
-        const looksSevere =
-            error.message.includes('ENOMEM') ||
-            error.message.includes('EMFILE') ||
-            error.message.includes('Cannot allocate memory');
-
-        if (looksSevere) {
-            console.error(
-                '[SERVER] This exception looks severe. The process will stay alive for recovery, but new work may fail until resources recover.',
-            );
-        }
-
-        console.error('[SERVER] The server will try to continue running.');
+        console.error(`[SERVER] Uncaught exception #${uncaughtExceptionCount} (${origin}): ${redactSecrets(raw)}`);
     });
 
-    // Warn on high memory usage so it shows up in logs before a potential OOM
-    const MEMORY_CHECK_INTERVAL_MS = 60_000;
-    const HEAP_WARN_THRESHOLD_MB = 512;
-
-    setInterval(() => {
+    const memoryCheck = setInterval(() => {
         const usage = process.memoryUsage();
         const heapUsedMB = Math.round(usage.heapUsed / 1024 / 1024);
-        const rssMB = Math.round(usage.rss / 1024 / 1024);
-
-        if (heapUsedMB > HEAP_WARN_THRESHOLD_MB) {
-            console.warn(`[SERVER] High memory usage: heap=${heapUsedMB}MB, rss=${rssMB}MB`);
+        if (heapUsedMB > 512) {
+            console.warn(`[SERVER] High memory usage: heap=${heapUsedMB}MB, rss=${Math.round(usage.rss / 1024 / 1024)}MB`);
         }
-    }, MEMORY_CHECK_INTERVAL_MS).unref();
+    }, 60_000);
+    memoryCheck.unref();
 }
 
-export function startServer(port?: number): Promise<void> {
-    const listenPort = port || PORT;
+export function getServerReadiness(): ServerReadiness {
+    return { ...readiness };
+}
+
+export function startServer(port?: number, host?: string): Promise<void> {
+    const listenPort = port ?? PORT;
+    const listenHost = host?.trim() || HOST;
+    if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) {
+        return Promise.reject(new Error(`Invalid PORT ${listenPort}. Choose an integer from 0 to 65535.`));
+    }
+
+    if (activeServer || startPromise) {
+        if (readiness.port === listenPort && readiness.host === listenHost && startPromise) return startPromise;
+        return Promise.reject(new Error(
+            `VideoAI HTTP server is already ${readiness.state} at ${readiness.host}:${readiness.port}; refusing to create a second server.`,
+        ));
+    }
 
     installCrashGuards();
+    readiness = { state: 'starting', host: listenHost, port: listenPort };
 
-    return new Promise((resolve, reject) => {
-        const server = app.listen(listenPort, HOST, () => {
-            const url = `http://localhost:${listenPort}`;
-            console.log(`Video Generator portal running on ${url}`);
-            resolve();
-        });
-
-        server.on('error', (error: NodeJS.ErrnoException) => {
-            if (error.code === 'EADDRINUSE') {
-                console.error(`[SERVER] Port ${listenPort} is already in use.`);
-                console.error('[SERVER] Another instance may be running, or a zombie process is holding the port.');
-                console.error('[SERVER] Try: taskkill /F /IM node.exe  (Windows)');
-            } else {
-                console.error(`[SERVER] Server listen error: ${error.message}`);
-            }
-            reject(error);
-        });
+    let resolveStart!: () => void;
+    let rejectStart!: (error: Error) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+        resolveStart = resolve;
+        rejectStart = reject;
     });
+    startPromise = promise;
+
+    const resetFailedStart = (error: NodeJS.ErrnoException) => {
+        const detail = error.code === 'EADDRINUSE'
+            ? `VideoAI cannot bind to ${listenHost}:${listenPort} because the address is already in use. Set PORT and/or HOST to a free address. No other service was stopped.`
+            : `VideoAI HTTP server failed to start at ${listenHost}:${listenPort}: ${error.message}`;
+        readiness = { state: 'failed', host: listenHost, port: listenPort, error: detail };
+        console.error(`[SERVER] ${detail}`);
+        activeServer = null;
+        startPromise = null;
+        rejectStart(Object.assign(new Error(detail), { code: error.code }));
+    };
+
+    try {
+        const server = app.listen(listenPort, listenHost) as Server;
+        activeServer = server;
+        server.once('listening', () => {
+            readiness = { state: 'ready', host: listenHost, port: listenPort };
+            console.log(`[SERVER] VideoAI HTTP server ready at http://${listenHost}:${listenPort}`);
+            resolveStart();
+        });
+        server.on('error', (error: NodeJS.ErrnoException) => {
+            if (readiness.state === 'starting') {
+                resetFailedStart(error);
+                return;
+            }
+            readiness = {
+                state: 'failed',
+                host: listenHost,
+                port: listenPort,
+                error: `HTTP server error at ${listenHost}:${listenPort}: ${error.message}`,
+            };
+            console.error(`[SERVER] ${readiness.error}`);
+        });
+    } catch (error) {
+        resetFailedStart(error as NodeJS.ErrnoException);
+    }
+
+    return promise;
+}
+
+export async function stopServer(): Promise<void> {
+    const server = activeServer;
+    if (!server) {
+        if (readiness.state !== 'failed') readiness = { state: 'stopped', host: HOST, port: PORT };
+        startPromise = null;
+        return;
+    }
+
+    if (server.listening) {
+        await new Promise<void>((resolve, reject) => {
+            server.close((error) => error ? reject(error) : resolve());
+        });
+    }
+    if (activeServer === server) {
+        activeServer = null;
+        startPromise = null;
+        readiness = { state: 'stopped', host: HOST, port: PORT };
+    }
 }
 
 export function shouldAutoStartServer(): { shouldStart: boolean; isBackgroundWorker: boolean } {
     const isElectronMain = !!(process.versions as any).electron && !process.env.ELECTRON_BACKEND_SERVER;
     const isBackgroundWorker = !!process.env.ELECTRON_BACKEND_SERVER;
-
-    return {
-        shouldStart: !isElectronMain || isBackgroundWorker,
-        isBackgroundWorker,
-    };
+    return { shouldStart: !isElectronMain || isBackgroundWorker, isBackgroundWorker };
 }
 
 export async function runServerEntry(): Promise<void> {
     const { shouldStart, isBackgroundWorker } = shouldAutoStartServer();
-    if (!shouldStart) {
-        return;
-    }
+    if (!shouldStart) return;
 
-    await startServer();
-
-    if (!isBackgroundWorker) {
-        const openCommand =
-            process.platform === 'win32' ? 'start' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-        exec(`${openCommand} http://localhost:${PORT}`);
+    try {
+        await startServer();
+        if (!isBackgroundWorker && !process.env.PREFIX && process.env.OPEN_BROWSER !== '0' && process.platform !== 'win32') {
+            const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
+            execFile(command, [`http://${HOST}:${PORT}`], (error) => {
+                if (error) console.warn(`[SERVER] Could not open a browser automatically: ${error.message}`);
+            });
+        }
+    } catch (error) {
+        process.exitCode = 1;
+        console.error(`[SERVER] Startup aborted: ${error instanceof Error ? error.message : String(error)}`);
     }
 }

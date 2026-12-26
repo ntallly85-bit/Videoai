@@ -25,7 +25,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:3001/` in your browser.
+Open `http://localhost:3003/` in your browser. Set `PORT` to use another free port.
 
 ## Agentic Pipeline (Zero API Keys)
 

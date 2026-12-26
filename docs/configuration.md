@@ -16,7 +16,7 @@ Copy `.env.example` to `.env` and configure:
 | `PIXABAY_API_KEY` | No | Alternative stock media source |
 | `GPU_ACCEL` | No | Set `true` to enable GPU-accelerated rendering (AMF/NVENC/QSV) |
 | `OPENVERSE_ENABLED` | No | CC-licensed image fallback (default: `true`) |
-| `PORT` | No | Web portal port (default: 3001) |
+| `PORT` | No | Web portal port (default: 3003; set to another free port when needed) |
 | `OUTPUT_DIR` | No | Custom output directory |
 | `REMOTION_BROWSER_EXECUTABLE` | No | Absolute path to a locally-installed Chrome/Chromium binary. When set, Remotion uses it for composition selection and rendering instead of downloading a browser. Useful on air-gapped or CI hosts. |
 

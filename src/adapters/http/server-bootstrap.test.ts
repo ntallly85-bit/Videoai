@@ -1,112 +1,113 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 
-/**
- * server-bootstrap.test.ts
- *
- * Node 22 mock API constraint: mock.module() for a given specifier can only be
- * registered ONCE per process (no mock.resetModules(); restoreAll() does NOT free
- * it for re-registration). So every dependency is registered exactly ONCE at
- * top-level with mutable STATE closures. Tests that need different behaviors
- * (electron / background-worker flags) mutate process state, not the module mock.
- *
- * The `app` module is captured at SUT module-load, so a single shared mockApp is
- * used for all tests; startServer() exercises app.listen on that shared app.
- */
-
-// Shared, single-registration mocks -------------------------------------------
-const configState: { HOST: string; PORT: number } = { HOST: '127.0.0.1', PORT: 3001 };
+const configState: { HOST: string; PORT: number } = { HOST: '127.0.0.1', PORT: 3003 };
 const execCalls: string[] = [];
+const mockServers: Array<EventEmitter & { listening: boolean; close: (callback?: (error?: Error) => void) => void }> = [];
+let nextListenError: NodeJS.ErrnoException | undefined;
 
 const mockApp = {
-    listen: mock.fn((port: number, host: string, cb?: () => void) => {
-        if (cb) setImmediate(cb);
-        return {
-            on: (_event: string, _handler: (...args: unknown[]) => void) => ({
-                on: () => {},
-            }),
+    listen: mock.fn((port: number, host: string) => {
+        const server = new EventEmitter() as EventEmitter & {
+            listening: boolean;
+            close: (callback?: (error?: Error) => void) => void;
         };
+        server.listening = false;
+        server.close = (callback) => {
+            server.listening = false;
+            setImmediate(() => callback?.());
+        };
+        mockServers.push(server);
+        const failure = nextListenError;
+        nextListenError = undefined;
+        setImmediate(() => {
+            if (failure) {
+                server.emit('error', failure);
+            } else {
+                server.listening = true;
+                server.emit('listening');
+            }
+        });
+        return server as any;
     }),
-    use: () => {},
-    get: () => {},
-    post: () => {},
-    delete: () => {},
-    set: () => {},
-    disable: () => {},
+    use: () => {}, get: () => {}, post: () => {}, delete: () => {}, set: () => {}, disable: () => {},
 };
 
 mock.module('child_process', {
     namedExports: {
-        exec: mock.fn((cmd: string, _opts?: any, cb?: (e: any, out: any, err: any) => void) => {
-            execCalls.push(cmd);
-            if (typeof cb === 'function') cb(null, Buffer.from(''), Buffer.from(''));
+        execFile: mock.fn((cmd: string, args: string[], _callback?: (error: Error | null) => void) => {
+            execCalls.push(`${cmd} ${args.join(' ')}`);
             return {} as any;
         }),
     },
 });
-
 mock.module('../../constants/config', {
     namedExports: { get HOST() { return configState.HOST; }, get PORT() { return configState.PORT; } },
 });
-
 mock.module('../../agentic/operations/security.js', {
-    namedExports: { redactSecrets: (s: string) => s },
+    namedExports: { redactSecrets: (value: string) => value },
+});
+mock.module('../../app', { defaultExport: mockApp, namedExports: { expressApp: mockApp } });
+
+async function bootstrap() {
+    return import('./server-bootstrap.js');
+}
+
+test('server-bootstrap exports the mocked Express app', async () => {
+    const mod = await bootstrap();
+    assert.equal(mod.expressApp, mockApp);
 });
 
-mock.module('../../app', {
-    defaultExport: mockApp,
-    namedExports: { expressApp: mockApp },
-});
-
-// ---------------------------------------------------------------------------
-test('server-bootstrap shouldExportExpressApp', async () => {
-    const mod = await import('./server-bootstrap.js');
-    assert.ok(mod.expressApp, 'expressApp should be exported');
-    assert.strictEqual(mod.expressApp, mockApp, 'expressApp should be the mocked app');
-});
-
-test('server-bootstrap shouldAutoStartServer defaults to shouldStart=true', async () => {
+test('server-bootstrap reports normal, Electron-main, and background-worker startup modes', async () => {
+    const mod = await bootstrap();
     delete (process.versions as any).electron;
     delete process.env.ELECTRON_BACKEND_SERVER;
+    assert.deepEqual(mod.shouldAutoStartServer(), { shouldStart: true, isBackgroundWorker: false });
 
-    const mod = await import('./server-bootstrap.js');
-    const result = mod.shouldAutoStartServer();
-    assert.ok(result.shouldStart, 'shouldStart should be true in normal env');
-    assert.equal(result.isBackgroundWorker, false, 'isBackgroundWorker should be false');
-});
-
-test('server-bootstrap shouldAutoStartServer returns false in Electron main', async () => {
     (process.versions as any).electron = '28.0.0';
+    assert.deepEqual(mod.shouldAutoStartServer(), { shouldStart: false, isBackgroundWorker: false });
+    process.env.ELECTRON_BACKEND_SERVER = '1';
+    assert.deepEqual(mod.shouldAutoStartServer(), { shouldStart: true, isBackgroundWorker: true });
     delete process.env.ELECTRON_BACKEND_SERVER;
-
-    const mod = await import('./server-bootstrap.js');
-    const result = mod.shouldAutoStartServer();
-    assert.equal(result.shouldStart, false, 'shouldStart should be false in Electron main');
-    assert.equal(result.isBackgroundWorker, false, 'isBackgroundWorker should be false');
-
     delete (process.versions as any).electron;
 });
 
-test('server-bootstrap shouldAutoStartServer sets isBackgroundWorker with ELECTRON_BACKEND_SERVER', async () => {
-    process.env.ELECTRON_BACKEND_SERVER = '1';
-
-    const mod = await import('./server-bootstrap.js');
-    const result = mod.shouldAutoStartServer();
-    assert.ok(result.shouldStart, 'shouldStart should be true for background worker');
-    assert.ok(result.isBackgroundWorker, 'isBackgroundWorker should be true for background worker');
-
-    delete process.env.ELECTRON_BACKEND_SERVER;
+test('startServer honors a custom port and is idempotent for the same endpoint', async () => {
+    const mod = await bootstrap();
+    const before = mockApp.listen.mock.calls.length;
+    const first = mod.startServer(3456, '127.0.0.1');
+    const second = mod.startServer(3456, '127.0.0.1');
+    assert.equal(first, second);
+    await Promise.all([first, second]);
+    assert.equal(mockApp.listen.mock.calls.length, before + 1);
+    assert.equal(mockApp.listen.mock.calls.at(-1)?.arguments[0], 3456);
+    assert.equal(mod.getServerReadiness().state, 'ready');
+    await assert.rejects(mod.startServer(3457), /refusing to create a second server/);
+    await mod.stopServer();
+    assert.equal(mod.getServerReadiness().state, 'stopped');
 });
 
-test('server-bootstrap startServer calls app.listen and resolves', async () => {
-    const beforeCalls = (mockApp.listen as any).mock.calls.length;
-    configState.HOST = '127.0.0.1';
-    configState.PORT = 3001;
+test('EADDRINUSE gives a clear error and leaves the existing service untouched', async () => {
+    const mod = await bootstrap();
+    const before = mockApp.listen.mock.calls.length;
+    const conflict = Object.assign(new Error('address already in use'), { code: 'EADDRINUSE' });
+    nextListenError = conflict;
+    await assert.rejects(mod.startServer(), (error: any) =>
+        error.code === 'EADDRINUSE' && /PORT and\/or HOST/.test(error.message) && /No other service was stopped/.test(error.message),
+    );
+    assert.equal(mockApp.listen.mock.calls.length, before + 1);
+    assert.equal(mockServers.at(-1)?.listening, false);
+    assert.equal(execCalls.length, 0);
+    assert.equal(mod.getServerReadiness().state, 'failed');
+});
 
-    const mod = await import('./server-bootstrap.js');
-    await mod.startServer(3456);
-
-    assert.ok((mockApp.listen as any).mock.calls.length > beforeCalls, 'app.listen should have been called');
-    const lastCall = (mockApp.listen as any).mock.calls[(mockApp.listen as any).mock.calls.length - 1];
-    assert.equal(lastCall.arguments[0], 3456, 'should listen on the provided port');
+test('a failed bind can be retried and invalid ports never call listen', async () => {
+    const mod = await bootstrap();
+    const before = mockApp.listen.mock.calls.length;
+    await assert.rejects(mod.startServer(-1), /Invalid PORT/);
+    assert.equal(mockApp.listen.mock.calls.length, before);
+    await mod.startServer(0);
+    assert.equal(mod.getServerReadiness().state, 'ready');
+    await mod.stopServer();
 });

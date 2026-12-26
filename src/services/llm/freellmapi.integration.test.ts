@@ -124,12 +124,12 @@ function addFree(providers: AiProviderRepository, route: string, extra: Record<s
     });
 }
 
-test('FreeLLMAPI defaults to port 3002 and never reuses VideoAI port 3001', () => {
+test('FreeLLMAPI defaults to port 3002 and VideoAI defaults to a distinct port 3003', () => {
     const preset = providerPreset('freellmapi');
     assert.ok(preset);
     const url = new URL(preset.baseUrl);
     assert.equal(url.port, '3002');
-    assert.doesNotMatch(preset.baseUrl, /:3001(?:\/|$)/);
+    assert.doesNotMatch(preset.baseUrl, /:3003(?:\/|$)/);
     assert.match(preset.notes, /3002/);
 });
 

@@ -1,6 +1,7 @@
 import { app, dialog, shell } from 'electron';
 import { execSync } from 'child_process';
 import * as path from 'path';
+import * as dotenv from 'dotenv';
 import { getDesktopLogFilePath, installDesktopLogging, writeDesktopLog } from './app-logger';
 import { DebugRuntime } from './debug-runtime';
 import { DependencyService } from './dependency-service';
@@ -9,6 +10,17 @@ import { ServerManager } from './server-manager';
 import { WindowManager } from './window-manager';
 
 process.env.AUTOMATED_VIDEO_GENERATOR_DATA_ROOT = process.env.AUTOMATED_VIDEO_GENERATOR_DATA_ROOT?.trim() || app.getPath('userData');
+const isDev = !app.isPackaged;
+const appRoot = path.resolve(__dirname, '..');
+const environmentRoot = isDev ? appRoot : process.env.AUTOMATED_VIDEO_GENERATOR_DATA_ROOT;
+dotenv.config({ path: path.join(environmentRoot, '.env') });
+const HOST = process.env.HOST?.trim() || '127.0.0.1';
+const configuredPort = process.env.AVG_PORT?.trim() || process.env.PORT?.trim();
+const PORT = configuredPort ? Number(configuredPort) : 3003;
+if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) {
+    throw new Error(`Invalid server port "${configuredPort}". Set PORT to an integer from 0 to 65535.`);
+}
+const connectHost = HOST === '0.0.0.0' ? '127.0.0.1' : HOST === '::' ? '[::1]' : HOST.includes(':') && !HOST.startsWith('[') ? `[${HOST}]` : HOST;
 installDesktopLogging();
 
 // In packaged Electron on Windows, process.stdout/stderr are pipes.
@@ -21,10 +33,7 @@ for (const stream of [process.stdout, process.stderr]) {
     });
 }
 
-const isDev = !app.isPackaged;
-const appRoot = path.resolve(__dirname, '..');
-const PORT = 3001;
-const SERVER_URL = `http://localhost:${PORT}`;
+const SERVER_URL = `http://${connectHost}:${PORT}`;
 const ALLOWED_EXTERNAL_HOSTS = new Set(['github.com', 'www.github.com']);
 
 const debugRuntime = new DebugRuntime({
@@ -348,6 +357,7 @@ function handleServerRuntimeCrash(exitCode: number | null, signal: string | null
 
 serverManager = new ServerManager({
     appRoot,
+    host: HOST,
     onRuntimeCrash: handleServerRuntimeCrash,
     port: PORT,
 });
@@ -502,8 +512,8 @@ async function launchApp() {
 
     try {
         debugRuntime.captureSnapshot('launch-start', { runtime: getRuntimeState() }, true);
-        killZombieProcessesOnPort(PORT);
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        // Never terminate a process just because it owns the configured port.
+        // Let the backend report EADDRINUSE without affecting unrelated services.
 
         registerIpcHandlers({
             dependencyService,
@@ -641,10 +651,16 @@ if (!gotTheLock) {
         }
     });
 
-    app.on('before-quit', () => {
+    let quitAfterBackendStopped = false;
+    app.on('before-quit', (event) => {
         console.log('[Electron] before-quit event; cleaning up');
-        serverManager.stopServer();
         windowManager.destroyTray();
+        if (quitAfterBackendStopped) return;
+        event.preventDefault();
+        void serverManager.stopServer().finally(() => {
+            quitAfterBackendStopped = true;
+            app.quit();
+        });
     });
 
     process.on('unhandledRejection', (reason: any) => {

@@ -117,7 +117,7 @@ PEXELS_API_KEY=your_key_here
 PIXABAY_API_KEY=
 GEMINI_API_KEY=
 PUBLIC_BASE_URL=
-PORT=3001
+PORT=3003
 VIDEO_ORIENTATION=portrait
 ```
 
@@ -135,7 +135,7 @@ npm run dev
 Open:
 
 ```text
-http://localhost:3001/
+http://localhost:3003/
 ```
 
 ### CLI generation
@@ -191,7 +191,7 @@ npm run electron:verify-release
 Start the portal and open:
 
 ```text
-http://localhost:3001/api/health
+http://localhost:3003/api/health
 ```
 
 The health response helps verify:

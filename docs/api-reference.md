@@ -1,6 +1,6 @@
 # HTTP API Reference
 
-Base URL: `http://localhost:3001` (default when running `npm run dev`).
+Base URL: `http://localhost:3003` (default when running `npm run dev`; override with `PORT`).
 
 > **Note:** MCP tools are documented separately in [`API.md`](./API.md). This
 > reference covers **all HTTP endpoints** only.

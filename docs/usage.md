@@ -70,7 +70,7 @@ npm run generate -- --script "Your video script here"
 ## Generate a Video (Web Portal)
 
 1. Start the portal: `npm run dev`
-2. Open `http://localhost:3001/`
+2. Open `http://localhost:3003/` (or the port configured with `PORT`)
 3. Enter your Pexels API key (or skip — free sources work without any key)
 4. Paste or write a script
 5. Choose voice, orientation, music
@@ -84,7 +84,7 @@ Access CC-licensed videos from **Wikimedia Commons** and **Internet Archive** wi
 **Via HTTP API:**
 ```bash
 # Search
-curl "http://localhost:3001/api/free-video/search?keyword=nature&source=all&count=5"
+curl "http://localhost:3003/api/free-video/search?keyword=nature&source=all&count=5"
 
 # Download
 curl -X POST http://localhost:3001/api/free-video/download \
@@ -93,7 +93,7 @@ curl -X POST http://localhost:3001/api/free-video/download \
 ```
 
 **Via Frontend:**
-1. Open `http://localhost:3001/video-download`
+1. Open `http://localhost:3003/video-download`
 2. Navigate to the **Free Sources** tab
 3. Enter a keyword, optionally filter by source/duration/resolution
 4. Browse results and click **Download** on any clip

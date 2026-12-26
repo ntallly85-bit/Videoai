@@ -43,4 +43,4 @@ Node.js 18 or later.
 Yes. Use the CLI (`npm run generate`) or the MCP server for headless operation.
 
 ### Is there an API?
-Yes. The web portal exposes HTTP endpoints at `http://localhost:3001/`.
+Yes. The web portal exposes HTTP endpoints at `http://localhost:3003/` by default; configure `PORT` to change it.

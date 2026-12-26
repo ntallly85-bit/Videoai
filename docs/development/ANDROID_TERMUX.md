@@ -37,7 +37,7 @@ Background (stable, recommended):
 
     npm run serve:termux
 
-Server: `http://localhost:3001`.
+Server: `http://localhost:3003` by default. Set `PORT` to an available port if needed.
 
 ## Known limitations on Termux
 
