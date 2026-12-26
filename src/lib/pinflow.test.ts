@@ -37,3 +37,20 @@ test('Pinterest body-read failure is bounded by its abort signal and returns no 
         fs.rmSync(root, { recursive: true, force: true });
     }
 });
+
+test('Pinterest download rejects successful non-image responses without writing a file', async () => {
+    const fetchMock = mock.method(globalThis, 'fetch', async () => ({
+        ok: true,
+        headers: { get: () => 'text/html; charset=utf-8' },
+        arrayBuffer: async () => Buffer.from('<html>not an image</html>'),
+    }) as unknown as Response);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-pinflow-content-type-'));
+    const destination = path.join(root, 'not-an-image.jpg');
+    try {
+        assert.equal(await downloadPinterestImage('https://i.pinimg.com/736x/mock.jpg', root, 'not-an-image.jpg'), '');
+        assert.equal(fs.existsSync(destination), false);
+    } finally {
+        fetchMock.mock.restore();
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});

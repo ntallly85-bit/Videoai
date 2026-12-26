@@ -121,6 +121,8 @@ export async function downloadPinterestImage(url: string, dir: string, filename:
                 headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*' },
             });
             if (!res.ok) return '';
+            const contentType = res.headers.get('content-type') || '';
+            if (!contentType.toLowerCase().startsWith('image/')) return '';
             const buf = Buffer.from(await res.arrayBuffer());
             if (buf.length === 0 || buf.length > MAX_PIN_BYTES) return '';
             fs.writeFileSync(dest, buf);
