@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { aiProviderService } from '../../services/ai-provider.service.js';
+import { imageProvidersService } from '../../services/image-providers.service.js';
 import { llmGateway } from '../../services/llm/index.js';
 import { DIRECT_KINDS, GATEWAY_KINDS, PROVIDER_PRESETS } from '../../services/llm/provider-adapters.js';
 import { settingsService } from '../../services/settings.service.js';
@@ -36,6 +37,24 @@ export const listModels = async (req: Request, res: Response) => {
 export const testImageProvider = async (req: Request, res: Response) => {
     const result = await aiProviderService.testImage(String(req.params.id));
     res.status(result.ok ? 200 : 502).json({ success: result.ok, data: result, error: result.error });
+};
+
+/** Read-only unified image providers across FreeLLMAPI + VideoAI (no keys returned). */
+export const listImageProviders = (_req: Request, res: Response) => {
+    res.json({ success: true, data: imageProvidersService.list() });
+};
+
+/** Smart image-provider order; paid fallbacks are only included with consent. */
+export const rankImageProviders = (req: Request, res: Response) => {
+    const flag = String(req.query.allowPaidFallback ?? '');
+    const allowPaidFallback = flag === '1' || flag.toLowerCase() === 'true';
+    res.json({ success: true, data: imageProvidersService.rank({ allowPaidFallback }) });
+};
+
+/** Free, GET-only discovery of a router's image capability (never generates). */
+export const discoverImageSupport = async (req: Request, res: Response) => {
+    const result = await imageProvidersService.discover(String(req.params.id));
+    res.json({ success: true, data: result });
 };
 
 export const discoverOllama = async (req: Request, res: Response) => {
