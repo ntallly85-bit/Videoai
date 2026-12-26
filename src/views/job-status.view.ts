@@ -747,7 +747,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                     renderTimeline();
                 }
                 if (scenePollTimer) { clearTimeout(scenePollTimer); scenePollTimer = null; }
-                if (sceneState === 'creating' || sceneState === 'not_started') {
+                if (sceneState === 'creating' || sceneState === 'not_started' || result.partial === true) {
                     scenePollTimer = setTimeout(() => { lastSceneFetchAt = 0; loadScenes(); }, 2500);
                 }
             } catch (error) {
