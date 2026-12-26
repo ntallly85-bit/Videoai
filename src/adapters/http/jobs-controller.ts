@@ -68,8 +68,7 @@ export const listJobs = (req: Request, res: Response) => {
 
 export const streamJobEvents = (req: Request, res: Response) => {
     const jobId = String(req.params.jobId);
-    const job = jobStore.get(jobId);
-    if (!job) {
+    if (!jobStore.get(jobId)) {
         res.status(404).json({ success: false, error: 'Job not found.' });
         return;
     }
@@ -82,20 +81,30 @@ export const streamJobEvents = (req: Request, res: Response) => {
     res.flushHeaders?.();
     res.write('retry: 3000\n\n');
 
+    const seenEvents = new Set<string>();
     const writeEvent = (event: JobProgressEvent) => {
+        const signature = [event.timestamp, event.status, event.phase, event.stage, event.progress, event.message].join('|');
+        if (seenEvents.has(signature)) return;
+        seenEvents.add(signature);
         res.write(`event: job-progress\ndata: ${JSON.stringify(event)}\n\n`);
     };
-    writeEvent({
-        jobId: job.id,
-        status: job.status,
-        phase: job.phase,
-        stage: job.stage,
-        progress: job.progress,
-        message: job.message,
-        timestamp: new Date(job.updatedAt || Date.now()).toISOString(),
-    });
-
     const unsubscribe = jobProgressBus.subscribe(jobId, writeEvent);
+    // Subscribe first, then replay persisted progress. Any event published in
+    // the small interval is de-duplicated against the replay by signature.
+    const latest = jobStore.get(jobId);
+    if (latest?.progressEvents?.length) {
+        for (const event of latest.progressEvents) writeEvent(event);
+    } else if (latest) {
+        writeEvent({
+            jobId: latest.id,
+            status: latest.status,
+            phase: latest.phase,
+            stage: latest.stage,
+            progress: latest.progress,
+            message: latest.message,
+            timestamp: new Date(latest.updatedAt || Date.now()).toISOString(),
+        });
+    }
     const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15_000);
     req.on('close', () => {
         clearInterval(heartbeat);

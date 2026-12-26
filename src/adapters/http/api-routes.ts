@@ -238,6 +238,12 @@ router.get(
     validateRequest({ params: jobIdParamsSchema }),
     asyncHandler(ScenesController.getJobScenes),
 );
+router.post(
+    '/jobs/:jobId/scenes/recover',
+    requireLocalAccess,
+    validateRequest({ params: jobIdParamsSchema }),
+    asyncHandler(ScenesController.recoverJobScenes),
+);
 router.get(
     '/jobs/:jobId/quality',
     requireLocalAccess,

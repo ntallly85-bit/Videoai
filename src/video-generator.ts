@@ -15,6 +15,7 @@ import { createPipelineWorkspace, ensurePipelineWorkspace, toPublicRelativePath 
 import { JobCancellationError } from './lib/job-cancellation';
 import { runAbortableStage, withDeadline } from './lib/with-deadline';
 import { studioSettingsRepository } from './infrastructure/persistence/studio-settings-repository';
+import { writeSceneDataFile } from './lib/scene-data-storage';
 
 const console = {
     log: (...args: unknown[]) => logInfo(...args),
@@ -403,7 +404,7 @@ export async function generateVideo(
             partial: true,
             updatedAt: new Date().toISOString(),
         };
-        fs.writeFileSync(path.join(outputDir, 'scene-data.json'), JSON.stringify(partialSceneData, null, 2));
+        writeSceneDataFile(outputDir, partialSceneData);
 
         // STEP 4: Generate Voiceovers
         const step4Start = Date.now();
@@ -555,9 +556,7 @@ export async function generateVideo(
             fs.mkdirSync(outputDir, { recursive: true });
         }
 
-        const dataPath = path.join(outputDir, 'scene-data.json');
-        const jsonData = JSON.stringify(sceneData, null, 2);
-        fs.writeFileSync(dataPath, jsonData);
+        const dataPath = writeSceneDataFile(outputDir, sceneData);
 
         const step5Time = Date.now() - step5Start;
 

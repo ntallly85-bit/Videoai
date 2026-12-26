@@ -172,6 +172,17 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
 
 function resolveGenProvider(providerId?: string): GenProvider | null {
     if (providerId) return resolveRecordProvider(providerId);
+    try {
+        const configured = aiProviderRepository.all()
+            .filter((provider) => provider.enabled && supportsCapability(provider.kind, 'image-generation'))
+            .sort((left, right) => Number(right.isDefault) - Number(left.isDefault) || (left.priority ?? 999) - (right.priority ?? 999));
+        for (const provider of configured) {
+            const resolved = resolveRecordProvider(provider.id);
+            if (resolved) return resolved;
+        }
+    } catch {
+        // Use the legacy environment provider when saved provider storage is unavailable.
+    }
     return resolveEnvProvider();
 }
 

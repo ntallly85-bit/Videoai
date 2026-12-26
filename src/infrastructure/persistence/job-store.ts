@@ -9,6 +9,7 @@ import {
     JobTextConfig,
     StoredJobRequest,
     JobCheckpoint,
+    JobProgressSnapshot,
 } from '../../shared/contracts/job.contract';
 import { resolveProjectPath, resolveWorkspacePath } from '../../shared/runtime/paths';
 import { jobProgressBus } from './job-progress-bus';
@@ -28,6 +29,7 @@ const VALID_JOB_STATES: JobState[] = [
 ];
 const VALID_JOB_PHASES: JobPhase[] = ['generate', 'review', 'render', 'completed'];
 const VALID_JOB_STAGES: JobStage[] = ['queued', 'planning', 'scenes', 'media', 'audio', 'assembly', 'render', 'verification', 'completed'];
+const MAX_PROGRESS_EVENTS = 50;
 
 function isJobState(value: unknown): value is JobState {
     return typeof value === 'string' && VALID_JOB_STATES.includes(value as JobState);
@@ -156,19 +158,35 @@ function normalizeVideoMetadata(value: unknown): JobStatus['videoMetadata'] {
     };
 }
 
-function resolveJobOutputDir(job: Pick<JobStatus, 'publicId' | 'outputPath'>): string | null {
-    if (job.publicId) {
-        return resolveProjectPath('output', job.publicId);
-    }
-    if (job.outputPath) {
-        return path.dirname(job.outputPath);
-    }
-    return null;
+function resolveJobOutputDirs(job: Pick<JobStatus, 'id' | 'publicId' | 'outputPath'>): string[] {
+    return [...new Set([
+        job.publicId ? resolveProjectPath('output', job.publicId) : '',
+        job.id ? resolveProjectPath('output', job.id) : '',
+        job.outputPath ? path.dirname(job.outputPath) : '',
+        job.id ? resolveProjectPath('workspace', 'jobs', job.id) : '',
+    ].filter(Boolean))];
 }
 
-function hasSceneData(job: Pick<JobStatus, 'publicId' | 'outputPath'>): boolean {
-    const outputDir = resolveJobOutputDir(job);
-    return outputDir ? fs.existsSync(path.join(outputDir, 'scene-data.json')) : false;
+function hasSceneData(job: Pick<JobStatus, 'id' | 'publicId' | 'outputPath'>): boolean {
+    return resolveJobOutputDirs(job).some((outputDir) => fs.existsSync(path.join(outputDir, 'scene-data.json')));
+}
+
+function normalizeProgressEvents(value: unknown, jobId: string): JobProgressSnapshot[] {
+    if (!Array.isArray(value)) return [];
+    return value.slice(-MAX_PROGRESS_EVENTS).flatMap((entry): JobProgressSnapshot[] => {
+        if (!entry || typeof entry !== 'object') return [];
+        const raw = entry as Record<string, unknown>;
+        if (!isJobState(raw.status) || !isJobPhase(raw.phase)) return [];
+        return [{
+            jobId,
+            status: raw.status,
+            phase: raw.phase,
+            stage: isJobStage(raw.stage) ? raw.stage : undefined,
+            progress: typeof raw.progress === 'number' && Number.isFinite(raw.progress) ? Math.max(0, Math.min(100, raw.progress)) : 0,
+            message: typeof raw.message === 'string' ? raw.message.slice(0, 500) : undefined,
+            timestamp: typeof raw.timestamp === 'string' && Number.isFinite(Date.parse(raw.timestamp)) ? raw.timestamp : new Date().toISOString(),
+        }];
+    });
 }
 
 function inferJobPhase(raw: Record<string, unknown>, status: JobState): JobPhase {
@@ -184,7 +202,8 @@ function inferJobPhase(raw: Record<string, unknown>, status: JobState): JobPhase
 
     const publicId = typeof raw.publicId === 'string' ? raw.publicId : undefined;
     const outputPath = typeof raw.outputPath === 'string' ? raw.outputPath : undefined;
-    return hasSceneData({ publicId, outputPath }) ? 'render' : 'generate';
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    return hasSceneData({ id, publicId, outputPath }) ? 'render' : 'generate';
 }
 
 function normalizeJobRecord(value: unknown): JobStatus | null {
@@ -233,6 +252,7 @@ function normalizeJobRecord(value: unknown): JobStatus | null {
                 ? Math.floor(raw.retryCount)
                 : 0,
         checkpoint: normalizeCheckpoint(raw.checkpoint),
+        progressEvents: normalizeProgressEvents(raw.progressEvents, raw.id),
         request: normalizeRequest(raw.request),
     };
 }
@@ -338,6 +358,20 @@ export class JobStore {
             ...status,
             updatedAt: typeof status.updatedAt === 'number' ? status.updatedAt : Date.now(),
         } as JobStatus;
+
+        const snapshot: JobProgressSnapshot = {
+            jobId: id,
+            status: updated.status,
+            phase: updated.phase,
+            stage: updated.stage,
+            progress: Math.max(0, Math.min(100, Number(updated.progress) || 0)),
+            message: updated.message.slice(0, 500),
+            timestamp: new Date(updated.updatedAt).toISOString(),
+        };
+        const previousEvents = existing.progressEvents ?? [];
+        const previous = previousEvents[previousEvents.length - 1];
+        const changed = !previous || previous.status !== snapshot.status || previous.phase !== snapshot.phase || previous.stage !== snapshot.stage || previous.progress !== snapshot.progress || previous.message !== snapshot.message;
+        updated.progressEvents = (changed ? [...previousEvents, snapshot] : previousEvents).slice(-MAX_PROGRESS_EVENTS);
 
         if (status.phase && status.phase !== existing.phase && !status.checkpoint) {
             updated.checkpoint = {

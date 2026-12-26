@@ -15,6 +15,7 @@ export interface ResolvedJobStorage {
     metadataFile: string;
     planPath: string;
     sceneDataPath: string;
+    sceneDataCandidates: string[];
     directorPath: string;
 }
 
@@ -36,11 +37,14 @@ export function resolveJobStorage(jobId: string): ResolvedJobStorage {
     const jobOutputDir = resolveProjectPath('output', jobId);
     const agenticWorkspaceDir = resolveProjectPath('workspace', 'jobs', jobId);
     const legacyWorkspaceDir = resolveProjectPath('workspace', publicId);
-
-    const outputDir = existingDirectory(legacyOutputDir, jobOutputDir) || legacyOutputDir;
+    const outputCandidates = [...new Set([legacyOutputDir, jobOutputDir])];
+    const sceneDataDirs = [...new Set([...outputCandidates, agenticWorkspaceDir, legacyWorkspaceDir])];
+    const outputDir = sceneDataDirs.find((candidate) => fs.existsSync(path.join(candidate, 'scene-data.json')))
+        || existingDirectory(...outputCandidates)
+        || legacyOutputDir;
     const workspaceDir = existingDirectory(agenticWorkspaceDir, legacyWorkspaceDir) || agenticWorkspaceDir;
     const hasAgenticFiles = fs.existsSync(path.join(agenticWorkspaceDir, 'plan.json')) || fs.existsSync(path.join(agenticWorkspaceDir, 'job.json'));
-    const hasLegacyFiles = fs.existsSync(path.join(legacyOutputDir, 'scene-data.json'));
+    const hasLegacyFiles = outputCandidates.some((candidate) => fs.existsSync(path.join(candidate, 'scene-data.json')));
 
     let kind: JobStorageKind = 'unknown';
     if (hasAgenticFiles && hasLegacyFiles) kind = 'hybrid';
@@ -57,6 +61,7 @@ export function resolveJobStorage(jobId: string): ResolvedJobStorage {
         metadataFile: hasAgenticFiles ? path.join(workspaceDir, 'job.json') : path.join(outputDir, 'scene-data.json'),
         planPath: path.join(workspaceDir, 'plan.json'),
         sceneDataPath: path.join(outputDir, 'scene-data.json'),
+        sceneDataCandidates: sceneDataDirs.map((candidate) => path.join(candidate, 'scene-data.json')),
         directorPath: path.join(workspaceDir, 'director.json'),
     };
 }

@@ -4,24 +4,44 @@ import { createHash } from 'crypto';
 import { execFileSync } from 'child_process';
 import { deleteJobScene, reorderJobScenes, updateSceneInJob } from '../infrastructure/pipeline/scene-editor';
 import { resolveJobStorage } from '../infrastructure/persistence/job-storage-resolver';
-import { NotFoundError } from '../lib/errors';
+import { jobStore } from '../infrastructure/persistence/job-store';
+import type { JobStatus } from '../shared/contracts/job.contract';
+import { ConflictError, NotFoundError } from '../lib/errors';
 import { refineSceneAI } from '../services/ai.service';
 import { resolveProjectPath } from '../shared/runtime/paths';
 import { renderJobVideo, resolveRendererKind } from '../renderers';
+import { parseScript } from '../lib/script-parser';
+import { writeSceneDataFile } from '../lib/scene-data-storage';
 
 type SceneDataFile = { scenes: any[]; [key: string]: unknown };
+export type SceneDataState = 'not_started' | 'creating' | 'saved' | 'failed' | 'missing';
+export type SceneDataResult = {
+    state: SceneDataState;
+    scenes: any[];
+    partial?: boolean;
+    updatedAt?: string;
+    message?: string;
+    recovered?: boolean;
+};
 
-function getJobOutputDir(jobId: string): string {
-    return resolveJobStorage(jobId).outputDir;
+type SceneServiceDeps = {
+    getJob: (jobId: string) => JobStatus | undefined;
+    resolveStorage: typeof resolveJobStorage;
+};
+
+const defaultDeps: SceneServiceDeps = {
+    getJob: jobStore.get.bind(jobStore),
+    resolveStorage: resolveJobStorage,
 }
 
-function readSceneData(outputDir: string): SceneDataFile {
-    const dataPath = path.join(outputDir, 'scene-data.json');
+function readSceneData(dataPath: string): SceneDataFile {
     if (!fs.existsSync(dataPath)) {
         throw new NotFoundError('Scene data not found.');
     }
 
-    return JSON.parse(fs.readFileSync(dataPath, 'utf8')) as SceneDataFile;
+    const data = JSON.parse(fs.readFileSync(dataPath, 'utf8')) as SceneDataFile;
+    if (!data || !Array.isArray(data.scenes)) throw new Error('Scene data file has an invalid shape.');
+    return data;
 }
 
 function getSceneOrThrow(scenes: any[], sceneIndex: number) {
@@ -113,8 +133,10 @@ export function sceneArtifactKey(scene: Record<string, unknown>, sceneIndex: num
 }
 
 export class SceneAppService {
+    constructor(private readonly deps: SceneServiceDeps = defaultDeps) {}
+
     getJobQuality(jobId: string) {
-        const storage = resolveJobStorage(jobId);
+        const storage = this.deps.resolveStorage(jobId);
         const candidates = [
             path.join(storage.outputDir, 'final.mp4'),
             path.join(storage.workspaceDir, 'render', 'final.mp4'),
@@ -136,37 +158,105 @@ export class SceneAppService {
         }
     }
 
-    getJobScenes(jobId: string) {
-        const outputDir = getJobOutputDir(jobId);
-        return readSceneData(outputDir).scenes;
+    getJobScenes(jobId: string): SceneDataResult {
+        const job = this.deps.getJob(jobId);
+        if (!job) throw new NotFoundError('Job not found.');
+        const storage = this.deps.resolveStorage(jobId);
+        const candidates = storage.sceneDataCandidates?.length ? storage.sceneDataCandidates : [storage.sceneDataPath];
+        for (const candidate of candidates) {
+            if (!fs.existsSync(candidate)) continue;
+            try {
+                const data = readSceneData(candidate);
+                return {
+                    state: 'saved',
+                    scenes: data.scenes,
+                    partial: data.partial === true,
+                    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+                };
+            } catch {
+                // A corrupt alternate is not treated as valid source data.
+            }
+        }
+
+        if (job.status === 'failed' || job.status === 'cancelled') {
+            return { state: 'failed', scenes: [], message: job.error || job.message || 'Scene creation did not complete.' };
+        }
+        if (job.status === 'completed' || job.status === 'awaiting_review' || job.phase === 'render' || job.phase === 'completed') {
+            return { state: 'missing', scenes: [], message: 'The job exists, but its saved scene data is missing.' };
+        }
+        if ((job.status === 'pending' || job.status === 'processing') && ['queued', 'planning'].includes(job.stage || 'queued')) {
+            return { state: 'not_started', scenes: [], message: 'Scene creation has not started yet.' };
+        }
+        return { state: 'creating', scenes: [], message: 'Scene data is being prepared.' };
+    }
+
+    async recoverJobScenes(jobId: string): Promise<SceneDataResult> {
+        const job = this.deps.getJob(jobId);
+        if (!job) throw new NotFoundError('Job not found.');
+        const current = this.getJobScenes(jobId);
+        if (current.state === 'saved') return current;
+        if (current.state !== 'missing' && current.state !== 'failed') {
+            throw new ConflictError('Scene recovery is only available after generation has stopped and scene data is missing.');
+        }
+        const request = job.request;
+        const script = request?.script;
+        if (!script?.trim()) {
+            return { state: 'missing', scenes: [], message: 'No stored source script is available to rebuild scene data.' };
+        }
+
+        // parseScript is a deterministic local parser; this recovery path does
+        // not call AI providers, download media, or create a replacement job.
+        const parsed = await parseScript(script);
+        if (parsed.scenes.length === 0) {
+            return { state: 'missing', scenes: [], message: 'The stored source script did not contain recoverable scenes.' };
+        }
+        const storage = this.deps.resolveStorage(jobId);
+        const restored = {
+            jobId,
+            title: job.title || request?.title,
+            scenes: parsed.scenes.map((scene) => ({ ...scene, visual: null })),
+            totalDuration: parsed.totalDuration,
+            style: parsed.videoStyle,
+            recoveredFrom: 'stored-script',
+            recoveredAt: new Date().toISOString(),
+        };
+        writeSceneDataFile(storage.outputDir, restored);
+        return {
+            state: 'saved',
+            scenes: restored.scenes,
+            updatedAt: restored.recoveredAt,
+            message: 'Scene structure was rebuilt from the stored script. Original media references may be unavailable.',
+            recovered: true,
+        };
     }
 
     updateScene(jobId: string, sceneIndex: number, updates: unknown) {
-        const outputDir = getJobOutputDir(jobId);
+        const outputDir = this.deps.resolveStorage(jobId).outputDir;
         return updateSceneInJob(outputDir, sceneIndex, updates);
     }
 
     reorderScenes(jobId: string, fromIndex: number, toIndex: number) {
-        const outputDir = getJobOutputDir(jobId);
+        const outputDir = this.deps.resolveStorage(jobId).outputDir;
         return reorderJobScenes(outputDir, fromIndex, toIndex);
     }
 
     deleteScene(jobId: string, sceneIndex: number) {
-        const outputDir = getJobOutputDir(jobId);
+        const outputDir = this.deps.resolveStorage(jobId).outputDir;
         return deleteJobScene(outputDir, sceneIndex);
     }
 
     async refineScene(jobId: string, sceneIndex: number, instruction: string) {
-        const outputDir = getJobOutputDir(jobId);
-        const data = readSceneData(outputDir);
+        const storage = this.deps.resolveStorage(jobId);
+        const outputDir = storage.outputDir;
+        const data = readSceneData(storage.sceneDataPath);
         const scene = getSceneOrThrow(data.scenes, sceneIndex);
         const refined = await refineSceneAI(scene.voiceoverText, scene.searchKeywords, instruction);
         return updateSceneInJob(outputDir, sceneIndex, refined);
     }
 
     async renderScene(jobId: string, sceneIndex: number) {
-        const storage = resolveJobStorage(jobId);
-        const data = readSceneData(storage.outputDir);
+        const storage = this.deps.resolveStorage(jobId);
+        const data = readSceneData(storage.sceneDataPath);
         const scene = getSceneOrThrow(data.scenes, sceneIndex);
         const rendererKind = resolveRendererKind();
         const scenesDir = path.join(storage.workspaceDir, 'render', 'scenes');

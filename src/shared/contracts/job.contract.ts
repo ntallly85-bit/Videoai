@@ -113,6 +113,16 @@ export type JobCheckpoint = {
     artifactFingerprint?: string;
 };
 
+export type JobProgressSnapshot = {
+    jobId: string;
+    status: JobState;
+    phase: JobPhase;
+    stage?: JobStage;
+    progress: number;
+    message?: string;
+    timestamp: string;
+};
+
 export type JobStatus = {
     id: string;
     title?: string;
@@ -133,6 +143,7 @@ export type JobStatus = {
     cancelRequested: boolean;
     retryCount: number;
     checkpoint?: JobCheckpoint;
+    progressEvents?: JobProgressSnapshot[];
     request?: StoredJobRequest;
 };
 

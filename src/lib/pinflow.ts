@@ -56,35 +56,37 @@ export async function searchPinterestImages(
         )}`;
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 12000);
-        const res = await fetch(url, {
-            signal: ctrl.signal,
-            headers: {
-                'User-Agent':
-                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36',
-                Accept: 'application/json',
-            },
-        });
-        clearTimeout(t);
-        if (!res.ok) return [];
-        const json = (await res.json()) as any;
-        const pins: any[] = json?.resource_response?.data?.results ?? [];
-        const out: PinflowImage[] = [];
-        for (const pin of pins) {
-            // Pinterest image URLs look like https://i.pinimg.com/<w>/<id>.jpg
-            const images = pin?.images;
-            const candidate: string | undefined =
-                images?.orig?.url || images?.['736x']?.url || images?.['564x']?.url || images?.['236x']?.url;
-            if (candidate && pinSafe(candidate)) {
-                out.push({
-                    url: candidate,
-                    source: 'pinterest',
-                    license: 'Pinterest user upload — confirm license/attribution before publishing',
-                    licenseUrl: '',
-                });
+        try {
+            const res = await fetch(url, {
+                signal: ctrl.signal,
+                headers: {
+                    'User-Agent':
+                        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36',
+                    Accept: 'application/json',
+                },
+            });
+            if (!res.ok) return [];
+            const json = (await res.json()) as any;
+            const pins: any[] = json?.resource_response?.data?.results ?? [];
+            const out: PinflowImage[] = [];
+            for (const pin of pins) {
+                const images = pin?.images;
+                const candidate: string | undefined =
+                    images?.orig?.url || images?.['736x']?.url || images?.['564x']?.url || images?.['236x']?.url;
+                if (candidate && pinSafe(candidate)) {
+                    out.push({
+                        url: candidate,
+                        source: 'pinterest',
+                        license: 'Pinterest user upload — confirm license/attribution before publishing',
+                        licenseUrl: '',
+                    });
+                }
+                if (out.length >= count) break;
             }
-            if (out.length >= count) break;
+            return out;
+        } finally {
+            clearTimeout(t);
         }
-        return out;
     } catch (e) {
         // Offline / blocked / rate-limited → behave like any other free fallback.
         logInfo(`⚠ [PINTEREST] search failed (offline/blocked?), using other free sources: ${(e as Error)?.message ?? e}`);
@@ -113,16 +115,19 @@ export async function downloadPinterestImage(url: string, dir: string, filename:
     try {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 15000);
-        const res = await fetch(url, {
-            signal: ctrl.signal,
-            headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*' },
-        });
-        clearTimeout(t);
-        if (!res.ok) return '';
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length === 0 || buf.length > MAX_PIN_BYTES) return '';
-        fs.writeFileSync(dest, buf);
-        return dest;
+        try {
+            const res = await fetch(url, {
+                signal: ctrl.signal,
+                headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*' },
+            });
+            if (!res.ok) return '';
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (buf.length === 0 || buf.length > MAX_PIN_BYTES) return '';
+            fs.writeFileSync(dest, buf);
+            return dest;
+        } finally {
+            clearTimeout(t);
+        }
     } catch {
         return '';
     }

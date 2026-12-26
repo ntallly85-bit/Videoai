@@ -3,7 +3,14 @@ import { sceneAppService } from '../../application/scene-app.service';
 import { toSceneIndex } from './api-helpers';
 
 export const getJobScenes = (req: Request, res: Response) => {
-    res.json({ success: true, data: sceneAppService.getJobScenes(String(req.params.jobId)) });
+    const data = sceneAppService.getJobScenes(String(req.params.jobId));
+    res.status(data.state === 'creating' || data.state === 'not_started' ? 202 : 200)
+        .json({ success: true, data });
+};
+
+export const recoverJobScenes = async (req: Request, res: Response) => {
+    const data = await sceneAppService.recoverJobScenes(String(req.params.jobId));
+    res.json({ success: true, data });
 };
 
 export const getJobQuality = (req: Request, res: Response) => {

@@ -408,6 +408,8 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         let draggedIdx = -1;
         let currentJob = null;
         let lastSceneFetchAt = 0;
+        let sceneState = 'not_started';
+        let scenePollTimer = null;
         let lastQualityFetchAt = 0;
         let livePreviewIndex = 0;
         let livePreviewTimer = null;
@@ -433,7 +435,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                 throw new Error('Unexpected server response.');
             }
 
-            if (!response.ok || !payload.success) {
+            if ((response.status !== 202 && !response.ok) || !payload.success) {
                 throw new Error(payload.error || payload.message || 'Request failed.');
             }
 
@@ -605,7 +607,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             if (currentJob.status === 'completed' || currentJob.stage === 'verification') loadJobQuality();
             updateEditorState(currentJob);
             refreshActions(currentJob);
-            if (currentJob.status === 'processing' || currentJob.status === 'awaiting_review' || currentJob.status === 'completed') {
+            if (currentJob.status === 'processing' || currentJob.status === 'awaiting_review' || currentJob.status === 'completed' || currentJob.status === 'failed' || currentJob.status === 'cancelled') {
                 loadScenes();
             }
 
@@ -720,6 +722,7 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
         window.addEventListener('pagehide', () => {
             jobViewModel.unsubscribe();
             if (livePreviewTimer) clearInterval(livePreviewTimer);
+            if (scenePollTimer) clearTimeout(scenePollTimer);
         });
 
         function refreshActions(data) {
@@ -731,17 +734,62 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
             lastSceneFetchAt = Date.now();
             try {
                 const json = await requestJson('/api/jobs/' + jobId + '/scenes');
-                const hash = JSON.stringify(json.data);
+                const result = json.data || {};
+                sceneState = result.state || 'missing';
+                const nextScenes = Array.isArray(result.scenes) ? result.scenes : [];
+                renderSceneDataState(result);
+                const hash = JSON.stringify(nextScenes);
                 if (hash !== lastSceneHash) {
-                    scenes = json.data;
+                    if (nextScenes.length > 0 || sceneState === 'saved') scenes = nextScenes;
                     lastSceneHash = hash;
                     renderSceneProgress(scenes);
                     renderLivePreview(scenes, currentJob);
                     renderTimeline();
                 }
+                if (scenePollTimer) { clearTimeout(scenePollTimer); scenePollTimer = null; }
+                if (sceneState === 'creating' || sceneState === 'not_started') {
+                    scenePollTimer = setTimeout(() => { lastSceneFetchAt = 0; loadScenes(); }, 2500);
+                }
             } catch (error) {
-                renderSceneProgress([]);
+                // Keep any previously loaded scenes during transient HTTP/network errors.
+                const container = document.getElementById('scene-progress-list');
+                if (container && scenes.length === 0) container.innerHTML = '<div class="muted">تعذر تحديث حالة المشاهد مؤقتاً؛ ستتم إعادة المحاولة مع تحديث المهمة.</div>';
             }
+        }
+
+        function renderSceneDataState(result) {
+            const container = document.getElementById('scene-progress-list');
+            if (!container || result.state === 'saved') return;
+            const messages = {
+                not_started: 'لم تبدأ مرحلة إنشاء المشاهد بعد.',
+                creating: 'المشاهد قيد الإنشاء؛ ستُحدّث القائمة تلقائياً.',
+                failed: 'فشل إنشاء المشاهد: ' + (result.message || 'لا توجد تفاصيل إضافية.'),
+                missing: 'المهمة موجودة لكن بيانات المشاهد مفقودة.'
+            };
+            let html = '<div class="muted">' + escapeHtml(messages[result.state] || result.message || 'بانتظار بيانات المشاهد.') + '</div>';
+            if ((result.state === 'missing' || result.state === 'failed') && currentJob && ['failed','cancelled','completed'].includes(currentJob.status)) {
+                html += '<button type="button" id="recover-scenes" class="button secondary small" style="margin-top:8px">إعادة بناء هيكل المشاهد من النص المحفوظ</button>';
+            }
+            container.innerHTML = html;
+            const recover = document.getElementById('recover-scenes');
+            if (recover) recover.addEventListener('click', async function () {
+                recover.disabled = true;
+                recover.textContent = 'جارٍ الاستعادة محلياً...';
+                try {
+                    const restored = await requestJson('/api/jobs/' + jobId + '/scenes/recover', { method: 'POST' });
+                    sceneState = restored.data.state;
+                    scenes = restored.data.scenes || [];
+                    lastSceneHash = JSON.stringify(scenes);
+                    renderSceneProgress(scenes);
+                    renderLivePreview(scenes, currentJob);
+                    renderTimeline();
+                    if (restored.data.message) container.insertAdjacentHTML('beforeend', '<p class="muted">' + escapeHtml(restored.data.message) + '</p>');
+                } catch (error) {
+                    recover.disabled = false;
+                    recover.textContent = 'تعذرت الاستعادة؛ أعد المحاولة';
+                    container.insertAdjacentHTML('beforeend', '<p class="muted">' + escapeHtml(error.message) + '</p>');
+                }
+            });
         }
 
         function renderSceneProgress(sceneList) {
