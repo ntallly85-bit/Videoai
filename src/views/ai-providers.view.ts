@@ -517,7 +517,7 @@ ${providerManagerScript()}
                         'نماذج صور مرشحة: ' + (data.imageModels && data.imageModels.length ? data.imageModels.join(', ') : 'لا يوجد'),
                         data.reason ? 'ملاحظة: ' + data.reason : ''
                     ];
-                    imgDiscOut.textContent = lines.filter(Boolean).join('\n');
+                    imgDiscOut.textContent = lines.filter(Boolean).join('\\n');
                 })
                 .catch(function (error) { imgDiscOut.textContent = 'فشل الاكتشاف: ' + error.message; });
         });

@@ -49,7 +49,7 @@ export function providerManagerMarkup(group: ProviderGroup): string {
                 <input class="pm-add-name" placeholder="FreeLLMAPI" required>
             </label>
             <label style="display:grid;gap:4px">عنوان API
-                <input class="pm-add-url" type="url" placeholder="http://127.0.0.1:3002/v1" required>
+                <input class="pm-add-url" type="url" placeholder="http://127.0.0.1:3001/v1" required>
             </label>
             <label style="display:grid;gap:4px">النموذج الافتراضي
                 <input class="pm-add-model" placeholder="auto" required>
@@ -144,7 +144,11 @@ export function providerManagerScript(): string {
     function api(url, options) {
         return fetch(url, options).then(function (response) {
             return response.json().catch(function () { return { success: false, error: 'استجابة غير صالحة' }; }).then(function (json) {
-                if (!response.ok || !json.success) throw new Error(json.error || ('HTTP ' + response.status));
+                if (!response.ok || !json.success) {
+                    var error = new Error(json.error || ('HTTP ' + response.status));
+                    error.status = response.status;
+                    throw error;
+                }
                 return json.data;
             });
         });
@@ -154,6 +158,23 @@ export function providerManagerScript(): string {
         if (!el) return;
         el.textContent = message;
         el.style.color = ok ? 'var(--success)' : 'var(--error)';
+    }
+    // Re-fetch the catalog and re-render so every action works on the server's
+    // current provider ids, never a stale id captured when the page was loaded.
+    function refresh(root, group) {
+        return api('/api/ai/providers').then(function (list) {
+            ALL = list || [];
+            render(root, group);
+            return ALL;
+        });
+    }
+    function actionError(root, group, error, prefix) {
+        if (error && error.status === 404) {
+            load(root, group);
+            feedback(root, (prefix || '') + 'المعرّف قديم أو لم يعد موجودًا، وحُدّثت القائمة. السبب: ' + error.message, false);
+            return;
+        }
+        feedback(root, (prefix || '') + error.message, false);
     }
     function presetFor(kind) {
         for (var i = 0; i < PRESETS.length; i += 1) if (PRESETS[i].kind === kind) return PRESETS[i];
@@ -423,7 +444,18 @@ export function providerManagerScript(): string {
             var provider = ALL.filter(function (p) { return p.id === id; })[0];
             if (!provider) return;
 
-            if (action === 'edit') { article.querySelector('.pm-edit').hidden = false; return; }
+            if (action === 'edit') {
+                refresh(root, group).then(function (list) {
+                    var fresh = list.filter(function (p) { return p.id === id; })[0];
+                    if (!fresh) {
+                        feedback(root, 'هذا المزوّد لم يعد موجودًا في القائمة الحالية (معرّف قديم). حُدّثت القائمة؛ افتح المزوّد الظاهر الآن.', false);
+                        return;
+                    }
+                    var live = root.querySelector('.pm-card[data-id="' + id + '"]');
+                    if (live) live.querySelector('.pm-edit').hidden = false;
+                }).catch(function (error) { feedback(root, 'تعذر تحديث قائمة المزوّدين: ' + error.message, false); });
+                return;
+            }
             if (action === 'cancel-edit') { article.querySelector('.pm-edit').hidden = true; return; }
             if (action === 'delete') {
                 if (!confirm('حذف المزوّد "' + provider.name + '"؟ لا يمكن التراجع.')) return;
@@ -435,13 +467,13 @@ export function providerManagerScript(): string {
             if (action === 'toggle') {
                 api('/api/ai/providers/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !provider.enabled }) })
                     .then(function () { load(root, group); })
-                    .catch(function (error) { feedback(root, error.message, false); });
+                    .catch(function (error) { actionError(root, group, error, 'تعذر التحديث: '); });
                 return;
             }
             if (action === 'default') {
                 api('/api/ai/providers/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isDefault: true, enabled: true }) })
                     .then(function () { feedback(root, 'تم تعيين المزوّد الافتراضي.', true); load(root, group); })
-                    .catch(function (error) { feedback(root, error.message, false); });
+                    .catch(function (error) { actionError(root, group, error, 'تعذر التعيين: '); });
                 return;
             }
             if (action === 'exclude') {
@@ -575,7 +607,7 @@ export function providerManagerScript(): string {
             if (key) payload.apiKey = key;
             api('/api/ai/providers/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
                 .then(function () { feedback(root, 'تم حفظ إعدادات المزوّد.', true); load(root, group); })
-                .catch(function (error) { feedback(root, 'تعذر الحفظ: ' + error.message, false); });
+                .catch(function (error) { actionError(root, group, error, 'تعذر الحفظ: '); });
         });
 
         root.addEventListener('change', function (event) {

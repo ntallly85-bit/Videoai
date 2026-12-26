@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS } from '../../constants/config';
 import { asyncHandler, validateRequest } from '../../lib/validation';
@@ -87,6 +87,15 @@ const aiLimiter = createMemoryRateLimiter({
     windowMs: RATE_LIMIT_WINDOW_MS,
 });
 
+/**
+ * A provider list cached by the browser carries ids that may no longer exist, so
+ * the next PATCH/test fails with "not found". Provider reads are always fresh.
+ */
+const noStore = (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+};
+
 router.get('/health', asyncHandler(SetupController.healthCheck));
 router.get('/videos', validateRequest({ query: listVideosQuerySchema }), asyncHandler(VideosController.getVideos));
 router.get('/videos/:videoId/status', validateRequest({ params: videoIdParamsSchema }), asyncHandler(VideosController.getVideoStatus));
@@ -98,7 +107,7 @@ router.get(
     asyncHandler(VideosController.getVideoById),
 );
 router.get('/voices', asyncHandler(AiController.getVoices));
-router.get('/ai/providers', requireLocalAccess, AiProvidersController.listProviders);
+router.get('/ai/providers', requireLocalAccess, noStore, AiProvidersController.listProviders);
 router.get('/ai/provider-presets', requireLocalAccess, AiProvidersController.listPresets);
 router.get('/ai/providers/presets', requireLocalAccess, AiProvidersController.listProviderPresets);
 router.post('/ai/providers/reorder', requireLocalAccess, validateRequest({ body: aiProviderReorderSchema }), AiProvidersController.reorderProviders);
@@ -121,12 +130,12 @@ router.post('/tts/elevenlabs/estimate', requireLocalAccess, ElevenLabsController
 router.patch('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: aiProviderUpdateSchema }), AiProvidersController.updateProvider);
 router.delete('/ai/providers/:id', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.deleteProvider);
 router.post('/ai/providers/:id/test', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testProvider));
-router.get('/ai/providers/:id/models', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.listModels));
+router.get('/ai/providers/:id/models', requireLocalAccess, noStore, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.listModels));
 router.post('/ai/providers/:id/test-image', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.testImageProvider));
-router.get('/ai/image-providers', requireLocalAccess, AiProvidersController.listImageProviders);
-router.get('/ai/image-providers/rank', requireLocalAccess, AiProvidersController.rankImageProviders);
+router.get('/ai/image-providers', requireLocalAccess, noStore, AiProvidersController.listImageProviders);
+router.get('/ai/image-providers/rank', requireLocalAccess, noStore, AiProvidersController.rankImageProviders);
 router.post('/ai/providers/:id/image-discovery', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), asyncHandler(AiProvidersController.discoverImageSupport));
-router.get('/ai/providers/:id/credentials', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.listCredentials);
+router.get('/ai/providers/:id/credentials', requireLocalAccess, noStore, validateRequest({ params: catalogIdParamsSchema }), AiProvidersController.listCredentials);
 router.post('/ai/providers/:id/credentials', requireLocalAccess, validateRequest({ params: catalogIdParamsSchema, body: providerCredentialBodySchema }), AiProvidersController.addCredential);
 router.delete('/ai/providers/:id/credentials/:credentialId', requireLocalAccess, validateRequest({ params: providerCredentialParamsSchema }), AiProvidersController.removeCredential);
 router.get('/visual-identities', requireLocalAccess, VisualIdentityController.listVisualIdentities);

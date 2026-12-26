@@ -8,7 +8,7 @@ import { AiProviderRepository } from '../../infrastructure/persistence/ai-provid
 import { LlmRoutingRepository } from '../../infrastructure/persistence/llm-routing-repository.js';
 import { AiProviderService } from '../ai-provider.service.js';
 import { LlmGateway } from './gateway.js';
-import { buildChatHttpRequest, providerPreset } from './provider-adapters.js';
+import { buildChatHttpRequest, freeLlmApiBaseUrl, providerPreset } from './provider-adapters.js';
 import { AgentBrain } from '../../agentic/ai/brain.js';
 
 const UNIFIED_KEY = 'test-unified-key';
@@ -124,13 +124,24 @@ function addFree(providers: AiProviderRepository, route: string, extra: Record<s
     });
 }
 
-test('FreeLLMAPI defaults to port 3002 and VideoAI defaults to a distinct port 3003', () => {
+test('FreeLLMAPI defaults to port 3001 (Termux) and stays off the VideoAI portal port', () => {
     const preset = providerPreset('freellmapi');
     assert.ok(preset);
     const url = new URL(preset.baseUrl);
-    assert.equal(url.port, '3002');
+    assert.equal(url.port, '3001');
     assert.doesNotMatch(preset.baseUrl, /:3003(?:\/|$)/);
-    assert.match(preset.notes, /3002/);
+    assert.match(preset.notes, /3001/);
+});
+
+test('FreeLLMAPI base URL honours FREELLMAPI_URL at call time', () => {
+    const prev = process.env.FREELLMAPI_URL;
+    try {
+        process.env.FREELLMAPI_URL = 'http://127.0.0.1:3999/v1';
+        assert.equal(freeLlmApiBaseUrl(), 'http://127.0.0.1:3999/v1');
+    } finally {
+        if (prev === undefined) delete process.env.FREELLMAPI_URL;
+        else process.env.FREELLMAPI_URL = prev;
+    }
 });
 
 test('chat completion sends the unified key as Bearer and returns real content', async () => {

@@ -157,6 +157,15 @@ function normalizeRecord(raw: any): AiProviderRecord {
     return { ...rest, credentials } as AiProviderRecord;
 }
 
+/**
+ * NotFound that names the requested id. A provider id can be stale (the record was
+ * recreated or the page cached an old list); naming the id makes that diagnosable
+ * from the UI without exposing any secret.
+ */
+function providerNotFound(id: string): NotFoundError {
+    return new NotFoundError(`AI provider not found: ${id}. Refresh the provider list and retry.`);
+}
+
 function publicCredential(credential: ProviderCredentialRecord): PublicCredential {
     const { encryptedValue, ...safe } = credential;
     return safe;
@@ -217,7 +226,7 @@ export class AiProviderRepository {
 
     get(id: string): AiProviderRecord {
         const record = this.storage.read().find((item) => item.id === id);
-        if (!record) throw new NotFoundError('AI provider not found.');
+        if (!record) throw providerNotFound(id);
         return record;
     }
 
@@ -268,7 +277,7 @@ export class AiProviderRepository {
     update(id: string, patch: AiProviderUpdate): PublicProvider {
         return this.mutate((records) => {
             const index = records.findIndex((item) => item.id === id);
-            if (index < 0) throw new NotFoundError('AI provider not found.');
+            if (index < 0) throw providerNotFound(id);
             const current = records[index];
             const { apiKey, ...safePatch } = patch;
             const next = { ...current, ...safePatch, updatedAt: new Date().toISOString() } as AiProviderRecord;
@@ -294,7 +303,7 @@ export class AiProviderRepository {
     remove(id: string): void {
         this.mutate((records) => {
             const index = records.findIndex((item) => item.id === id);
-            if (index < 0) throw new NotFoundError('AI provider not found.');
+            if (index < 0) throw providerNotFound(id);
             records.splice(index, 1);
         });
     }
@@ -311,7 +320,7 @@ export class AiProviderRepository {
     addCredential(id: string, apiKey: string, label?: string): PublicCredential {
         return this.mutate((records) => {
             const index = records.findIndex((item) => item.id === id);
-            if (index < 0) throw new NotFoundError('AI provider not found.');
+            if (index < 0) throw providerNotFound(id);
             const value = apiKey.trim();
             if (!value) throw new ConflictError('Credential cannot be empty.');
             const credential = newCredential(value, label);
@@ -327,7 +336,7 @@ export class AiProviderRepository {
     removeCredential(id: string, credentialId: string): void {
         this.mutate((records) => {
             const index = records.findIndex((item) => item.id === id);
-            if (index < 0) throw new NotFoundError('AI provider not found.');
+            if (index < 0) throw providerNotFound(id);
             const existing = records[index].credentials ?? [];
             const remaining = existing.filter((credential) => credential.id !== credentialId);
             if (remaining.length === existing.length) throw new NotFoundError('Provider credential not found.');
@@ -446,7 +455,7 @@ export class AiProviderRepository {
     excludeFor(id: string, ms: number): PublicProvider {
         return this.mutate((records) => {
             const record = records.find((item) => item.id === id);
-            if (!record) throw new NotFoundError('AI provider not found.');
+            if (!record) throw providerNotFound(id);
             record.excludedUntil = new Date(Date.now() + Math.max(1000, ms)).toISOString();
             record.updatedAt = new Date().toISOString();
             return publicRecord(record);
@@ -456,7 +465,7 @@ export class AiProviderRepository {
     clearExclusion(id: string): PublicProvider {
         return this.mutate((records) => {
             const record = records.find((item) => item.id === id);
-            if (!record) throw new NotFoundError('AI provider not found.');
+            if (!record) throw providerNotFound(id);
             delete record.excludedUntil;
             record.updatedAt = new Date().toISOString();
             return publicRecord(record);

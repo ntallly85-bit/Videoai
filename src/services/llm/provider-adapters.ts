@@ -15,6 +15,16 @@ export type ProviderPreset = {
 };
 
 /**
+ * Local FreeLLMAPI default. Termux runs it on 3001; override with FREELLMAPI_URL
+ * (or FREELLMAPI_BASE_URL). This only affects the preset shown when adding a new
+ * provider — an existing provider keeps its own saved base URL.
+ */
+export function freeLlmApiBaseUrl(): string {
+    const override = process.env.FREELLMAPI_URL?.trim() || process.env.FREELLMAPI_BASE_URL?.trim();
+    return override || 'http://127.0.0.1:3001/v1';
+}
+
+/**
  * Known endpoints. FreeLLMAPI (github.com/tashfeenahmed/freellmapi) and
  * OmniRoute (github.com/cheaper-inference/OmniRoute) are two independent
  * self-hosted OpenAI-compatible routers; both expose /v1/chat/completions and
@@ -24,11 +34,11 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     {
         kind: 'freellmapi',
         label: 'FreeLLMAPI',
-        baseUrl: 'http://127.0.0.1:3002/v1',
+        baseUrl: freeLlmApiBaseUrl(),
         model: 'auto',
         supportsModelList: true,
         supportsAutoModel: true,
-        notes: 'Run FreeLLMAPI on port 3002; VideoAI defaults to port 3003. Paste the unified key from its dashboard.',
+        notes: 'Run FreeLLMAPI on port 3001 (Termux default; set FREELLMAPI_URL to override). Paste the unified key from its dashboard.',
     },
     {
         kind: 'freellmapi-extended',

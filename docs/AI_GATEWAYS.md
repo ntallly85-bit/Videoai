@@ -115,14 +115,14 @@ Both are OpenAI-compatible servers. Keep each service on its own port:
 
 ```bash
 # example ports; follow each project's own README for its start command
-FreeLLMAPI  -> http://127.0.0.1:3002/v1
+FreeLLMAPI  -> http://127.0.0.1:3001/v1
 OmniRoute   -> http://127.0.0.1:3102/v1
 Ollama      -> http://127.0.0.1:11434
 VideoAI     -> http://127.0.0.1:3003   (the portal; never point FreeLLMAPI here)
 ```
 
 Add each gateway in `/ai-providers`, paste its unified key, test the connection, discover
-models, then set priority. FreeLLMAPI defaults to `http://127.0.0.1:3002/v1`; VideoAI defaults
+models, then set priority. FreeLLMAPI defaults to `http://127.0.0.1:3001/v1` (override with `FREELLMAPI_URL`); VideoAI defaults
 to port 3003. Keep the encryption key stable:
 
 ```bash
@@ -132,7 +132,7 @@ export AI_PROVIDER_STORAGE=sqlite   # optional, when the web app and CLI share t
 
 ### FreeLLMAPI specifics
 
-- Provider kind: `freellmapi`; default URL `http://127.0.0.1:3002/v1`.
+- Provider kind: `freellmapi`; default URL `http://127.0.0.1:3001/v1` (`FREELLMAPI_URL` overrides).
 - Model discovery: `GET /v1/models` with `Authorization: Bearer <unified key>`.
 - Chat: `POST /v1/chat/completions` with `stream: false`.
 - Production callers (`AgentBrain`, script/metadata/scene/timeline tasks, `/api/ai/complete`)
