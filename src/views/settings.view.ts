@@ -203,6 +203,7 @@ export function settingsPage(req: Request, nonce?: string): string {
                 <div class="grid-fields">
                     ${selectField('طريقة السرد', 'audio.narratorMode', audio.narratorMode, [['ai', 'صوت الذكاء الاصطناعي'], ['personal', 'تسجيلي الشخصي']])}
                     ${selectField('مزوّد الصوت', 'audio.provider', audio.provider, [['edge-tts', 'Edge TTS (مجاني)'], ['elevenlabs', 'ElevenLabs'], ['voicebox', 'Voicebox'], ['openai-local', 'OpenAI محلي'], ['xtts', 'XTTS']])}
+                    ${toggleField('استخدام ElevenLabs كمحرك الصوت الافتراضي عند توفره', 'audio.elevenLabsEnabled', audio.elevenLabsEnabled)}
                     ${toggleField('السماح بالتحويل إلى المحرك البديل عند فشل ElevenLabs', 'audio.elevenLabsFallback', audio.elevenLabsFallback)}
                     <label>اللغة<select data-path="audio.language" id="audio-language" data-current="${esc(audio.language)}"></select></label>
                     <label>الصوت العربي<select data-path="audio.voice" id="audio-voice" data-current="${esc(audio.voice)}"></select></label>

@@ -227,7 +227,8 @@ export async function generateVoiceovers(
     console.log('[VOICE-GEN] Starting voiceover generation...');
     console.log(`[VOICE-GEN] Total scenes: ${scenes.length}`);
     console.log(`[VOICE-GEN] Voice: ${config.voice}`);
-    console.log(`[VOICE-GEN] Engine: ${config.provider || process.env.TTS_PROVIDER || (isElevenLabsConfigured() ? 'elevenlabs' : voiceEngine.activeEngine)}`);
+    const requestedEngine = resolveTtsProvider(config, process.env.TTS_PROVIDER || '', isElevenLabsConfigured());
+    console.log(`[VOICE-GEN] Engine: ${requestedEngine}`);
     console.log(`[VOICE-GEN] Detail: ${voiceEngine.detail}`);
     console.log('[VOICE-GEN] ================================================\n');
 
@@ -411,6 +412,30 @@ async function generateSceneVoiceoverWithLocalOpenAIWrapper(scene: Scene, output
 
 // ─── Scene-level generation with retry ───────────────────────────────────────
 
+/**
+ * Decide which TTS engine to use for a scene. Pure and exported so the policy is
+ * unit-testable without any network:
+ *   1. An explicit non-default engine chosen by the user wins (manual selection).
+ *   2. `TTS_PROVIDER` env (advanced override) wins next.
+ *   3. ElevenLabs is the automatic default when configured + not disabled.
+ *   4. Otherwise Edge-TTS (the free default).
+ * Disabling ElevenLabs (`elevenLabsEnabled: false`) makes step 3 a no-op, so the
+ * requested/default engine is used and no paid request is attempted.
+ */
+export function resolveTtsProvider(
+    config: Pick<VoiceConfig, 'provider' | 'elevenLabsEnabled'>,
+    envProvider: string,
+    elevenLabsConfigured: boolean,
+): string {
+    const requested = (config.provider || '').toLowerCase().trim();
+    const env = (envProvider || '').toLowerCase().trim();
+    const elevenLabsEnabled = config.elevenLabsEnabled !== false;
+    if (requested && requested !== 'edge-tts') return requested;
+    if (env) return env;
+    if (elevenLabsEnabled && elevenLabsConfigured) return 'elevenlabs';
+    return requested || 'edge-tts';
+}
+
 async function generateSceneVoiceoverWithRetry(
     scene: Scene,
     outputDir: string,
@@ -418,8 +443,11 @@ async function generateSceneVoiceoverWithRetry(
     voiceEngine: VoiceEngineStatus,
     signal?: AbortSignal,
 ): Promise<AudioResult> {
-    const provider = (process.env.TTS_PROVIDER || '').toLowerCase().trim();
-    const selectedProvider = config.provider || (provider || (isElevenLabsConfigured() ? 'elevenlabs' : ''));
+    const selectedProvider = resolveTtsProvider(
+        config,
+        process.env.TTS_PROVIDER || '',
+        isElevenLabsConfigured(),
+    );
 
     if (selectedProvider === 'elevenlabs') {
         try {
@@ -435,7 +463,7 @@ async function generateSceneVoiceoverWithRetry(
         }
     }
 
-    if (provider === 'kokoro') {
+    if (selectedProvider === 'kokoro') {
         let lastError: Error | null = null;
         for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
             try {
@@ -449,13 +477,13 @@ async function generateSceneVoiceoverWithRetry(
         throw lastError || new Error('Kokoro TTS failed after all retries');
     }
 
-    if (provider === 'voicebox' || provider === 'xtts' || provider === 'openai-local') {
+    if (selectedProvider === 'voicebox' || selectedProvider === 'xtts' || selectedProvider === 'openai-local') {
         let lastError: Error | null = null;
         for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
             try {
-                if (provider === 'voicebox') {
+                if (selectedProvider === 'voicebox') {
                     return await generateSceneVoiceoverWithVoiceboxWrapper(scene, outputDir, config);
-                } else if (provider === 'xtts') {
+                } else if (selectedProvider === 'xtts') {
                     return await generateSceneVoiceoverWithXttsWrapper(scene, outputDir, config);
                 } else {
                     return await generateSceneVoiceoverWithLocalOpenAIWrapper(scene, outputDir);
@@ -466,7 +494,7 @@ async function generateSceneVoiceoverWithRetry(
                 if (attempt < MAX_RETRIES) await sleep(RETRY_DELAY_MS * attempt);
             }
         }
-        throw lastError || new Error(`Custom TTS provider '${provider}' failed after all retries`);
+        throw lastError || new Error(`Custom TTS provider '${selectedProvider}' failed after all retries`);
     }
 
     let lastError: Error | null = null;

@@ -8,11 +8,14 @@
  * motion clip for the scene instead of fetching stock video.
  *
  * Identity-preserving rules (mirror gen-image.ts):
- *   - ZERO effect when no key is set: `isVideoGenEnabled()` is false and every
- *     call returns '' so acquire.ts falls back to stock video (Pexels/Pixabay/
- *     free-video) + the offline placeholder.
- *   - Key-gated only via env (VIDEO_GEN_*). No hard dependency, no new package.
- *   - Bounded (timeout) + failures return '' (never throw).
+ *   - ZERO effect when no provider is set: `isVideoGenEnabled()` is false and
+ *     every call returns '' so acquire.ts falls back to stock video
+ *     (Pexels/Pixabay/free-video) + the offline placeholder.
+ *   - Provider selection mirrors gen-image.ts: a SAVED provider with the
+ *     `video-generation` capability (base URL + model + encrypted key) is used
+ *     first; the legacy `VIDEO_GEN_*` env vars are only a fallback. No hard
+ *     dependency, no new package.
+ *   - Bounded (timeout) + failures return '' (never throw) unless `strict`.
  *
  * Endpoints supported (OpenAI-compatible / provider REST):
  *   - openai      -> POST {baseUrl}/videos/generations  (Sora-style, returns url/b64)
@@ -28,6 +31,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo } from '../shared/logging/runtime-logging.js';
 import { isSafeDevelopmentMode } from '../shared/runtime/safe-development-mode.js';
+import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
+import { protocolFor, requiresApiKey, supportsCapability } from './ai/provider-catalog.js';
 
 export interface GenVideoOptions {
     prompt: string;
@@ -35,6 +40,10 @@ export interface GenVideoOptions {
     filename: string;
     orientation: 'portrait' | 'landscape' | 'square';
     durationSec?: number;
+    /** Optional saved provider id (must expose video-generation). */
+    providerId?: string;
+    /** Surface provider errors instead of silently falling back to stock. */
+    strict?: boolean;
 }
 
 interface VideoGenProvider {
@@ -42,6 +51,8 @@ interface VideoGenProvider {
     baseUrl: string;
     apiKey?: string;
     model: string;
+    protocol?: string;
+    source: 'saved' | 'env';
 }
 
 const PRESETS: Record<string, { baseUrl: string; model: string; envKey: string }> = {
@@ -52,7 +63,8 @@ const PRESETS: Record<string, { baseUrl: string; model: string; envKey: string }
     luma: { baseUrl: 'https://api.lumalabs.ai/v1', model: 'ray-2', envKey: 'LUMA_API_KEY' },
 };
 
-function resolveVideoGenProvider(): VideoGenProvider | null {
+/** Legacy env-only configuration (used only when no saved provider matches). */
+function resolveEnvProvider(): VideoGenProvider | null {
     const chosen = (process.env.VIDEO_GEN_PROVIDER || 'openai').trim().toLowerCase();
     const preset = PRESETS[chosen] ?? PRESETS.openai;
     const key = process.env[preset.envKey] || process.env.VIDEO_GEN_API_KEY;
@@ -62,10 +74,74 @@ function resolveVideoGenProvider(): VideoGenProvider | null {
         baseUrl: process.env.VIDEO_GEN_BASE_URL || preset.baseUrl,
         apiKey: key,
         model: process.env.VIDEO_GEN_MODEL || preset.model,
+        source: 'env',
     };
 }
 
-/** True only when a video-generation key is configured. Offline-safe default: false. */
+/**
+ * Resolve a SAVED provider that can generate video, using its stored base URL,
+ * model and encrypted key (exactly like gen-image resolves image providers).
+ * OpenAI-compatible providers are preferred, then the default provider, then
+ * the lowest priority number.
+ */
+function resolveSavedProvider(providerId?: string): VideoGenProvider | null {
+    try {
+        const candidates = providerId
+            ? [aiProviderRepository.get(providerId)].filter(
+                  (provider) => provider.enabled && supportsCapability(provider.kind, 'video-generation'),
+              )
+            : aiProviderRepository
+                  .all()
+                  .filter((provider) => provider.enabled && supportsCapability(provider.kind, 'video-generation'))
+                  .sort((left, right) => {
+                      const leftProto = protocolFor(left.kind) === 'openai' ? 0 : 1;
+                      const rightProto = protocolFor(right.kind) === 'openai' ? 0 : 1;
+                      return (
+                          leftProto - rightProto ||
+                          Number(right.isDefault) - Number(left.isDefault) ||
+                          (left.priority ?? 999) - (right.priority ?? 999)
+                      );
+                  });
+        for (const record of candidates) {
+            let key: string | undefined;
+            try {
+                key = aiProviderRepository.secret(record.id);
+            } catch {
+                continue;
+            }
+            if (requiresApiKey(record.kind) && !key) continue;
+            const baseUrl = (record.baseUrl || '').trim();
+            const model = (record.model || '').trim();
+            if (!baseUrl || !model) continue;
+            return {
+                name: record.name,
+                baseUrl,
+                apiKey: key,
+                model,
+                protocol: protocolFor(record.kind),
+                source: 'saved',
+            };
+        }
+    } catch {
+        // Saved provider storage unavailable — fall through to env configuration.
+    }
+    return null;
+}
+
+function resolveVideoGenProvider(providerId?: string): VideoGenProvider | null {
+    return resolveSavedProvider(providerId) ?? resolveEnvProvider();
+}
+
+/** Attach provider/operation context so failures are traceable without exposing keys. */
+function tagProviderError(error: unknown, provider: string, operation: string): Error {
+    const err = error instanceof Error ? error : new Error(String(error));
+    const tagged = err as Error & { provider?: string; operation?: string };
+    if (!tagged.provider) tagged.provider = provider;
+    if (!tagged.operation) tagged.operation = operation;
+    return tagged;
+}
+
+/** True when a saved provider OR a legacy VIDEO_GEN_* key is configured. */
 export function isVideoGenEnabled(): boolean {
     return resolveVideoGenProvider() !== null;
 }
@@ -120,7 +196,7 @@ async function resolveAsyncUrl(maybeTask: any, provider: VideoGenProvider, timeo
 
 /**
  * Generate one scene motion clip. Returns the local .mp4 path or '' when
- * unavailable (no key / offline / failure). Never throws.
+ * unavailable (no provider / offline / failure). Throws only when `strict`.
  */
 export async function generateSceneVideo(opts: GenVideoOptions): Promise<string> {
     if (isSafeDevelopmentMode()) {
@@ -128,8 +204,17 @@ export async function generateSceneVideo(opts: GenVideoOptions): Promise<string>
         return '';
     }
 
-    const p = resolveVideoGenProvider();
-    if (!p) return '';
+    const p = resolveVideoGenProvider(opts.providerId);
+    if (!p) {
+        if (opts.strict) {
+            throw tagProviderError(
+                new Error('No usable video provider: add one with the video-generation capability or set VIDEO_GEN_* env vars.'),
+                'none',
+                'video-generation',
+            );
+        }
+        return '';
+    }
     fs.mkdirSync(opts.outDir, { recursive: true });
     const dest = path.join(opts.outDir, opts.filename);
     const timeout = Math.max(15000, Number(process.env.VIDEO_GEN_TIMEOUT_MS || 120000));
@@ -147,11 +232,19 @@ export async function generateSceneVideo(opts: GenVideoOptions): Promise<string>
         }, timeout);
         if (!submit.ok) {
             logInfo(`⚠ [GEN-VIDEO] provider ${p.name} returned ${submit.status} — falling back to stock video`);
+            if (opts.strict) {
+                throw tagProviderError(new Error(`${p.name} returned HTTP ${submit.status}.`), p.name, 'video-generation');
+            }
             return '';
         }
         const task = await submit.json();
         const videoRef = await resolveAsyncUrl(task, p, timeout);
-        if (!videoRef) return '';
+        if (!videoRef) {
+            if (opts.strict) {
+                throw tagProviderError(new Error(`${p.name} returned no video result.`), p.name, 'video-generation');
+            }
+            return '';
+        }
         if (videoRef.startsWith('data:') || videoRef.startsWith('b64:')) {
             const b64 = videoRef.replace(/^(data:video\/mp4;base64,|b64:)/, '');
             fs.writeFileSync(dest, Buffer.from(b64, 'base64'));
@@ -159,11 +252,21 @@ export async function generateSceneVideo(opts: GenVideoOptions): Promise<string>
             const dl = await fetchWithTimeout(videoRef, {
                 headers: { Authorization: `Bearer ${p.apiKey}` },
             }, timeout);
-            if (!dl.ok) return '';
+            if (!dl.ok) {
+                if (opts.strict) {
+                    throw tagProviderError(new Error(`${p.name} video download failed (HTTP ${dl.status}).`), p.name, 'video-generation');
+                }
+                return '';
+            }
             fs.writeFileSync(dest, Buffer.from(await dl.arrayBuffer()));
         }
-        return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
+        const ok = fs.existsSync(dest) && fs.statSync(dest).size > 0;
+        if (!ok && opts.strict) {
+            throw tagProviderError(new Error(`${p.name} produced no usable video file.`), p.name, 'video-generation');
+        }
+        return ok ? dest : '';
     } catch (e) {
+        if (opts.strict) throw tagProviderError(e, p.name, 'video-generation');
         logInfo(`⚠ [GEN-VIDEO] generation failed, falling back to stock: ${(e as Error)?.message ?? e}`);
         return '';
     }

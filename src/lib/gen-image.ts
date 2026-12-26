@@ -88,6 +88,15 @@ function sizeFor(orientation?: string): string {
     return orientation === 'landscape' ? '1536x1024' : orientation === 'square' ? '1024x1024' : '1024x1536';
 }
 
+/** Attach provider/operation context so failures are traceable without exposing keys. */
+function tagProviderError(error: unknown, provider: string, operation: string): Error {
+    const err = error instanceof Error ? error : new Error(String(error));
+    const tagged = err as Error & { provider?: string; operation?: string };
+    if (!tagged.provider) tagged.provider = provider;
+    if (!tagged.operation) tagged.operation = operation;
+    return tagged;
+}
+
 /** Pixel size for vendors that take explicit width/height (multiples of 32). */
 function pixelSizeFor(orientation?: string): { width: number; height: number } {
     if (orientation === 'landscape') return { width: 1344, height: 768 };
@@ -346,12 +355,13 @@ async function generateViaEdits(provider: GenProvider, opts: GenImageOptions, de
 
 /**
  * Generate one scene image. Returns the local path or '' when unavailable
- * (no key / offline / failure). Never throws.
+ * (no key / offline / failure). Throws only when `strict` (tagged with provider
+ * and operation for diagnostics).
  */
 export async function generateSceneImage(opts: GenImageOptions): Promise<string> {
     if (isSafeDevelopmentMode()) {
         const message = '[GEN-IMAGE] Safe Development Mode is active; external/local model generation is disabled unless NODE_ENV=production.';
-        if (opts.strict) throw new Error(message);
+        if (opts.strict) throw tagProviderError(new Error(message), 'safe-development-mode', 'image-generation');
         logInfo(message);
         return '';
     }
@@ -361,7 +371,13 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
 
     const provider = resolveGenProvider(opts.providerId);
     if (!provider) {
-        if (opts.strict) throw new Error('No usable image provider: check the kind, the API key, and the image adapter spec.');
+        if (opts.strict) {
+            throw tagProviderError(
+                new Error('No usable image provider: check the kind, the API key, and the image adapter spec.'),
+                'none',
+                'image-generation',
+            );
+        }
         return '';
     }
 
@@ -372,7 +388,7 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
         if (provider.customKind) {
             const custom = await generateViaCustom(provider, opts, dest, timeout);
             if (custom) return custom;
-            if (opts.strict) throw new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`);
+            if (opts.strict) throw tagProviderError(new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`), provider.name, 'image-generation');
             return '';
         }
         const useReference = provider.supportsReference && identityReferenceImages(opts.identity).length > 0;
@@ -380,10 +396,10 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
             ? await generateViaEdits(provider, opts, dest, timeout)
             : await generateViaGenerations(provider, opts, dest, timeout);
         if (out) return out;
-        if (opts.strict) throw new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`);
+        if (opts.strict) throw tagProviderError(new Error(`${provider.name} returned no image — check the base URL, the key and the adapter response path.`), provider.name, 'image-generation');
         return '';
     } catch (error) {
-        if (opts.strict) throw error;
+        if (opts.strict) throw tagProviderError(error, provider.name, 'image-generation');
         logInfo(`[GEN-IMAGE] generation failed, falling back to stock: ${(error as Error)?.message ?? error}`);
         return '';
     }

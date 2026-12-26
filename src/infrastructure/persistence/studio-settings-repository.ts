@@ -58,6 +58,8 @@ export type AudioSettings = {
     voice: string;
     model: string;
     elevenLabsFallback: boolean;
+    /** When true, ElevenLabs becomes the default TTS engine automatically once configured. */
+    elevenLabsEnabled: boolean;
     speed: number;
     pitch: number;
     personalAudio: string;
@@ -160,6 +162,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         voice: '',
         model: 'eleven_multilingual_v2',
         elevenLabsFallback: true,
+        elevenLabsEnabled: true,
         speed: 0,
         pitch: 0,
         personalAudio: '',
@@ -333,6 +336,7 @@ export function normalizeStudioSettings(raw: unknown): StudioSettings {
             voice: str(audio.voice, '', 120),
             model: str(audio.model, 'eleven_multilingual_v2', 100),
             elevenLabsFallback: bool(audio.elevenLabsFallback, true),
+            elevenLabsEnabled: bool(audio.elevenLabsEnabled, true),
             speed: num(audio.speed, -100, 100, 0),
             pitch: num(audio.pitch, -50, 50, 0),
             personalAudio: str(audio.personalAudio, '', 200),

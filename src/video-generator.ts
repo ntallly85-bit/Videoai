@@ -53,6 +53,8 @@ interface GenerationOptions {
     personalAudio?: string;
     musicVolume?: number;
     language?: string;
+    /** Attempt the video-generation engine for scenes (image generation stays the default). */
+    preferVideo?: boolean;
     textConfig?: {
         color?: string;
         fontSize?: number;
@@ -85,6 +87,7 @@ export async function generateVideo(
         language,
         textConfig,
         shouldCancel,
+        preferVideo = false,
     } = options;
 
     let backgroundMusic = options.backgroundMusic;
@@ -331,7 +334,9 @@ export async function generateVideo(
                         orientation,
                     );
 
-                    if (isVideoGenEnabled()) {
+                    // Image generation is the primary, per-scene path. The video
+                    // engine is only tried when explicitly requested AND available.
+                    if (preferVideo && isVideoGenEnabled()) {
                         const generatedVideoPath = await runStage(`scene-video-generation-${i + 1}`, 15 * 60_000, () =>
                             generateSceneVideo({
                                 prompt: buildVideoGenPrompt(scene.searchKeywords, scene.voiceoverText || scene.visualDescription, orientation, scene.duration),
@@ -504,6 +509,7 @@ export async function generateVideo(
                     provider: options.voiceProvider || (channelVoice?.provider as typeof DEFAULT_VOICE_CONFIG.provider) || savedAudioSettings.provider,
                     model: options.voiceModel || channelVoice?.model || savedAudioSettings.model,
                     fallbackAllowed: savedAudioSettings.elevenLabsFallback,
+                    elevenLabsEnabled: savedAudioSettings.elevenLabsEnabled,
                     rate: channelVoice ? `${channelVoice.speed >= 0 ? '+' : ''}${channelVoice.speed}%` : `${savedAudioSettings.speed >= 0 ? '+' : ''}${savedAudioSettings.speed}%`,
                     pitch: channelVoice ? `${channelVoice.pitch >= 0 ? '+' : ''}${channelVoice.pitch}Hz` : `${savedAudioSettings.pitch >= 0 ? '+' : ''}${savedAudioSettings.pitch}Hz`,
                 };

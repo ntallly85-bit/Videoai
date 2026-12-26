@@ -64,17 +64,80 @@ export async function previewVoice(voiceId: string = DEFAULT_VOICE, signal?: Abo
     const outDir = path.resolve(process.cwd(), 'workspace', 'tts-preview'); fs.mkdirSync(outDir, { recursive: true });
     const outPath = path.join(outDir, `elevenlabs-${voiceId}.mp3`); fs.writeFileSync(outPath, Buffer.from(await res.arrayBuffer())); return outPath;
 }
+/** Per-request character budget (ElevenLabs accepts ~5000). Override with ELEVENLABS_MAX_TEXT_CHARS. */
+export function maxCharsPerRequest(): number {
+    const raw = Number(process.env.ELEVENLABS_MAX_TEXT_CHARS ?? 4500);
+    return Number.isFinite(raw) && raw >= 100 ? Math.floor(raw) : 4500;
+}
+
+/**
+ * Split long narration into ordered chunks that each fit the per-request limit.
+ * Sentence boundaries are preferred (English `. ! ?` and Arabic `؟`/CJK marks +
+ * newlines); a single over-long sentence is further split by whitespace, then by
+ * character. Order and punctuation are preserved so the spoken text never
+ * re-orders sentences.
+ */
+export function splitTextForTts(rawText: string, maxChars: number = maxCharsPerRequest()): string[] {
+    const limit = Math.max(50, Math.floor(maxChars));
+    const text = String(rawText ?? '').replace(/\r\n?/g, '\n').trim();
+    if (!text) return [];
+    if (Array.from(text).length <= limit) return [text];
+
+    const chunks: string[] = [];
+    let current = '';
+    const flush = () => {
+        const trimmed = current.trim();
+        if (trimmed) chunks.push(trimmed);
+        current = '';
+    };
+    const fits = (value: string) => Array.from(value.trim()).length <= limit;
+
+    // Sentence-ish units: run of non-terminators followed by any terminators/newlines.
+    const units = text.match(/[^.!?؟。！？\n]+[.!?؟。！？\n]*|\n+/g) ?? [text];
+
+    for (const unit of units) {
+        if (fits(unit)) {
+            if (!fits(current + unit)) flush();
+            current += unit;
+            continue;
+        }
+        // Oversized unit: split by whitespace first, then by character as a last resort.
+        for (const token of unit.split(/(\s+)/)) {
+            if (!token) continue;
+            if (!fits(token)) {
+                for (const ch of Array.from(token)) {
+                    if (!fits(current + ch)) flush();
+                    current += ch;
+                }
+                continue;
+            }
+            if (!fits(current + token)) flush();
+            current += token;
+        }
+    }
+    flush();
+    return chunks.length ? chunks : [text];
+}
+
 /** Production synthesis call. Diagnostics/tests must mock this; it may consume account credits. */
 export async function synthesize(text: string, options: ElevenLabsOptions = {}): Promise<string> {
     assertConfigured();
     const voiceId = options.voice_id || DEFAULT_VOICE, model = options.model || DEFAULT_MODEL;
     const dest = options.outputPath || path.resolve(process.cwd(), 'workspace', 'tts-output', `elevenlabs-${Date.now()}.mp3`);
-    logInfo(`[ELEVENLABS] Synthesizing voice=${voiceId} model=${model} chars=${Array.from(text).length}`);
+    const chunks = splitTextForTts(text);
+    if (chunks.length === 0) throw new Error('ElevenLabs TTS requires non-empty text.');
+    logInfo(`[ELEVENLABS] Synthesizing voice=${voiceId} model=${model} chars=${Array.from(text).length} chunks=${chunks.length}`);
     try {
-        const res = await fetch(`${getApiBase()}/text-to-speech/${encodeURIComponent(voiceId)}`, { method: 'POST', headers: headers(true), signal: options.signal, body: JSON.stringify({ text, model_id: model, voice_settings: { stability: options.stability ?? 0.5, similarity_boost: options.similarity_boost ?? 0.75, style: options.style ?? 0.5, use_speaker_boost: options.speaker_boost ?? true } }) });
-        if (!res.ok) throw new Error(`ElevenLabs TTS failed (${res.status}).`);
-        const buffer = Buffer.from(await res.arrayBuffer()); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, buffer);
-        logInfo(`[ELEVENLABS] Generated chars=${Array.from(text).length} bytes=${buffer.byteLength}`); return dest;
+        const parts: Buffer[] = [];
+        for (const chunk of chunks) {
+            if (options.signal?.aborted) throw options.signal.reason ?? new Error('ElevenLabs synthesis aborted.');
+            const res = await fetch(`${getApiBase()}/text-to-speech/${encodeURIComponent(voiceId)}`, { method: 'POST', headers: headers(true), signal: options.signal, body: JSON.stringify({ text: chunk, model_id: model, voice_settings: { stability: options.stability ?? 0.5, similarity_boost: options.similarity_boost ?? 0.75, style: options.style ?? 0.5, use_speaker_boost: options.speaker_boost ?? true } }) });
+            if (!res.ok) throw new Error(`ElevenLabs TTS failed (${res.status}).`);
+            parts.push(Buffer.from(await res.arrayBuffer()));
+        }
+        const buffer = Buffer.concat(parts);
+        fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, buffer);
+        logInfo(`[ELEVENLABS] Generated chars=${Array.from(text).length} chunks=${chunks.length} bytes=${buffer.byteLength}`); return dest;
     } catch (e: any) { logWarn(`[ELEVENLABS] synthesize failed: ${e?.name === 'AbortError' ? 'aborted' : e?.message ?? 'request failed'}`); throw e; }
 }
 export async function getRecommendedVoices(): Promise<ElevenLabsVoice[]> { return (await getVoices()).filter(v => v.category === 'premade').sort((a, b) => a.name.localeCompare(b.name)); }

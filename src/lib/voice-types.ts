@@ -23,6 +23,8 @@ export interface VoiceConfig {
     similarityBoost?: number;
     style?: number;
     fallbackAllowed?: boolean;
+    /** When false, ElevenLabs is never auto-selected (an explicit engine wins). */
+    elevenLabsEnabled?: boolean;
 }
 
 /** A single speech-timed caption cue (relative to scene start, milliseconds). */

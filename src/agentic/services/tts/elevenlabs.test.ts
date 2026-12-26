@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { estimateUsage, getModels, getUsage, getVoices, synthesize } from './elevenlabs.js';
+import { estimateUsage, getModels, getUsage, getVoices, splitTextForTts, synthesize } from './elevenlabs.js';
 
 function withMockFetch(handler: (input: any, init?: any) => Promise<Response>, run: () => Promise<void>) {
     const oldFetch = globalThis.fetch;
@@ -46,6 +46,66 @@ test('getModels returns only account models that support TTS', async () => withM
 test('getUsage maps the account subscription response', async () => withMockFetch(async () => Response.json({ character_count: 12, character_limit: 1000, tier: 'free', currency: 'USD' }), async () => {
     assert.deepEqual(await getUsage(), { character_count: 12, character_limit: 1000, max_credit_limit_extension: undefined, tier: 'free', currency: 'USD' });
 }));
+
+test('splitTextForTts preserves Arabic sentence order and respects the per-request limit', () => {
+    const sentences = [
+        'هذه الجملة الأولى عن الذكاء الاصطناعي.',
+        'وهذه الجملة الثانية تشرح توليد الفيديو؟',
+        'والجملة الثالثة تتحدث عن الصوت العربي!',
+    ];
+    const chunks = splitTextForTts(sentences.join(' '), 40);
+    assert.ok(chunks.length > 1, 'long Arabic text must be split into multiple chunks');
+    for (const chunk of chunks) {
+        assert.ok(Array.from(chunk).length <= 40, `chunk over limit: ${chunk}`);
+    }
+    // Order must be preserved: every sentence appears, in sequence, across the chunks.
+    let cursor = 0;
+    for (const sentence of sentences) {
+        const joined = chunks.join(' ');
+        const found = joined.indexOf(sentence, cursor);
+        assert.ok(found >= cursor, `sentence out of order or missing: ${sentence}`);
+        cursor = found + sentence.length;
+    }
+});
+
+test('synthesize chunks long text into ordered, bounded requests and concatenates the audio', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'elevenlabs-chunks-'));
+    const oldMax = process.env.ELEVENLABS_MAX_TEXT_CHARS;
+    process.env.ELEVENLABS_MAX_TEXT_CHARS = '100';
+    try {
+        const bodies: string[] = [];
+        await withMockFetch(async (_input, init) => {
+            const text = JSON.parse(init.body).text as string;
+            bodies.push(text);
+            return new Response(Buffer.from(`[${text}]`), { status: 200 });
+        }, async () => {
+            const output = path.join(dir, 'long.mp3');
+            const text = [
+                'الجملة الأولى هنا تشرح توليد الفيديو بالذكاء الاصطناعي.',
+                'الجملة الثانية هنا تتحدث عن الصوت العربي الطبيعي؟',
+                'الجملة الثالثة هنا تؤكد أهمية الحفاظ على ترتيب الجمل!',
+                'والجملة الرابعة أيضاً تضيف تفاصيل أكثر عن المشاهد.',
+                'والجملة الخامسة تختتم النص بشكل واضح ومفهوم.',
+            ].join(' ');
+            await synthesize(text, { voice_id: 'voice-id', outputPath: output });
+            assert.ok(bodies.length > 1, 'long text must produce multiple ordered requests');
+            for (const body of bodies) {
+                assert.ok(Array.from(body).length <= 100, `request body over limit: ${body}`);
+            }
+            // Order preserved: concatenating the request texts recovers the sentences in order.
+            const joined = bodies.join('');
+            const first = joined.indexOf('الجملة الأولى');
+            const last = joined.indexOf('الجملة الخامسة');
+            assert.ok(first >= 0 && last > first, 'sentence order must be preserved across chunks');
+            // The written file is the in-order concatenation of each chunk response.
+            assert.equal(fs.readFileSync(output, 'utf8'), bodies.map((b) => `[${b}]`).join(''));
+        });
+    } finally {
+        if (oldMax === undefined) delete process.env.ELEVENLABS_MAX_TEXT_CHARS;
+        else process.env.ELEVENLABS_MAX_TEXT_CHARS = oldMax;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
 
 test('synthesize writes mocked MP3 bytes to requested path; fetch is intercepted', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'elevenlabs-mock-'));
