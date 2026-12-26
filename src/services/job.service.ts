@@ -8,7 +8,7 @@ import { jobStore } from '../infrastructure/persistence/job-store';
 import { resolveJobStorage } from '../infrastructure/persistence/job-storage-resolver';
 import { findVideoFile, sanitizeFolderTitle } from './video.service';
 import { DEFAULT_FALLBACK_VIDEO, MAX_CONCURRENT_JOBS } from '../constants/config';
-import { ConflictError, NotFoundError } from '../lib/errors';
+import { ConflictError, NotFoundError, ServiceUnavailableError } from '../lib/errors';
 import { appLogger } from '../lib/logger';
 import { JOB_CANCELLATION_MESSAGE, isJobCancellationError } from '../lib/job-cancellation';
 import { defaultVideoProbeRunner, verifyRenderedVideo } from '../lib/video-verifier';
@@ -31,6 +31,13 @@ const pendingTasks: JobTask[] = [];
 const queuedTaskKeys = new Set<string>();
 const activeTaskKeys = new Set<string>();
 let activeTaskCount = 0;
+let jobQueueInitialized = false;
+
+function ensureJobQueueReady(): void {
+    if (!jobQueueInitialized) {
+        throw new ServiceUnavailableError('Job processing is starting. Retry when the service is ready.');
+    }
+}
 
 function buildTaskKey(jobId: string, phase: QueuePhase): string {
     return `${jobId}:${phase}`;
@@ -204,9 +211,12 @@ function drainQueue(): void {
         activeTaskKeys.add(taskKey);
         activeTaskCount += 1;
 
+        const startedAt = Date.now();
         schedulerLogger.info('job.task.started', {
             jobId: task.jobId,
             phase: task.phase,
+            stage: task.phase === 'render' ? 'render' : 'generate',
+            startedAt: new Date(startedAt).toISOString(),
             activeTaskCount,
             queuedTasks: pendingTasks.length,
         });
@@ -230,6 +240,8 @@ function drainQueue(): void {
                 schedulerLogger.info('job.task.finished', {
                     jobId: task.jobId,
                     phase: task.phase,
+                    finishedAt: new Date().toISOString(),
+                    durationMs: Date.now() - startedAt,
                     activeTaskCount,
                     queuedTasks: pendingTasks.length,
                 });
@@ -464,6 +476,11 @@ export async function createAndRunJob(
     script: string,
     options: JobRequestOptions,
 ) {
+    ensureJobQueueReady();
+    if (hasQueuedOrActiveTask(jobId, 'generate')) {
+        throw new ConflictError('A generation task is already queued or running for this job.');
+    }
+
     jobStore.set(jobId, {
         title,
         publicId,
@@ -523,6 +540,7 @@ export async function continueJobToRender(
     jobId: string,
     options: { allowRecovery?: boolean; incrementRetry?: boolean } = {},
 ): Promise<{ alreadyQueued: boolean; mode: RetryMode }> {
+    ensureJobQueueReady();
     if (hasQueuedOrActiveTask(jobId, 'render')) {
         return { alreadyQueued: true, mode: 'render' };
     }
@@ -610,6 +628,7 @@ export async function cancelJob(jobId: string): Promise<{ completed: boolean; pe
 }
 
 export async function retryJob(jobId: string): Promise<{ alreadyQueued: boolean; mode: RetryMode }> {
+    ensureJobQueueReady();
     const job = getJobOrThrow(jobId);
     if (job.status !== 'failed' && job.status !== 'cancelled') {
         throw new ConflictError('Only failed or cancelled jobs can be retried.');
@@ -682,4 +701,18 @@ function recoverPersistedJobs(): void {
     }
 }
 
-recoverPersistedJobs();
+/** Initialize persisted work after HTTP/application startup; repeated calls do nothing. */
+export function initializeJobQueue(): void {
+    if (jobQueueInitialized) return;
+    jobQueueInitialized = true;
+    try {
+        recoverPersistedJobs();
+    } catch (error) {
+        jobQueueInitialized = false;
+        throw error;
+    }
+}
+
+export function isJobQueueInitialized(): boolean {
+    return jobQueueInitialized;
+}

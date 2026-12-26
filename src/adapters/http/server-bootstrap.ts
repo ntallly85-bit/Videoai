@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import type { Server } from 'node:http';
 import { HOST, PORT } from '../../constants/config';
 import app from '../../app';
+import { initializeJobQueue } from '../../services/job.service';
 import { redactSecrets } from '../../agentic/operations/security.js';
 
 export { app as expressApp };
@@ -93,7 +94,6 @@ export function startServer(port?: number, host?: string): Promise<void> {
         activeServer = server;
         server.once('listening', () => {
             readiness = { state: 'ready', host: listenHost, port: listenPort };
-            console.log(`[SERVER] VideoAI HTTP server ready at http://${listenHost}:${listenPort}`);
             resolveStart();
         });
         server.on('error', (error: NodeJS.ErrnoException) => {
@@ -148,6 +148,8 @@ export async function runServerEntry(): Promise<void> {
 
     try {
         await startServer();
+        initializeJobQueue();
+        console.log(`[SERVER] VideoAI HTTP server ready at http://${HOST}:${PORT}`);
         if (!isBackgroundWorker && !process.env.PREFIX && process.env.OPEN_BROWSER !== '0' && process.platform !== 'win32') {
             const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
             execFile(command, [`http://${HOST}:${PORT}`], (error) => {
@@ -155,6 +157,9 @@ export async function runServerEntry(): Promise<void> {
             });
         }
     } catch (error) {
+        await stopServer().catch((stopError) => {
+            console.error(`[SERVER] Failed to close HTTP server after startup failure: ${String(stopError)}`);
+        });
         process.exitCode = 1;
         console.error(`[SERVER] Startup aborted: ${error instanceof Error ? error.message : String(error)}`);
     }

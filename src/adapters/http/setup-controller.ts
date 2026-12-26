@@ -3,6 +3,7 @@ import { pipelineAppService } from '../../application/pipeline-app.service';
 import { setupService } from '../../application/setup.service';
 import { mediaAppService } from '../../application/media-app.service';
 import { jobStore } from '../../infrastructure/persistence/job-store';
+import { isJobQueueInitialized } from '../../services/job.service';
 import { EDITABLE_ENV_KEYS } from '../../constants/config';
 import { isLocalRequest } from '../../middleware/local-only';
 import { toEditableEnvUpdates } from './api-helpers';
@@ -13,6 +14,7 @@ import * as os from 'os';
 
 export const healthCheck = (req: Request, res: Response) => {
     const health = pipelineAppService.getDiagnostics();
+    const jobsReady = isJobQueueInitialized();
     const includeDetails = isLocalRequest(req) || process.env.EXPOSE_HEALTH_DETAILS === '1';
     const publishedVideos = mediaAppService.listPublishedVideos(req);
 
@@ -35,8 +37,10 @@ export const healthCheck = (req: Request, res: Response) => {
         ffmpegVersion = v.trim().split(' ')[2] || 'unknown';
     } catch { /* ignore */ }
 
-    res.json({
+    res.status(jobsReady ? 200 : 503).json({
         status: health.overall,
+        ready: jobsReady,
+        readiness: { http: 'ready', jobs: jobsReady ? 'ready' : 'starting' },
         service: 'video-generator',
         version: process.env.npm_package_version || '5.0.0',
         publishedVideos: publishedVideos.length,

@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 
 const configState: { HOST: string; PORT: number } = { HOST: '127.0.0.1', PORT: 3003 };
 const execCalls: string[] = [];
+const initializeQueue = mock.fn();
 const mockServers: Array<EventEmitter & { listening: boolean; close: (callback?: (error?: Error) => void) => void }> = [];
 let nextListenError: NodeJS.ErrnoException | undefined;
 
@@ -49,6 +50,7 @@ mock.module('../../agentic/operations/security.js', {
     namedExports: { redactSecrets: (value: string) => value },
 });
 mock.module('../../app', { defaultExport: mockApp, namedExports: { expressApp: mockApp } });
+mock.module('../../services/job.service', { namedExports: { initializeJobQueue: initializeQueue } });
 
 async function bootstrap() {
     return import('./server-bootstrap.js');
@@ -110,4 +112,20 @@ test('a failed bind can be retried and invalid ports never call listen', async (
     await mod.startServer(0);
     assert.equal(mod.getServerReadiness().state, 'ready');
     await mod.stopServer();
+});
+
+test('runServerEntry initializes the job queue after the HTTP listener is ready', async () => {
+    const mod = await bootstrap();
+    const before = initializeQueue.mock.calls.length;
+    process.env.PREFIX = '/termux-test';
+    process.env.OPEN_BROWSER = '0';
+    try {
+        await mod.runServerEntry();
+        assert.equal(initializeQueue.mock.calls.length, before + 1);
+        assert.equal(mod.getServerReadiness().state, 'ready');
+    } finally {
+        delete process.env.PREFIX;
+        delete process.env.OPEN_BROWSER;
+        await mod.stopServer();
+    }
 });
