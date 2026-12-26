@@ -6,6 +6,9 @@ import { test } from 'node:test';
 import { buildGenPrompt, generateSceneImage } from './gen-image.js';
 import type { VisualIdentityProfile } from './visual-identity/types.js';
 
+// This test exercises provider routing with a fetch stub and dummy credentials.
+process.env.NODE_ENV = 'production';
+
 test('buildGenPrompt merges identity fragments', () => {
     const identity: VisualIdentityProfile = {
         id: 'v1',

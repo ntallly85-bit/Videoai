@@ -15,6 +15,9 @@ import * as hook from './operations/hook.js';
 import * as seo from './operations/seo.js';
 import * as thumb from '../lib/gen-thumbnail.js';
 
+// Generation endpoints in this suite are local HTTP fixtures, not paid APIs.
+process.env.NODE_ENV = 'production';
+
 function clearEnv() {
     for (const k of ['VIDEO_GEN_API_KEY', 'VIDEO_GEN_BASE_URL', 'VIDEO_GEN_PROVIDER', 'IMAGE_GEN_API_KEY', 'IMAGE_GEN_BASE_URL', 'YOUTUBE_ACCESS_TOKEN', 'YOUTUBE_REFRESH_TOKEN', 'YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_SECRET', 'OPENAI_API_KEY']) {
         delete process.env[k];

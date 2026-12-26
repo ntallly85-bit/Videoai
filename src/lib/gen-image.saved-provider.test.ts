@@ -7,6 +7,9 @@ import * as path from 'node:path';
 import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
 import { generateSceneImage } from './gen-image.js';
 
+// This test exercises the production provider path with a fetch mock only.
+process.env.NODE_ENV = 'production';
+
 test('AI image generation selects a saved default image provider key using mocked fetch only', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-saved-image-provider-'));
     const all = mock.method(aiProviderRepository, 'all', () => [{

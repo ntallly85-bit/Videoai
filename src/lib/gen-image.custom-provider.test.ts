@@ -14,6 +14,9 @@ import sharp from 'sharp';
 import { resetGenericAdapterCache, type GenericImageAdapterSpec } from './ai/image-providers/generic-http.js';
 import type { VisualIdentityProfile } from './visual-identity/types.js';
 
+// Provider HTTP is fully stubbed by mockFetch in this test file.
+process.env.NODE_ENV = 'production';
+
 type FakeRecord = {
     id: string;
     name: string;

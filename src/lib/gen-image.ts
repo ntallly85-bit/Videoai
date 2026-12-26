@@ -26,6 +26,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo } from '../shared/logging/runtime-logging.js';
+import { isSafeDevelopmentMode } from '../shared/runtime/safe-development-mode.js';
 import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
 import {
     getPreset,
@@ -348,6 +349,13 @@ async function generateViaEdits(provider: GenProvider, opts: GenImageOptions, de
  * (no key / offline / failure). Never throws.
  */
 export async function generateSceneImage(opts: GenImageOptions): Promise<string> {
+    if (isSafeDevelopmentMode()) {
+        const message = '[GEN-IMAGE] Safe Development Mode is active; external/local model generation is disabled unless NODE_ENV=production.';
+        if (opts.strict) throw new Error(message);
+        logInfo(message);
+        return '';
+    }
+
     const local = await tryLocalGenImage(opts);
     if (local) return local;
 

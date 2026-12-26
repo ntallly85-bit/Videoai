@@ -358,6 +358,7 @@ function handleServerRuntimeCrash(exitCode: number | null, signal: string | null
 serverManager = new ServerManager({
     appRoot,
     host: HOST,
+    runtimeMode: isDev ? 'development' : 'production',
     onRuntimeCrash: handleServerRuntimeCrash,
     port: PORT,
 });

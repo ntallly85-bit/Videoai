@@ -8,6 +8,7 @@ type ServerManagerOptions = {
     port: number;
     host: string;
     startupTimeoutMs?: number;
+    runtimeMode?: 'development' | 'production';
     /** Optional executable CLI path for isolated tests; production uses appRoot/node_modules/tsx. */
     tsxCliPath?: string;
     /** Called when the server process dies unexpectedly after a successful startup */
@@ -85,6 +86,7 @@ export class ServerManager {
 
             const env = {
                 ...process.env,
+                NODE_ENV: this.options.runtimeMode ?? process.env.NODE_ENV ?? 'development',
                 AUTOMATED_VIDEO_GENERATOR_DATA_ROOT: process.env.AUTOMATED_VIDEO_GENERATOR_DATA_ROOT || '',
                 AUTOMATED_VIDEO_GENERATOR_DESKTOP_LOG: getDesktopLogFilePath(),
                 PORT: String(this.options.port),

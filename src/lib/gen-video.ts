@@ -27,6 +27,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo } from '../shared/logging/runtime-logging.js';
+import { isSafeDevelopmentMode } from '../shared/runtime/safe-development-mode.js';
 
 export interface GenVideoOptions {
     prompt: string;
@@ -122,6 +123,11 @@ async function resolveAsyncUrl(maybeTask: any, provider: VideoGenProvider, timeo
  * unavailable (no key / offline / failure). Never throws.
  */
 export async function generateSceneVideo(opts: GenVideoOptions): Promise<string> {
+    if (isSafeDevelopmentMode()) {
+        logInfo('[GEN-VIDEO] Safe Development Mode is active; generation is disabled unless NODE_ENV=production.');
+        return '';
+    }
+
     const p = resolveVideoGenProvider();
     if (!p) return '';
     fs.mkdirSync(opts.outDir, { recursive: true });

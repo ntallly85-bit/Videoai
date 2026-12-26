@@ -18,6 +18,9 @@ import { generateSceneImage, isGenEnabled, buildGenPrompt } from '../lib/gen-ima
 import { searchPinterestImages, downloadPinterestImage } from '../lib/pinflow.js';
 import { AgentBrain, type BrainProvider } from '../agentic/ai/brain.js';
 
+// All provider/source requests in this file are intercepted by local mocks.
+process.env.NODE_ENV = 'production';
+
 interface MockHandle {
     url: string;
     close: () => void;
