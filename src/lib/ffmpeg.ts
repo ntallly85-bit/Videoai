@@ -17,6 +17,10 @@ import * as fs from 'fs';
 
 let cachedPath: string | null = null;
 
+export function __resetFfmpegPathForTests(): void {
+    cachedPath = null;
+}
+
 /** Resolve the bundled ffmpeg-static binary (cached). Throws if missing. */
 export function ffmpegPath(): string {
     if (cachedPath) return cachedPath;

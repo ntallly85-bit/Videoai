@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import { defaultVideoProbeRunner, verifyRenderedVideo, __setVideoVerifierSpawnForTests } from './video-verifier';
+import { defaultVideoProbeRunner, resolveFfprobeBinary, verifyRenderedVideo, __setVideoVerifierSpawnForTests } from './video-verifier';
 
 function fakeProbeChild() {
     const child: any = new EventEmitter();
@@ -47,6 +47,30 @@ test('verifyRenderedVideo rejects invalid files and probe metadata', async () =>
         await assert.rejects(verifyRenderedVideo(path.join(dir, 'missing.mp4')), /does not exist/i);
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('FFPROBE_BIN overrides platform and bundled FFprobe resolution', async () => {
+    const child = fakeProbeChild();
+    const previousBinary = process.env.FFPROBE_BIN;
+    process.env.FFPROBE_BIN = '/fixture/termux/bin/ffprobe';
+    let spawnedBinary = '';
+    __setVideoVerifierSpawnForTests(((binary: string) => {
+        spawnedBinary = binary;
+        return child;
+    }) as any);
+    try {
+        assert.equal(resolveFfprobeBinary(), '/fixture/termux/bin/ffprobe');
+        const promise = defaultVideoProbeRunner('fixture.mp4');
+        const probeJson = '{"format":{"duration":"1","format_name":"mp4"},"streams":[]}';
+        child.stdout.emit('data', probeJson);
+        child.emit('close', 0);
+        assert.equal(await promise, probeJson);
+        assert.equal(spawnedBinary, '/fixture/termux/bin/ffprobe');
+    } finally {
+        __setVideoVerifierSpawnForTests();
+        if (previousBinary === undefined) delete process.env.FFPROBE_BIN;
+        else process.env.FFPROBE_BIN = previousBinary;
     }
 });
 

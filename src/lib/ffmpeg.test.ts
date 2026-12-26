@@ -4,7 +4,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { ffmpegPath, ffmpegCanRun, runFfmpegSync, FfmpegError, runFfmpeg, __setFfmpegSpawnForTests } from './ffmpeg.js';
+import { ffmpegPath, ffmpegCanRun, runFfmpegSync, FfmpegError, runFfmpeg, __setFfmpegSpawnForTests, __resetFfmpegPathForTests } from './ffmpeg.js';
 
 function fakeChild() {
     const child: any = new EventEmitter();
@@ -17,6 +17,19 @@ function fakeChild() {
 }
 
 describe('ffmpeg runner', () => {
+    test('FFMPEG_BIN is preferred when it points to an existing executable', () => {
+        const previousBinary = process.env.FFMPEG_BIN;
+        process.env.FFMPEG_BIN = process.execPath;
+        __resetFfmpegPathForTests();
+        try {
+            assert.equal(ffmpegPath(), process.execPath);
+        } finally {
+            if (previousBinary === undefined) delete process.env.FFMPEG_BIN;
+            else process.env.FFMPEG_BIN = previousBinary;
+            __resetFfmpegPathForTests();
+        }
+    });
+
     test('injected child success resolves on close and captures stdout', async () => {
         const child = fakeChild();
         __setFfmpegSpawnForTests((() => child) as any);

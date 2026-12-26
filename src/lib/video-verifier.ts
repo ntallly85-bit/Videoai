@@ -1,7 +1,6 @@
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { spawn } from 'node:child_process';
-// @ts-expect-error - ffprobe-static has no type declarations
-import ffprobePath from 'ffprobe-static';
 
 let spawnProbe: typeof spawn = spawn;
 export function __setVideoVerifierSpawnForTests(value?: typeof spawn): void {
@@ -18,11 +17,37 @@ export interface VerifiedVideoMetadata {
 
 export type VideoProbeRunner = (filePath: string, signal?: AbortSignal) => Promise<string>;
 
-function resolveFfprobeBinary(): string {
+export function resolveFfprobeBinary(): string {
     const configured = process.env.FFPROBE_BIN?.trim();
     if (configured) return configured;
-    if (typeof ffprobePath === 'string') return ffprobePath;
-    return (ffprobePath as { path?: string } | null)?.path || 'ffprobe';
+
+    const candidates: string[] = [];
+    if (process.env.PREFIX) candidates.push(path.join(process.env.PREFIX, 'bin', 'ffprobe'));
+    candidates.push('/data/data/com.termux/files/usr/bin/ffprobe');
+    for (const candidate of candidates) {
+        try {
+            if (fs.existsSync(candidate)) return candidate;
+        } catch { /* continue through system and bundled candidates */ }
+    }
+
+    const executable = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
+    for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+        if (!directory) continue;
+        const candidate = path.join(directory, executable);
+        try {
+            if (fs.existsSync(candidate)) return candidate;
+        } catch { /* continue */ }
+    }
+
+    try {
+        // Load lazily: upstream ffprobe-static may throw during import on Android.
+        const bundled = require('ffprobe-static') as string | { path?: string } | null;
+        if (typeof bundled === 'string' && bundled) return bundled;
+        if (typeof bundled === 'object' && bundled !== null && typeof bundled.path === 'string' && bundled.path) {
+            return bundled.path;
+        }
+    } catch { /* use PATH lookup at spawn time for minimal installations */ }
+    return 'ffprobe';
 }
 
 export const defaultVideoProbeRunner: VideoProbeRunner = (filePath, signal) =>
