@@ -182,7 +182,13 @@ test('Feature 4B (off): thumbnail returns "" with no key', async () => {
 });
 test('Feature 4B (happy): AI thumbnail written when image key present', async () => {
     clearEnv();
-    const img = Buffer.from('FAKEJPEG').toString('base64');
+    // Real JPEG magic bytes: gen-image refuses non-image bodies on purpose.
+    const jpeg = Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]),
+        Buffer.alloc(200, 0x22),
+        Buffer.from([0xff, 0xd9]),
+    ]);
+    const img = jpeg.toString('base64');
     const mock = await mockServer(() => ({ status: 200, json: { data: [{ b64_json: img }] } }));
     process.env.IMAGE_GEN_API_KEY = 'test';
     process.env.IMAGE_GEN_BASE_URL = mock.url + '/v1';

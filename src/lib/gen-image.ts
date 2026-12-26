@@ -26,15 +26,24 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo } from '../shared/logging/runtime-logging.js';
-import { isSafeDevelopmentMode } from '../shared/runtime/safe-development-mode.js';
-import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
+import { isSafeDevelopmentMode, SAFE_DEVELOPMENT_MODE_HINT } from '../shared/runtime/safe-development-mode.js';
+import {
+    aiProviderRepository,
+    type AiProviderRecord,
+} from '../infrastructure/persistence/ai-provider-repository.js';
 import {
     protocolFor,
     requiresApiKey,
     supportsCapability,
     type ProviderProtocol,
 } from './ai/provider-catalog.js';
-import { ImageProvidersService, type UnifiedImageProvider } from '../services/image-providers.service.js';
+import {
+    ImageProvidersService,
+    imageProvidersService,
+    effectiveImageModel,
+    FREELLM_KINDS,
+    type UnifiedImageProvider,
+} from '../services/image-providers.service.js';
 import { redactSecrets } from '../services/llm/provider-adapters.js';
 import {
     composeIdentityPrompt,
@@ -74,6 +83,10 @@ interface GenProvider {
     model: string;
     protocol: ProviderProtocol;
     supportsReference: boolean;
+    /** Saved provider id, used to record health and cooldowns. */
+    providerId?: string;
+    /** FreeLLMAPI-style router: `model: "auto"` routes to its own image pool. */
+    router?: boolean;
     /** Set for vendors with a bespoke image API (stability, fal, flux, …). */
     customKind?: string;
     /** Data-driven adapter supplied on the provider record. */
@@ -124,14 +137,24 @@ function resolveEnvProvider(): GenProvider | null {
     };
 }
 
-/** Resolve a saved provider record that can generate images. */
-function resolveRecordProvider(providerId: string): GenProvider | null {
-    let record;
-    try {
-        record = aiProviderRepository.get(providerId);
-    } catch {
-        return null;
-    }
+/** Max provider attempts per scene; the chain is ordered and each entry tried once. */
+function maxAttempts(): number {
+    const raw = Number(process.env.IMAGE_GEN_MAX_ATTEMPTS ?? 4);
+    return Math.min(8, Math.max(1, Number.isFinite(raw) ? Math.round(raw) : 4));
+}
+
+/** Paid fallback is on by default; these env flags can restrict it to local providers. */
+function allowPaidFallback(): boolean {
+    if (process.env.IMAGE_DISABLE_PAID_FALLBACK === 'true') return false;
+    if (process.env.IMAGE_ALLOW_PAID_FALLBACK === 'false') return false;
+    return true;
+}
+
+/** Build a generator from a saved record, gated by the unified capability verdict. */
+function genProviderFromRecord(
+    record: AiProviderRecord,
+    row: Pick<UnifiedImageProvider, 'supportsImageGeneration' | 'effectiveModel'>,
+): GenProvider | null {
     if (!record.enabled) return null;
 
     let key: string | undefined;
@@ -143,76 +166,110 @@ function resolveRecordProvider(providerId: string): GenProvider | null {
     if (requiresApiKey(record.kind) && !key) return null;
 
     const protocol = protocolFor(record.kind);
-    const spec = (record as { imageAdapter?: GenericImageAdapterSpec }).imageAdapter;
+    const spec = record.imageAdapter;
     const customHandler = resolveCustomHandler(record.kind, spec);
-    // Chat-only providers (e.g. a FreeLLMAPI router without a proven image
-    // endpoint) must never be used for image generation just because they are
-    // OpenAI-compatible.
-    if (!customHandler && !supportsCapability(record.kind, 'image-generation')) {
-        logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) is chat-only or has no image capability — skipping`);
-        return null;
-    }
+    if (!customHandler && !row.supportsImageGeneration) return null;
     if (customHandler) {
         return {
             name: record.name,
             baseUrl: record.baseUrl,
             apiKey: key,
-            model: record.model,
+            model: row.effectiveModel || record.model,
             protocol: 'custom',
             supportsReference: customImageSupportsReference(record.kind, spec),
+            providerId: record.id,
             customKind: record.kind,
             customSpec: spec,
         };
     }
-    if (protocol === 'custom') {
-        logInfo(`[GEN-IMAGE] provider ${record.name} (${record.kind}) has no built-in or configured image adapter — falling back to stock`);
-        return null;
-    }
-
     if (protocol !== 'openai') {
-        logInfo(`[GEN-IMAGE] provider ${record.name} uses the "${protocol}" protocol; only OpenAI-compatible and adapted vendors are supported here — falling back to stock`);
+        logInfo(`[GEN-IMAGE] provider ${record.name} uses the "${protocol}" protocol; only OpenAI-compatible and adapted vendors are supported here`);
         return null;
     }
     return {
         name: record.name,
         baseUrl: record.baseUrl,
         apiKey: key,
-        model: record.model,
+        model: row.effectiveModel || record.model,
         protocol,
-        supportsReference: supportsCapability(record.kind, 'image-reference'),
+        supportsReference: supportsCapability(record.kind, 'image-reference') && !FREELLM_KINDS.has(record.kind),
+        providerId: record.id,
+        router: FREELLM_KINDS.has(record.kind),
     };
+}
+
+function explicitGenProvider(id: string): GenProvider | null {
+    try {
+        const record = aiProviderRepository.get(id);
+        const supports = Boolean(resolveCustomHandler(record.kind, record.imageAdapter))
+            || supportsCapability(record.kind, 'image-generation');
+        return genProviderFromRecord(record, {
+            supportsImageGeneration: supports,
+            effectiveModel: effectiveImageModel(record),
+        });
+    } catch {
+        return null;
+    }
 }
 
 function resolveCandidateProviders(explicitId?: string): {
     providers: GenProvider[];
     reasons: { id: string; reason: string }[];
 } {
-    const providers: GenProvider[] = [];
     const reasons: { id: string; reason: string }[] = [];
+    const providers: GenProvider[] = [];
     const seen = new Set<string>();
-    const add = (id: string) => {
-        if (!id || seen.has(id)) return;
-        seen.add(id);
-        const resolved = resolveRecordProvider(id);
-        if (resolved) providers.push(resolved);
-        else reasons.push({ id, reason: 'unusable' });
-    };
-
-    if (explicitId) add(explicitId);
 
     let ordered: UnifiedImageProvider[] = [];
+    let skipped: { id: string; reason: string }[] = [];
     try {
-        const ranked = new ImageProvidersService(aiProviderRepository).rank({ allowPaidFallback: process.env.IMAGE_ALLOW_PAID_FALLBACK === 'true' });
-        ranked.skipped.forEach((item) => reasons.push({ id: item.id, reason: item.reason }));
+        const ranked = new ImageProvidersService(aiProviderRepository).rank({
+            allowPaidFallback: allowPaidFallback(),
+            maxCandidates: 20,
+        });
         ordered = ranked.ordered;
+        skipped = ranked.skipped;
     } catch {
         // Provider store unavailable — fall back to the env provider below.
     }
-    for (const row of ordered) {
-        const id = row.providerId || row.id;
-        // With an explicit pick, only local providers may be auto-tried as fallback.
-        if (explicitId && !row.isLocal) continue;
-        add(id);
+    reasons.push(...skipped);
+
+    // A stale/unknown imageProviderId must never block generation: it is simply
+    // moved to the front when usable and ignored (with its reason) otherwise.
+    if (explicitId) {
+        const index = ordered.findIndex((row) => row.id === explicitId || row.providerId === explicitId);
+        if (index > 0) {
+            const [chosen] = ordered.splice(index, 1);
+            ordered.unshift(chosen);
+        } else if (index < 0) {
+            // Ranking drops cooling/failed/undeclared records; an explicitly
+            // requested id is still honoured so a manual choice never silently
+            // disappears from the chain.
+            const direct = explicitGenProvider(explicitId);
+            if (direct) {
+                providers.push(direct);
+                seen.add(explicitId);
+            } else {
+                const reason = skipped.find((item) => item.id === explicitId)?.reason ?? 'unknown-or-removed';
+                reasons.push({ id: explicitId, reason });
+                logInfo(`[GEN-IMAGE] requested provider ${explicitId} is not usable (${reason}); continuing with the fallback chain`);
+            }
+        }
+    }
+
+    for (const row of ordered.slice(0, maxAttempts())) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        let record: AiProviderRecord | undefined;
+        try {
+            record = aiProviderRepository.get(row.id);
+        } catch {
+            reasons.push({ id: row.id, reason: 'not-found' });
+            continue;
+        }
+        const resolved = genProviderFromRecord(record, row);
+        if (resolved) providers.push(resolved);
+        else reasons.push({ id: row.id, reason: 'unusable' });
     }
 
     if (providers.length === 0 && !explicitId) {
@@ -273,14 +330,75 @@ async function tryLocalGenImage(opts: GenImageOptions): Promise<string> {
     }
 }
 
+const IMAGE_SIGNATURES: { ext: string; test: (b: Buffer) => boolean }[] = [
+    { ext: 'png', test: (b) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+    { ext: 'jpg', test: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+    { ext: 'gif', test: (b) => b.length > 3 && b.subarray(0, 3).toString('latin1') === 'GIF' },
+    { ext: 'webp', test: (b) => b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP' },
+];
+
+function hasImageSignature(bytes: Buffer): boolean {
+    return IMAGE_SIGNATURES.some((entry) => entry.test(bytes));
+}
+
+/** Sniff real image bytes: an HTML error page or JSON body is not a still. */
+export function looksLikeImageBuffer(bytes: Buffer): boolean {
+    return Boolean(bytes) && bytes.length >= 64 && hasImageSignature(bytes);
+}
+
+/** True when `file` exists and holds a real, non-trivial image. */
+export function isUsableImageFile(file: string): boolean {
+    try {
+        const stat = fs.statSync(file);
+        if (!stat.isFile() || stat.size < 64) return false;
+        const fd = fs.openSync(file, 'r');
+        try {
+            const head = Buffer.alloc(16);
+            fs.readSync(fd, head, 0, 16, 0);
+            return hasImageSignature(head);
+        } finally {
+            fs.closeSync(fd);
+        }
+    } catch {
+        return false;
+    }
+}
+
+/** Write bytes atomically so a failed attempt never leaves a half image behind. */
+function writeImageAtomically(dest: string, bytes: Buffer): boolean {
+    if (!looksLikeImageBuffer(bytes)) return false;
+    const tmp = `${dest}.part-${process.pid}-${Date.now()}`;
+    try {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(tmp, bytes);
+        fs.renameSync(tmp, dest);
+        return true;
+    } catch {
+        try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+        return false;
+    }
+}
+
+/** Decode a `data:image/...;base64,...` URI, or return null. */
+function decodeDataUri(value: string): Buffer | null {
+    const match = /^data:image\/[a-z0-9.+-]+;base64,(.+)$/i.exec(value.trim());
+    if (!match) return null;
+    try {
+        return Buffer.from(match[1], 'base64');
+    } catch {
+        return null;
+    }
+}
+
 async function downloadToFile(url: string, dest: string, timeout: number, apiKey?: string): Promise<boolean> {
+    const inline = decodeDataUri(url);
+    if (inline) return writeImageAtomically(dest, inline);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
         const image = await fetch(url, { signal: controller.signal, headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
         if (!image.ok) return false;
-        fs.writeFileSync(dest, Buffer.from(await image.arrayBuffer()));
-        return true;
+        return writeImageAtomically(dest, Buffer.from(await image.arrayBuffer()));
     } catch {
         return false;
     } finally {
@@ -288,20 +406,26 @@ async function downloadToFile(url: string, dest: string, timeout: number, apiKey
     }
 }
 
+/**
+ * Persist the first image of an OpenAI Images response. Handles `b64_json`
+ * (plain or data-URI), `url` (http(s) or data:), and top-level variants, and
+ * refuses anything whose bytes are not a real image.
+ */
 async function persistImageResponse(json: any, dest: string, timeout: number, apiKey?: string): Promise<string> {
-    const item = json?.data?.[0];
-    if (!item) return '';
-    if (item.b64_json) {
-        fs.writeFileSync(dest, Buffer.from(item.b64_json, 'base64'));
-    } else if (item.url) {
-        if (!await downloadToFile(item.url, dest, timeout, apiKey)) return '';
-    } else {
-        return '';
+    const item = Array.isArray(json?.data) ? json.data[0] : json?.data && typeof json.data === 'object' ? json.data : undefined;
+    const b64 = item?.b64_json ?? item?.b64 ?? json?.b64_json;
+    const url = item?.url ?? json?.url;
+    if (typeof b64 === 'string' && b64.trim()) {
+        const inline = decodeDataUri(b64);
+        const bytes = inline ?? Buffer.from(b64, 'base64');
+        if (writeImageAtomically(dest, bytes)) return dest;
     }
-    return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
+    if (typeof url === 'string' && url.trim()) {
+        if (await downloadToFile(url, dest, timeout, apiKey)) return dest;
+    }
+    return '';
 }
 
-/** Route to a vendor-specific adapter (Stability, FLUX, fal, Ideogram, …). */
 async function generateViaCustom(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
     const handler = resolveCustomHandler(provider.customKind ?? '', provider.customSpec);
     if (!handler) return '';
@@ -325,33 +449,81 @@ async function generateViaCustom(provider: GenProvider, opts: GenImageOptions, d
             return '';
         }
         if ('bytes' in output) {
-            fs.writeFileSync(dest, output.bytes);
+            if (!writeImageAtomically(dest, output.bytes)) {
+                throw new Error('the adapter returned bytes that are not a recognised image (PNG/JPEG/WEBP/GIF)');
+            }
         } else if (!await downloadToFile(output.url, dest, timeout)) {
-            return '';
+            throw new Error('the image URL returned by the adapter could not be downloaded as an image');
         }
-        return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : '';
+        return isUsableImageFile(dest) ? dest : '';
     } finally {
         disposePreparedReferences(refs);
     }
 }
 
-async function generateViaGenerations(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
+/** Read a short, redacted reason from a failed images response. */
+async function errorDetail(response: Response, apiKey?: string): Promise<string> {
+    const text = await response.text().catch(() => '');
+    let message = '';
+    try {
+        const json = JSON.parse(text);
+        message = String(json?.error?.message ?? json?.message ?? '');
+    } catch {
+        message = text;
+    }
+    const clean = redactSecrets(message, apiKey ? [apiKey] : []).replace(/\s+/g, ' ').trim().slice(0, 200);
+    return clean ? `: ${clean}` : '';
+}
+
+/** Explain an images response that carried no usable image. */
+function describeEmptyImageResponse(json: any): string {
+    if (!json || typeof json !== 'object') {
+        return 'the response was not JSON (an HTML error page or a proxy response?)';
+    }
+    const item = Array.isArray(json.data) ? json.data[0] : json.data;
+    const b64 = item?.b64_json ?? item?.b64 ?? json.b64_json;
+    const url = item?.url ?? json.url;
+    if (b64) return 'the base64 payload was not a real image (the model may not be an image generator)';
+    if (url) return 'the image URL in the response did not return a usable image';
+    const keys = Object.keys(json).slice(0, 6).join(', ');
+    return `the response had no image field (expected data[0].b64_json or data[0].url); keys: ${keys || 'none'}`;
+}
+
+async function postImageGeneration(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number, body: Record<string, unknown>): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
         const response = await fetch(`${normalizeBaseUrl(provider.baseUrl)}/images/generations`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${provider.apiKey}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: provider.model, prompt: opts.prompt, n: 1, size: sizeFor(opts.orientation) }),
+            body: JSON.stringify(body),
             signal: controller.signal,
         });
         if (!response.ok) {
-            logInfo(`[GEN-IMAGE] provider ${provider.name} returned ${response.status} — falling back to stock`);
-            return '';
+            const error = new Error(`HTTP ${response.status}${await errorDetail(response, provider.apiKey)}`) as Error & { status?: number };
+            error.status = response.status;
+            throw error;
         }
-        return persistImageResponse(await response.json(), dest, timeout, provider.apiKey);
+        const json = await response.json().catch(() => null);
+        const saved = await persistImageResponse(json, dest, timeout, provider.apiKey);
+        if (!saved) throw new Error(describeEmptyImageResponse(json));
+        return saved;
     } finally {
         clearTimeout(timer);
+    }
+}
+
+async function generateViaGenerations(provider: GenProvider, opts: GenImageOptions, dest: string, timeout: number): Promise<string> {
+    const base: Record<string, unknown> = { model: provider.model, prompt: opts.prompt, n: 1, size: sizeFor(opts.orientation) };
+    if (!provider.router) return postImageGeneration(provider, opts, dest, timeout, base);
+
+    // FreeLLMAPI routes through its own media catalog; b64 avoids a second
+    // download, and a 400 (adapter without response_format) retries plainly.
+    try {
+        return await postImageGeneration(provider, opts, dest, timeout, { ...base, response_format: 'b64_json' });
+    } catch (error) {
+        if ((error as { status?: number }).status !== 400) throw error;
+        return postImageGeneration(provider, opts, dest, timeout, base);
     }
 }
 
@@ -380,7 +552,10 @@ async function generateViaEdits(provider: GenProvider, opts: GenImageOptions, de
             logInfo(`[GEN-IMAGE] ${provider.name} edits returned ${response.status} — retrying text-to-image`);
             return generateViaGenerations(provider, opts, dest, timeout);
         }
-        return persistImageResponse(await response.json(), dest, timeout, provider.apiKey);
+        const json = await response.json().catch(() => null);
+        const saved = await persistImageResponse(json, dest, timeout, provider.apiKey);
+        if (!saved) throw new Error(describeEmptyImageResponse(json));
+        return saved;
     } finally {
         clearTimeout(timer);
         disposePreparedReferences(refs);
@@ -394,14 +569,29 @@ async function generateViaEdits(provider: GenProvider, opts: GenImageOptions, de
  */
 export async function generateSceneImage(opts: GenImageOptions): Promise<string> {
     if (isSafeDevelopmentMode()) {
-        const message = '[GEN-IMAGE] Safe Development Mode is active; external/local model generation is disabled unless NODE_ENV=production.';
+        const message = `[GEN-IMAGE] Safe Development Mode is active; generation is skipped. ${SAFE_DEVELOPMENT_MODE_HINT}`;
         if (opts.strict) throw tagProviderError(new Error(message), 'safe-development-mode', 'image-generation');
         logInfo(message);
         return '';
     }
 
+    const dest = path.join(opts.outDir, opts.filename);
+    // Resume: a valid still from an earlier attempt is reused, never re-billed.
+    if (isUsableImageFile(dest)) {
+        logInfo(`[GEN-IMAGE] reusing existing scene image ${opts.filename}`);
+        return dest;
+    }
+
     const local = await tryLocalGenImage(opts);
     if (local) return local;
+
+    // Free (GET-only) discovery of router image support, cached per provider so
+    // it runs once per TTL rather than once per scene.
+    try {
+        await imageProvidersService.refreshRouters(opts.providerId ? { ids: [opts.providerId] } : {});
+    } catch {
+        // Discovery is best-effort; cached state still drives selection.
+    }
 
     const { providers, reasons } = resolveCandidateProviders(opts.providerId);
     const timeout = Math.max(8000, Number(process.env.IMAGE_GEN_TIMEOUT_MS || 60000));
@@ -414,17 +604,40 @@ export async function generateSceneImage(opts: GenImageOptions): Promise<string>
     }
 
     fs.mkdirSync(opts.outDir, { recursive: true });
-    const dest = path.join(opts.outDir, opts.filename);
     const failures: string[] = [];
     for (const provider of providers) {
         try {
             const out = await generateWithProvider(provider, opts, dest, timeout);
-            if (out && fs.existsSync(out) && fs.statSync(out).size > 0) return out;
-            failures.push(`${provider.name}: returned no image (check base URL, key and adapter response path)`);
+            if (out && isUsableImageFile(out)) {
+                if (provider.providerId) {
+                    try {
+                        aiProviderRepository.recordSuccess(provider.providerId, { model: provider.model, latencyMs: 0 });
+                        if (provider.router) imageProvidersService.markImageVerified(provider.providerId);
+                    } catch {
+                        // Health bookkeeping must never fail a successful scene.
+                    }
+                }
+                return out;
+            }
+            failures.push(`${provider.name}: the adapter produced no usable image file`);
         } catch (error) {
             const failed = tagProviderError(error, provider.name, 'image-generation');
-            failures.push(`${provider.name}: ${redactSecrets(failed.message)}`);
+            const message = redactSecrets(failed.message, provider.apiKey ? [provider.apiKey] : []);
+            failures.push(`${provider.name}: ${message}`);
             logInfo(`[GEN-IMAGE] provider ${provider.name} failed; trying the next candidate`);
+            if (provider.providerId) {
+                try {
+                    aiProviderRepository.recordFailure(provider.providerId, message);
+                    const status = (failed as { status?: number }).status;
+                    if (status === 429 || (status !== undefined && status >= 500 && status < 600)) {
+                        const cooldown = Math.max(1000, Number(process.env.IMAGE_PROVIDER_COOLDOWN_MS || 120000));
+                        aiProviderRepository.excludeFor(provider.providerId, cooldown);
+                    }
+                } catch {
+                    // Bookkeeping is best-effort.
+                }
+            }
+            try { fs.rmSync(dest, { force: true }); } catch { /* best effort */ }
         }
     }
 

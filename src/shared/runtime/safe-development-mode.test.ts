@@ -39,3 +39,37 @@ test('Safe Development Mode blocks image and video providers before any network 
         }
     }
 });
+
+test('Safe Development Mode stays on by default and only an explicit opt-out disables it', () => {
+    const previous = { ...process.env };
+    const reset = () => {
+        for (const key of ['NODE_ENV', 'ALLOW_MEDIA_GENERATION', 'SAFE_DEVELOPMENT_MODE']) delete process.env[key];
+    };
+    try {
+        reset();
+        assert.equal(isSafeDevelopmentMode(), true, 'unset environment must stay safe');
+
+        process.env.NODE_ENV = 'production';
+        assert.equal(isSafeDevelopmentMode(), false, 'the deployed runtime generates for real');
+        reset();
+
+        process.env.ALLOW_MEDIA_GENERATION = 'true';
+        assert.equal(isSafeDevelopmentMode(), false, 'a local production run may opt in');
+        process.env.ALLOW_MEDIA_GENERATION = 'TRUE';
+        assert.equal(isSafeDevelopmentMode(), true, 'only the exact "true" opts in');
+        reset();
+
+        process.env.SAFE_DEVELOPMENT_MODE = 'false';
+        assert.equal(isSafeDevelopmentMode(), false, 'the explicit kill switch works');
+        process.env.SAFE_DEVELOPMENT_MODE = '0';
+        assert.equal(isSafeDevelopmentMode(), true, 'other values keep the guard on');
+    } finally {
+        for (const key of Object.keys(process.env)) {
+            if (!(key in previous)) delete process.env[key];
+        }
+        for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    }
+});

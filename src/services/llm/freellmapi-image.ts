@@ -2,20 +2,26 @@
  * FreeLLMAPI image-capability discovery.
  *
  * FreeLLMAPI (and its forks) are OpenAI-compatible *routers*. They expose
- * /v1/models and /v1/chat/completions, but image generation is NOT implied: a
- * chat endpoint never proves image support. This module discovers, using only
- * free GET probes (no generation, no credits):
+ * /v1/models and /v1/chat/completions, and recent versions also serve
+ * `POST /v1/images/generations` through a separate media catalog (see
+ * server/src/routes/proxy.ts in tashfeenahmed/freellmapi). Image generation is
+ * still not implied by a working chat endpoint, so this module discovers it
+ * with free GET probes only (no generation, no credits):
  *
- *   1. GET /v1/models            -> known model ids
- *   2. GET /v1/images/generations -> does an OpenAI Images endpoint exist?
+ *   1. GET /v1/models             -> chat/vision model ids (never generators)
+ *   2. GET /v1/images/generations -> does an OpenAI Images route exist?
  *
- * The image endpoint probe is deliberately a body-less GET. A generation needs
- * POST + prompt, so this cannot spend credits; the status code tells us whether
- * the route exists (405/400/401/403 => present, 404/501 => absent). A model id
- * that merely *looks* like an image model is only a candidate until the user
- * runs an explicit image test.
+ * The images probe is a body-less GET: a real generation needs POST + prompt,
+ * so it cannot spend credits. The status code tells us whether the route exists
+ * (405/400/401/403/200 => present, 404/501 => absent).
+ *
+ * The gateway accepts `model: "auto"` (or no model) on the images route and
+ * picks any enabled image provider, which is why a present route is enough to
+ * treat the router as an image *candidate* even when /v1/models lists no image
+ * ids. Only an explicit image test (or a successful generation) proves it.
  */
 
+import { classifyModelId, imageModelIds } from '../../lib/ai/image-models.js';
 import { redactSecrets } from './provider-adapters.js';
 
 export type ImageEndpointState = 'supported' | 'unsupported' | 'unknown';
@@ -24,20 +30,21 @@ export type FreeLlmImageDiscovery = {
     baseUrl: string;
     reachable: boolean;
     models: string[];
-    /** Models whose id hints at image generation (candidates, not proof). */
+    /** Models whose id names an image generator (candidates, not proof). */
     imageModels: string[];
+    /** Vision models that were deliberately not treated as image generators. */
+    visionModels: string[];
     imagesEndpoint: ImageEndpointState;
+    /** The route accepts `model: "auto"`, so no concrete id is required. */
+    autoModelAvailable: boolean;
     probedUrl: string;
     reason?: string;
     checkedAt: string;
 };
 
 /** Model-id heuristic for "probably an image model". Never treated as proof. */
-const IMAGE_MODEL_HINTS =
-    /(image|img|dall[-_ ]?e|flux|stable[-_ ]?diffusion|sdxl|sd[-_]?\d|seedream|imagen|kolors|wanx|playground|recraft|ideogram|midjourney|leonardo|nano[-_]?banana|qwen[-_]?image|gpt[-_]?image|gemini[-_]?\d.*image)/i;
-
 export function looksLikeImageModel(id: string): boolean {
-    return IMAGE_MODEL_HINTS.test(id);
+    return classifyModelId(id) === 'image-generation';
 }
 
 /** Normalize a router base URL to its API root (…/v1). */
@@ -52,19 +59,44 @@ function authHeader(apiKey?: string): Record<string, string> {
     return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 }
 
-async function getWithTimeout(
+async function getJson(
     url: string,
     headers: Record<string, string>,
     timeoutMs: number,
     fetchImpl: typeof fetch,
-): Promise<{ ok: boolean; status: number } | null> {
+): Promise<{ status: number; ok: boolean; json: any } | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(2000, timeoutMs));
+    try {
+        const response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+        const text = await response.text().catch(() => '');
+        let json: any = null;
+        try {
+            json = text ? JSON.parse(text) : null;
+        } catch {
+            json = null;
+        }
+        return { status: response.status, ok: response.ok, json };
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function probeStatus(
+    url: string,
+    headers: Record<string, string>,
+    timeoutMs: number,
+    fetchImpl: typeof fetch,
+): Promise<number | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(2000, timeoutMs));
     try {
         const response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
         // Drain the body so the socket is released; never inspect a generation payload.
         await response.text().catch(() => '');
-        return { ok: response.ok, status: response.status };
+        return response.status;
     } catch {
         return null;
     } finally {
@@ -95,7 +127,7 @@ export async function discoverFreeLlmImageSupport(options: {
     const probedUrl = `${root}/images/generations`;
     const checkedAt = new Date().toISOString();
 
-    const modelsResponse = await getWithTimeout(`${root}/models`, headers, timeoutMs, fetchImpl);
+    const modelsResponse = await getJson(`${root}/models`, headers, timeoutMs, fetchImpl);
     if (!modelsResponse || !modelsResponse.ok) {
         const status = modelsResponse ? `HTTP ${modelsResponse.status}` : 'unreachable';
         return {
@@ -103,29 +135,25 @@ export async function discoverFreeLlmImageSupport(options: {
             reachable: false,
             models: [],
             imageModels: [],
+            visionModels: [],
             imagesEndpoint: 'unknown',
+            autoModelAvailable: false,
             probedUrl,
             reason: redactSecrets(`Could not list models (${status}).`, [options.apiKey]),
             checkedAt,
         };
     }
 
-    // We already validated reachability; fetch again to read the JSON body.
-    let models: string[] = [];
-    try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), Math.max(2000, timeoutMs));
-        const response = await fetchImpl(`${root}/models`, { method: 'GET', headers, signal: controller.signal });
-        clearTimeout(timer);
-        const json = await response.json().catch(() => null);
-        if (Array.isArray(json?.data)) models = json.data.map((item: any) => String(item?.id || '')).filter(Boolean);
-    } catch {
-        models = [];
-    }
+    const rawModels: unknown[] = Array.isArray(modelsResponse.json?.data) ? modelsResponse.json.data : [];
+    const models = rawModels
+        .map((item: any) => String(item?.id ?? '').trim())
+        .filter(Boolean);
+    const imageModels = imageModelIds(models);
+    const visionModels = models.filter((id) => classifyModelId(id) === 'vision');
 
-    const probe = await getWithTimeout(probedUrl, headers, timeoutMs, fetchImpl);
-    const imagesEndpoint = classifyImagesEndpoint(probe ? probe.status : null);
-    const imageModels = models.filter(looksLikeImageModel);
+    const status = await probeStatus(probedUrl, headers, timeoutMs, fetchImpl);
+    const imagesEndpoint = classifyImagesEndpoint(status);
+    const autoModelAvailable = imagesEndpoint === 'supported';
 
     const reason =
         imagesEndpoint === 'unsupported'
@@ -133,7 +161,7 @@ export async function discoverFreeLlmImageSupport(options: {
             : imagesEndpoint === 'unknown'
                 ? 'Could not confirm the /images/generations route; run an explicit image test to verify.'
                 : imageModels.length === 0
-                    ? 'An images route exists but no image model id was detected; choose a model explicitly.'
+                    ? 'The images route exists; it accepts model "auto" and routes to any enabled image provider.'
                     : undefined;
 
     return {
@@ -141,7 +169,9 @@ export async function discoverFreeLlmImageSupport(options: {
         reachable: true,
         models,
         imageModels,
+        visionModels,
         imagesEndpoint,
+        autoModelAvailable,
         probedUrl,
         reason,
         checkedAt,

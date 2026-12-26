@@ -11,7 +11,7 @@ import { generateSceneImage } from './gen-image.js';
 // (generateContent), not the OpenAI images path or /chat/completions. Fetch mocked.
 process.env.NODE_ENV = 'production';
 
-const PNG_BYTES = Buffer.from('gemini-image-bytes');
+const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(120, 1)]);
 const PNG_B64 = PNG_BYTES.toString('base64');
 
 function publicGemini() {
@@ -33,6 +33,11 @@ test('a saved Gemini provider generates via generateContent and writes the decod
     const all = mock.method(aiProviderRepository, 'all', () => [publicGemini()]);
     const get = mock.method(aiProviderRepository, 'get', () => recordGemini());
     const secret = mock.method(aiProviderRepository, 'secret', () => 'gemini-test-key');
+    const find = mock.method(aiProviderRepository, 'find', () => undefined as any);
+    const recordSuccess = mock.method(aiProviderRepository, 'recordSuccess', () => undefined);
+    const recordFailure = mock.method(aiProviderRepository, 'recordFailure', () => undefined);
+    const excludeFor = mock.method(aiProviderRepository, 'excludeFor', () => ({}) as any);
+    const update = mock.method(aiProviderRepository, 'update', () => ({}) as any);
     const urls: string[] = [];
     const fetchMock = mock.method(globalThis, 'fetch', async (input: any) => {
         const url = String(input);
@@ -55,6 +60,11 @@ test('a saved Gemini provider generates via generateContent and writes the decod
         assert.ok(!urls.some((url) => url.includes('/images/generations')), 'must not use the OpenAI images path for Gemini');
     } finally {
         fetchMock.mock.restore();
+        update.mock.restore();
+        excludeFor.mock.restore();
+        recordFailure.mock.restore();
+        recordSuccess.mock.restore();
+        find.mock.restore();
         secret.mock.restore();
         get.mock.restore();
         all.mock.restore();

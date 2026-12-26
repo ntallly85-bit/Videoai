@@ -57,7 +57,7 @@
     "automated-video-generator": "bin/mcp.js"
   },
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "ALLOW_MEDIA_GENERATION=true tsx watch src/server.ts",
     "build": "npm run typecheck",
     "generate": "tsx src/cli.ts",
     "generate:agentic": "tsx src/adapters/cli/agentic-cli.ts",
@@ -149,9 +149,9 @@
     "verify:post": "tsx scripts/test-upload-post.ts",
     "verify:monitor": "tsx scripts/monitor.ts",
     "postinstall": "node scripts/link-media-shims.cjs || true",
-    "dev:termux": "FFMPEG_BIN=$PREFIX/bin/ffmpeg FFPROBE_BIN=$PREFIX/bin/ffprobe tsx watch src/server.ts",
+    "dev:termux": "ALLOW_MEDIA_GENERATION=true FFMPEG_BIN=$PREFIX/bin/ffmpeg FFPROBE_BIN=$PREFIX/bin/ffprobe tsx watch src/server.ts",
     "verify:termux": "tsx scripts/verify-termux.ts",
-    "serve:termux": "FFMPEG_BIN=$PREFIX/bin/ffmpeg FFPROBE_BIN=$PREFIX/bin/ffprobe tsx src/server.ts"
+    "serve:termux": "ALLOW_MEDIA_GENERATION=true FFMPEG_BIN=$PREFIX/bin/ffmpeg FFPROBE_BIN=$PREFIX/bin/ffprobe tsx src/server.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

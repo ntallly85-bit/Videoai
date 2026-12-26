@@ -3,8 +3,9 @@
  *   - VideoAI internal providers (already stored with encrypted keys)
  *   - FreeLLMAPI routers (OpenAI-compatible; image support only via discovery)
  *
- * Nothing here touches the network except `discover()`, which is explicit and
- * uses only free GET probes. The listing is read-only and never returns keys.
+ * Nothing here touches the network except `discover()` / `refreshRouters()`,
+ * which are explicit and use only free GET probes. The listing is read-only and
+ * never returns keys.
  */
 
 import {
@@ -12,6 +13,7 @@ import {
     type AiProviderRepository,
     type AiProviderStatus,
     type PublicProvider,
+    type StoredImageSupport,
 } from '../infrastructure/persistence/ai-provider-repository.js';
 import {
     getPreset,
@@ -19,17 +21,17 @@ import {
     requiresApiKey,
     supportsCapability,
 } from '../lib/ai/provider-catalog.js';
+import { imageModelIds, isImageModelId } from '../lib/ai/image-models.js';
 import { resolveCustomHandler } from '../lib/ai/image-providers/custom-image.js';
 import {
     discoverFreeLlmImageSupport,
-    looksLikeImageModel,
     type FreeLlmImageDiscovery,
 } from './llm/freellmapi-image.js';
 
 export type ImageProviderSource = 'VideoAI' | 'FreeLLMAPI';
 
 /** Distinguishes connected / image-capable / chat-only / incompatible. */
-export type ImageSupport = 'declared' | 'candidate' | 'chat-only' | 'incompatible' | 'unknown';
+export type ImageSupport = 'verified' | 'declared' | 'candidate' | 'chat-only' | 'incompatible' | 'unknown';
 
 export const FREELLM_KINDS = new Set(['freellmapi', 'freellmapi-extended']);
 
@@ -43,6 +45,10 @@ export type UnifiedImageProvider = {
     protocol: string;
     imageSupport: ImageSupport;
     supportsImageGeneration: boolean;
+    /** Image-generator model ids known for this provider (never keys). */
+    imageModels: string[];
+    /** Model the generator will request ("auto" for router-wide routing). */
+    effectiveModel: string;
     connected: boolean;
     status: AiProviderStatus;
     hasApiKey: boolean;
@@ -71,9 +77,61 @@ export function imageAdapterAvailable(provider: Pick<PublicProvider, 'kind' | 'i
     return Boolean(resolveCustomHandler(provider.kind, provider.imageAdapter));
 }
 
+/**
+ * FreeLLMAPI is chat-first: it is image-capable only when a discovery found an
+ * `/images/generations` route (which accepts `model: "auto"`), the router lists
+ * an image-generator model id, the saved model is itself a generator, or an
+ * explicit image test succeeded. Vision and chat ids never qualify.
+ */
+export function freeLlmImageState(provider: PublicProvider): { support: ImageSupport; note?: string } {
+    const stored: StoredImageSupport | undefined = provider.imageSupport;
+    const discovered = imageModelIds([
+        ...(stored?.models ?? []),
+        ...(provider.models ?? []),
+    ]);
+    const explicitImageModel = isImageModelId(provider.model);
+
+    if (stored?.verifiedAt) {
+        return { support: 'verified', note: `Image generation confirmed by a real request at ${stored.verifiedAt}.` };
+    }
+    if (stored?.endpoint === 'unsupported') {
+        return {
+            support: 'incompatible',
+            note: 'The router has no /images/generations route; image generation is not available through it.',
+        };
+    }
+    if (discovered.length > 0) {
+        return { support: 'candidate', note: `Image model(s) listed: ${discovered.slice(0, 4).join(', ')}.` };
+    }
+    if (stored?.endpoint === 'supported') {
+        return {
+            support: 'candidate',
+            note: 'Images route present; it accepts model "auto". Run an image test to confirm.',
+        };
+    }
+    if (explicitImageModel) {
+        return { support: 'candidate', note: `Saved model "${provider.model}" is an image generator.` };
+    }
+    if (stored?.checkedAt) {
+        return { support: 'unknown', note: 'Discovery ran but found no images route or image model yet.' };
+    }
+    return { support: 'unknown', note: 'Run image discovery to check for an images route and image models.' };
+}
+
+/** The model id to send for this provider ("auto" routes inside FreeLLMAPI). */
+export function effectiveImageModel(provider: Pick<PublicProvider, 'kind' | 'model'>): string {
+    if (FREELLM_KINDS.has(provider.kind)) {
+        return isImageModelId(provider.model) ? provider.model : 'auto';
+    }
+    return provider.model;
+}
+
 export function toUnifiedImageProvider(provider: PublicProvider): UnifiedImageProvider {
     const isFreeLlm = FREELLM_KINDS.has(provider.kind);
-    const declared = supportsCapability(provider.kind, 'image-generation');
+    // A record-level adapter (or a data-driven spec) is itself a declaration,
+    // even for a vendor kind that is not in the catalog.
+    const customHandler = Boolean(resolveCustomHandler(provider.kind, provider.imageAdapter));
+    const declared = supportsCapability(provider.kind, 'image-generation') || customHandler;
     const adapter = imageAdapterAvailable(provider);
     // Local ComfyUI generates through COMFYUI_URL in gen-image, independent of a
     // per-record base URL; keep it "declared" and distinct from cloud Comfy.
@@ -85,15 +143,11 @@ export function toUnifiedImageProvider(provider: PublicProvider): UnifiedImagePr
         imageSupport = 'declared';
         note = 'Local ComfyUI via COMFYUI_URL; cloud Comfy services are separate.';
     } else if (isFreeLlm) {
-        // FreeLLMAPI routes are chat-first. Only a discovered image model plus a
-        // present images route makes it a candidate; never "declared" or proven.
-        if (adapter && provider.models.some(looksLikeImageModel)) {
-            imageSupport = 'candidate';
-            note = 'Image model detected; confirm with an explicit image test (spends credits).';
-        } else {
-            imageSupport = 'unknown';
-            note = 'Run image discovery to check for an images route and image models.';
-        }
+        const state = adapter
+            ? freeLlmImageState(provider)
+            : { support: 'incompatible' as ImageSupport, note: `No image adapter for "${provider.kind}".` };
+        imageSupport = state.support;
+        note = state.note;
     } else if (!declared) {
         imageSupport = 'chat-only';
     } else if (!adapter) {
@@ -115,10 +169,12 @@ export function toUnifiedImageProvider(provider: PublicProvider): UnifiedImagePr
         model: provider.model,
         protocol: protocolFor(provider.kind),
         imageSupport,
-        supportsImageGeneration: imageSupport === 'declared' || imageSupport === 'candidate',
+        supportsImageGeneration: ['verified', 'declared', 'candidate'].includes(imageSupport),
+        imageModels: imageModelIds([...(provider.models ?? []), ...(provider.imageSupport?.models ?? [])]),
+        effectiveModel: effectiveImageModel(provider),
         connected: provider.status === 'healthy',
         status: provider.status,
-        hasApiKey: Boolean(provider.hasApiKey),
+        hasApiKey: Boolean(provider.hasApiKey || provider.apiKeyHint || (provider.credentials?.length ?? 0) > 0),
         apiKeyHint: provider.apiKeyHint,
         requiresApiKey: requiresApiKey(provider.kind),
         isLocal: isLocalKind(provider.kind),
@@ -155,14 +211,17 @@ export type ImageRankResult = {
 /**
  * Smart selection order. Honours the user's default + priority, keeps only
  * providers that can actually generate images, drops missing keys and cooling
- * providers, and never falls back to a *different paid* provider without
- * explicit consent (local/free fallbacks are always allowed).
+ * providers, and caps the chain so a broken setup can never loop. Fallback
+ * across the configured providers is on by default (each is tried at most
+ * once); `allowPaidFallback: false` restricts the chain to local providers.
  */
 export function rankImageCandidates(
     rows: UnifiedImageProvider[],
-    options: { allowPaidFallback?: boolean; now?: number } = {},
+    options: { allowPaidFallback?: boolean; now?: number; maxCandidates?: number } = {},
 ): ImageRankResult {
     const now = options.now ?? Date.now();
+    const allowPaid = options.allowPaidFallback !== false;
+    const maxCandidates = Math.max(1, options.maxCandidates ?? 5);
     const skipped: RankedCandidate[] = [];
     const usable: UnifiedImageProvider[] = [];
 
@@ -193,21 +252,25 @@ export function rankImageCandidates(
             a.name.localeCompare(b.name),
     );
 
-    if (usable.length === 0) return { ordered: [], skipped };
-
-    const [first, ...rest] = usable;
-    if (rest.length === 0) return { ordered: [first], skipped };
-
-    const allowPaid = options.allowPaidFallback === true;
-    const ordered = [first];
-    for (const row of rest) {
-        if (!allowPaid && !row.isLocal) {
-            skipped.push({ id: row.id, reason: 'paid-fallback-needs-consent' });
-            continue;
+    const allowed = allowPaid ? usable : usable.filter((row) => row.isLocal);
+    if (!allowPaid) {
+        for (const row of usable) {
+            if (!row.isLocal) skipped.push({ id: row.id, reason: 'paid-fallback-disabled' });
         }
-        ordered.push(row);
     }
-    return { ordered, skipped };
+    return { ordered: allowed.slice(0, maxCandidates), skipped };
+}
+
+function toStoredImageSupport(result: FreeLlmImageDiscovery, previous?: StoredImageSupport): StoredImageSupport {
+    const keepVerified = previous?.verifiedAt && result.imagesEndpoint !== 'unsupported' ? previous.verifiedAt : undefined;
+    return {
+        endpoint: result.imagesEndpoint,
+        models: result.imageModels,
+        autoModel: result.autoModelAvailable,
+        checkedAt: result.checkedAt,
+        ...(keepVerified ? { verifiedAt: keepVerified } : {}),
+        ...(result.reason ? { error: result.reason } : {}),
+    };
 }
 
 export class ImageProvidersService {
@@ -217,7 +280,7 @@ export class ImageProvidersService {
         return unifiedImageProviders(this.repo.all());
     }
 
-    rank(options: { allowPaidFallback?: boolean } = {}): ImageRankResult {
+    rank(options: { allowPaidFallback?: boolean; maxCandidates?: number } = {}): ImageRankResult {
         return rankImageCandidates(this.list(), options);
     }
 
@@ -230,14 +293,67 @@ export class ImageProvidersService {
         const record = this.repo.get(id);
         const key = this.repo.secret(id);
         const result = await discoverFreeLlmImageSupport({ baseUrl: record.baseUrl, apiKey: key });
-        const models = Array.from(new Set([...(record.models || []), ...result.models]));
+        // Keep the chat model list free of image ids: it drives text rotation.
+        const models = Array.from(new Set([
+            ...(record.models || []),
+            ...result.models.filter((model) => !isImageModelId(model)),
+        ]));
         this.repo.update(id, {
             models,
+            imageSupport: toStoredImageSupport(result, record.imageSupport),
             status: result.reachable ? 'healthy' : 'failed',
             lastTestAt: result.checkedAt,
             lastError: result.reachable ? undefined : result.reason,
         });
         return result;
+    }
+
+    /**
+     * Probe routers whose cached discovery is missing or stale. Bounded (each
+     * router once, sequential) and free: GET /models + a body-less GET on the
+     * images route. Failures only mark the router unreachable; they never throw.
+     */
+    async refreshRouters(options: { ttlMs?: number; ids?: string[] } = {}): Promise<void> {
+        const ttlMs = options.ttlMs ?? Math.max(0, Number(process.env.IMAGE_DISCOVERY_TTL_MS || 600_000));
+        const wanted = options.ids ? new Set(options.ids) : null;
+        const now = Date.now();
+        const stale = this.repo.all().filter((provider) => {
+            if (!provider.enabled) return false;
+            if (!FREELLM_KINDS.has(provider.kind)) return false;
+            if (wanted && !wanted.has(provider.id)) return false;
+            if (provider.imageSupport?.verifiedAt) return false;
+            if (!provider.hasApiKey) return false;
+            const checkedAt = provider.imageSupport?.checkedAt;
+            if (!checkedAt) return true;
+            const age = now - Date.parse(checkedAt);
+            return !Number.isFinite(age) || age > ttlMs;
+        });
+        for (const provider of stale) {
+            try {
+                await this.discover(provider.id);
+            } catch {
+                // Discovery is best-effort; ranking still sees the cached state.
+            }
+        }
+    }
+
+    /** Record that a real image request succeeded through this provider. */
+    markImageVerified(id: string, at: string = new Date().toISOString()): void {
+        const record = this.repo.find(id);
+        if (!record) return;
+        const previous = record.imageSupport;
+        this.repo.update(id, {
+            imageSupport: {
+                endpoint: 'supported',
+                models: previous?.models ?? [],
+                autoModel: previous?.autoModel ?? true,
+                checkedAt: previous?.checkedAt ?? at,
+                verifiedAt: at,
+            },
+            status: 'healthy',
+            lastTestAt: at,
+            lastError: undefined,
+        });
     }
 }
 

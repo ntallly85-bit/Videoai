@@ -18,6 +18,13 @@ import { generateSceneImage, isGenEnabled, buildGenPrompt } from '../lib/gen-ima
 import { searchPinterestImages, downloadPinterestImage } from '../lib/pinflow.js';
 import { AgentBrain, type BrainProvider } from '../agentic/ai/brain.js';
 
+/** Real JPEG magic bytes: gen-image rejects non-image bodies by design. */
+const JPEG_BYTES = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]),
+    Buffer.alloc(200, 0x11),
+    Buffer.from([0xff, 0xd9]),
+]);
+
 // All provider/source requests in this file are intercepted by local mocks.
 process.env.NODE_ENV = 'production';
 
@@ -65,7 +72,7 @@ test('Feature A (happy): gen-image writes a file from a b64_json response', asyn
     try {
         const mock = await mockServer(() => ({
             status: 200,
-            json: { data: [{ b64_json: b64('PNGDATA') }] },
+            json: { data: [{ b64_json: JPEG_BYTES.toString('base64') }] },
         }));
         // Point the module at our mock by overriding resolution via env-shaped provider.
         // generateSceneImage uses IMAGE_GEN_BASE_URL when set.
@@ -78,7 +85,7 @@ test('Feature A (happy): gen-image writes a file from a b64_json response', asyn
             orientation: 'landscape',
         });
         assert.ok(out && fs.existsSync(out), 'should write the generated file');
-        assert.equal(fs.readFileSync(out, 'utf-8'), 'PNGDATA');
+        assert.deepEqual(fs.readFileSync(out), JPEG_BYTES);
         mock.close();
     } finally {
         delete process.env.IMAGE_GEN_API_KEY;
@@ -98,7 +105,7 @@ test('Feature A (happy): gen-image downloads from a url response', async () => {
             return new Response(JSON.stringify({ data: [{ url: 'https://i.pinimg.com/736x/x/y.jpg' }] }), { status: 200 });
         }
         // image download
-        return new Response(Buffer.from('IMGCONTENT'), { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+        return new Response(new Uint8Array(JPEG_BYTES), { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
     };
     try {
         process.env.IMAGE_GEN_API_KEY = 'dummy';
@@ -110,7 +117,7 @@ test('Feature A (happy): gen-image downloads from a url response', async () => {
             orientation: 'portrait',
         });
         assert.ok(out && fs.existsSync(out), 'url-based gen should materialize a file');
-        assert.equal(fs.readFileSync(out, 'utf-8'), 'IMGCONTENT');
+        assert.deepEqual(fs.readFileSync(out), JPEG_BYTES);
     } finally {
         delete process.env.IMAGE_GEN_API_KEY;
         delete process.env.IMAGE_GEN_BASE_URL;

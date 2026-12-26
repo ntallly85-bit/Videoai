@@ -30,7 +30,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logInfo } from '../shared/logging/runtime-logging.js';
-import { isSafeDevelopmentMode } from '../shared/runtime/safe-development-mode.js';
+import { isSafeDevelopmentMode, SAFE_DEVELOPMENT_MODE_HINT } from '../shared/runtime/safe-development-mode.js';
 import { aiProviderRepository } from '../infrastructure/persistence/ai-provider-repository.js';
 import { protocolFor, requiresApiKey, supportsCapability } from './ai/provider-catalog.js';
 
@@ -200,7 +200,7 @@ async function resolveAsyncUrl(maybeTask: any, provider: VideoGenProvider, timeo
  */
 export async function generateSceneVideo(opts: GenVideoOptions): Promise<string> {
     if (isSafeDevelopmentMode()) {
-        logInfo('[GEN-VIDEO] Safe Development Mode is active; generation is disabled unless NODE_ENV=production.');
+        logInfo(`[GEN-VIDEO] Safe Development Mode is active; generation is skipped. ${SAFE_DEVELOPMENT_MODE_HINT}`);
         return '';
     }
 

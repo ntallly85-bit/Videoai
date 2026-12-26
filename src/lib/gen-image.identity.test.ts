@@ -36,9 +36,9 @@ test('generateSceneImage routes to /images/edits when the identity has reference
         if (target.includes('8188')) throw new Error('comfyui offline');
         if (target.endsWith('/images/edits')) {
             assert.ok(init?.body instanceof FormData, 'edits call must send multipart form data');
-            return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('IMG').toString('base64') }] }), { status: 200 });
+            return new Response(JSON.stringify({ data: [{ b64_json: Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), Buffer.alloc(120, 1)]).toString('base64') }] }), { status: 200 });
         }
-        return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('IMG').toString('base64') }] }), { status: 200 });
+        return new Response(JSON.stringify({ data: [{ b64_json: Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), Buffer.alloc(120, 1)]).toString('base64') }] }), { status: 200 });
     };
     const previousKey = process.env.IMAGE_GEN_API_KEY;
     const previousBase = process.env.IMAGE_GEN_BASE_URL;

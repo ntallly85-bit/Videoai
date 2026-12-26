@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+    effectiveImageModel,
+    freeLlmImageState,
     rankImageCandidates,
     toUnifiedImageProvider,
     unifiedImageProviders,
@@ -18,11 +20,14 @@ function provider(overrides: Record<string, unknown>): any {
 function row(overrides: Partial<UnifiedImageProvider>): UnifiedImageProvider {
     return {
         id: 'r1', providerId: 'p1', source: 'VideoAI', name: 'R', kind: 'openai', model: 'm', protocol: 'openai',
-        imageSupport: 'declared', supportsImageGeneration: true, connected: true, status: 'healthy',
+        imageSupport: 'declared', supportsImageGeneration: true, imageModels: [], effectiveModel: 'm',
+        connected: true, status: 'healthy',
         hasApiKey: true, requiresApiKey: true, isLocal: false, priority: 999, isDefault: false, enabled: true,
         lastTestResult: 'unknown', ...overrides,
     };
 }
+
+const supported = { endpoint: 'supported' as const, models: [] as string[], autoModel: true, checkedAt: new Date().toISOString() };
 
 test('unified: internal OpenAI provider is declared image-capable', () => {
     const u = toUnifiedImageProvider(provider({ id: 'o', name: 'OpenAI', kind: 'openai' }));
@@ -53,15 +58,59 @@ test('unified: text-only vendor is chat-only and excluded from selection', () =>
     assert.equal(groq.supportsImageGeneration, false);
 });
 
-test('unified: FreeLLMAPI is a candidate only when an image model is present, else unknown', () => {
-    const withImage = toUnifiedImageProvider(provider({ kind: 'freellmapi', name: 'FreeLLMAPI', models: ['gpt-4o', 'flux-schnell'] }));
-    assert.equal(withImage.source, 'FreeLLMAPI');
-    assert.equal(withImage.imageSupport, 'candidate');
-    assert.equal(withImage.supportsImageGeneration, true);
+test('FreeLLMAPI: an images route makes it a candidate that requests model "auto"', () => {
+    const router = toUnifiedImageProvider(provider({ kind: 'freellmapi', name: 'FreeLLMAPI', model: 'auto', imageSupport: supported }));
+    assert.equal(router.source, 'FreeLLMAPI');
+    assert.equal(router.imageSupport, 'candidate');
+    assert.equal(router.supportsImageGeneration, true);
+    assert.equal(router.effectiveModel, 'auto');
+});
 
-    const chatOnlyModels = toUnifiedImageProvider(provider({ kind: 'freellmapi', name: 'FreeLLMAPI', models: ['gpt-4o'] }));
-    assert.equal(chatOnlyModels.imageSupport, 'unknown');
-    assert.equal(chatOnlyModels.supportsImageGeneration, false);
+test('FreeLLMAPI: a real image test marks it verified', () => {
+    const router = toUnifiedImageProvider(provider({
+        kind: 'freellmapi', name: 'FreeLLMAPI', model: 'auto',
+        imageSupport: { ...supported, verifiedAt: new Date().toISOString() },
+    }));
+    assert.equal(router.imageSupport, 'verified');
+    assert.equal(router.supportsImageGeneration, true);
+});
+
+test('FreeLLMAPI: discovered image models are surfaced; vision/chat ids are not', () => {
+    const router = toUnifiedImageProvider(provider({
+        kind: 'freellmapi', name: 'FreeLLMAPI', model: 'auto',
+        models: ['gpt-4o', 'qwen2.5-vl-72b-instruct', 'flux-schnell'],
+        imageSupport: { endpoint: 'unknown', models: ['dall-e-3'], autoModel: false, checkedAt: new Date().toISOString() },
+    }));
+    assert.deepEqual(router.imageModels, ['flux-schnell', 'dall-e-3']);
+    assert.equal(router.imageSupport, 'candidate');
+});
+
+test('FreeLLMAPI: a router without an images route is incompatible, a bare one is unknown', () => {
+    const unsupported = toUnifiedImageProvider(provider({
+        kind: 'freellmapi', name: 'No Images', model: 'auto',
+        imageSupport: { endpoint: 'unsupported', models: [], autoModel: false, checkedAt: new Date().toISOString() },
+    }));
+    assert.equal(unsupported.imageSupport, 'incompatible');
+    assert.equal(unsupported.supportsImageGeneration, false);
+
+    const unknown = toUnifiedImageProvider(provider({ kind: 'freellmapi', name: 'Undiscovered', model: 'auto' }));
+    assert.equal(unknown.imageSupport, 'unknown');
+    assert.equal(unknown.supportsImageGeneration, false);
+});
+
+test('FreeLLMAPI: a vision-only model list never counts as image support', () => {
+    const state = freeLlmImageState(provider({
+        kind: 'freellmapi', model: 'auto',
+        models: ['qwen2.5-vl-72b-instruct', 'gpt-4o'],
+        imageSupport: { endpoint: 'unknown', models: [], autoModel: false, checkedAt: new Date().toISOString() },
+    }));
+    assert.equal(state.support, 'unknown');
+});
+
+test('effective model keeps a concrete image model but falls back to auto for routers', () => {
+    assert.equal(effectiveImageModel({ kind: 'freellmapi', model: 'flux-schnell' }), 'flux-schnell');
+    assert.equal(effectiveImageModel({ kind: 'freellmapi', model: 'gpt-4o' }), 'auto');
+    assert.equal(effectiveImageModel({ kind: 'openai', model: 'gpt-image-1' }), 'gpt-image-1');
 });
 
 test('unified listing is ordered by default then priority, never exposing keys', () => {
@@ -94,27 +143,30 @@ test('rank: skips chat-only/incompatible/missing-key/cooling providers', () => {
 });
 
 test('rank: user default goes first, then priority order', () => {
-    const result = rankImageCandidates(
-        [
-            row({ id: 'p-high', name: 'High', priority: 1 }),
-            row({ id: 'p-default', name: 'Default', priority: 50, isDefault: true }),
-            row({ id: 'p-mid', name: 'Mid', priority: 10 }),
-        ],
-        { allowPaidFallback: true },
-    );
+    const result = rankImageCandidates([
+        row({ id: 'p-high', name: 'High', priority: 1 }),
+        row({ id: 'p-default', name: 'Default', priority: 50, isDefault: true }),
+        row({ id: 'p-mid', name: 'Mid', priority: 10 }),
+    ]);
     assert.deepEqual(result.ordered.map((item) => item.id), ['p-default', 'p-high', 'p-mid']);
 });
 
-test('rank: a different paid fallback needs explicit consent, local fallback does not', () => {
+test('rank: fallback across configured providers is on by default and can be restricted to local', () => {
     const rows = [
         row({ id: 'first', name: 'First', isDefault: true }),
         row({ id: 'paid2', name: 'Paid2', priority: 2 }),
         row({ id: 'local', name: 'Local', priority: 3, isLocal: true }),
     ];
-    const withoutConsent = rankImageCandidates(rows);
-    assert.deepEqual(withoutConsent.ordered.map((item) => item.id), ['first', 'local']);
-    assert.equal(withoutConsent.skipped.find((item) => item.id === 'paid2')?.reason, 'paid-fallback-needs-consent');
+    const byDefault = rankImageCandidates(rows);
+    assert.deepEqual(byDefault.ordered.map((item) => item.id), ['first', 'paid2', 'local']);
 
-    const withConsent = rankImageCandidates(rows, { allowPaidFallback: true });
-    assert.deepEqual(withConsent.ordered.map((item) => item.id), ['first', 'paid2', 'local']);
+    const localOnly = rankImageCandidates(rows, { allowPaidFallback: false });
+    assert.deepEqual(localOnly.ordered.map((item) => item.id), ['local']);
+    assert.equal(localOnly.skipped.find((item) => item.id === 'paid2')?.reason, 'paid-fallback-disabled');
+});
+
+test('rank: the chain is capped so a broken setup cannot loop', () => {
+    const rows = Array.from({ length: 8 }, (_, index) => row({ id: `p${index}`, name: `P${index}`, priority: index + 1 }));
+    const result = rankImageCandidates(rows, { maxCandidates: 3 });
+    assert.deepEqual(result.ordered.map((item) => item.id), ['p0', 'p1', 'p2']);
 });

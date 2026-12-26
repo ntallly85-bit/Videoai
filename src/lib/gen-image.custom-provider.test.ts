@@ -43,6 +43,20 @@ if (canMock) {
                 secret() {
                     return 'key-1';
                 },
+                all() {
+                    return [...records.values()];
+                },
+                find(id: string) {
+                    return records.get(id);
+                },
+                recordSuccess() {},
+                recordFailure() {},
+                excludeFor() {
+                    return {};
+                },
+                update() {
+                    return {};
+                },
             },
         },
     });
@@ -92,12 +106,13 @@ const options = (dir: string, providerId: string, extra: Record<string, unknown>
 test('a built-in adapter writes the returned image bytes to disk', { skip: !canMock }, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-gen-custom-'));
     const providerId = addRecord({ id: 'p_stability', kind: 'stability', baseUrl: 'https://api.stability.ai', model: 'sd3.5-large' });
-    const mock_ = mockFetch(() => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'image/png' } }));
+    const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 4, g: 3, b: 2 } } }).png().toBuffer();
+    const mock_ = mockFetch(() => new Response(new Uint8Array(png), { status: 200, headers: { 'content-type': 'image/png' } }));
     try {
         const { generateSceneImage } = await loadGen();
         const out = await generateSceneImage(options(dir, providerId));
         assert.equal(out, path.join(dir, 'out', 'scene_1.png'));
-        assert.deepEqual([...fs.readFileSync(out)], [1, 2, 3, 4]);
+        assert.deepEqual([...fs.readFileSync(out)], [...png]);
         assert.equal(mock_.calls[0].url, 'https://api.stability.ai/v2beta/stable-image/generate/sd3');
     } finally {
         mock_.restore();
@@ -146,11 +161,12 @@ test('an env-registered adapter works for a kind missing from the catalog', { sk
     });
     resetGenericAdapterCache();
     const providerId = addRecord({ id: 'p_env', kind: 'env-vendor', baseUrl: 'https://env.test' });
-    const mock_ = mockFetch(() => new Response(JSON.stringify({ b64: Buffer.from('ENVIMG').toString('base64') }), { status: 200 }));
+    const envPng = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 9, g: 8, b: 7 } } }).png().toBuffer();
+    const mock_ = mockFetch(() => new Response(JSON.stringify({ b64: envPng.toString('base64') }), { status: 200 }));
     try {
         const { generateSceneImage } = await loadGen();
         const out = await generateSceneImage(options(dir, providerId));
-        assert.equal(fs.readFileSync(out, 'utf8'), 'ENVIMG');
+        assert.deepEqual([...fs.readFileSync(out)], [...envPng]);
         assert.equal(mock_.calls[0].url, 'https://env.test/env/generate');
     } finally {
         mock_.restore();
@@ -177,7 +193,8 @@ test('identity references are merged into one collage before reaching the vendor
         updatedAt: '2026-01-01T00:00:00.000Z',
     };
     const providerId = addRecord({ id: 'p_stability_refs', kind: 'stability', baseUrl: 'https://api.stability.ai', model: 'sd3.5-large' });
-    const mock_ = mockFetch(() => new Response(new Uint8Array([7, 7]), { status: 200, headers: { 'content-type': 'image/png' } }));
+    const vendorPng = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 7, g: 7, b: 7 } } }).png().toBuffer();
+    const mock_ = mockFetch(() => new Response(new Uint8Array(vendorPng), { status: 200, headers: { 'content-type': 'image/png' } }));
     try {
         const { generateSceneImage } = await loadGen();
         const out = await generateSceneImage(options(dir, providerId, { identity }));

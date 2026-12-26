@@ -32,6 +32,22 @@ export type ProviderCredentialRecord = {
 
 export type PublicCredential = Omit<ProviderCredentialRecord, 'encryptedValue'>;
 
+/**
+ * Cached result of a free image-capability discovery on a router (FreeLLMAPI
+ * and forks). Stored so ranking does not re-probe on every scene; a successful
+ * image test stamps `verifiedAt`, which is the only proof of generation.
+ */
+export type StoredImageSupport = {
+    endpoint: 'supported' | 'unsupported' | 'unknown';
+    /** Image-generator model ids the router listed (never vision/chat ids). */
+    models: string[];
+    /** The images route accepts `model: "auto"`. */
+    autoModel: boolean;
+    checkedAt: string;
+    verifiedAt?: string;
+    error?: string;
+};
+
 export type AiProviderRecord = {
     id: string;
     name: string;
@@ -45,6 +61,8 @@ export type AiProviderRecord = {
     status: AiProviderStatus;
     /** Optional data-driven image adapter (see image-providers/generic-http.ts). */
     imageAdapter?: GenericImageAdapterSpec;
+    /** Cached, free image-capability discovery for OpenAI-compatible routers. */
+    imageSupport?: StoredImageSupport;
     /** Rotation order: lower numbers are tried first. */
     priority?: number;
     autoModel?: boolean;

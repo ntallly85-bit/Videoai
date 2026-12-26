@@ -19,6 +19,7 @@ import {
     type ProviderProtocol,
 } from '../lib/ai/provider-catalog.js';
 import { generateSceneImage } from '../lib/gen-image.js';
+import { imageProvidersService, FREELLM_KINDS } from './image-providers.service.js';
 import { llmRoutingRepository } from '../infrastructure/persistence/llm-routing-repository.js';
 import { redactSecrets } from './llm/provider-adapters.js';
 
@@ -279,8 +280,22 @@ export class AiProviderService {
     }
     clearUsage() { llmRoutingRepository.clearUsage(); }
 
+    /**
+     * Static preset capabilities plus the dynamic image verdict for routers:
+     * FreeLLMAPI is only image-capable once discovery found an images route or
+     * an image model, so it must not be advertised as an image provider before.
+     */
     capabilities(id: string): ProviderCapability[] {
-        return getPreset(this.repo.get(id).kind)?.capabilities ?? ['text'];
+        const record = this.repo.get(id);
+        const base = getPreset(record.kind)?.capabilities ?? ['text'];
+        if (base.includes('image-generation')) return base;
+        try {
+            const row = imageProvidersService.list().find((item) => item.id === id);
+            if (row?.supportsImageGeneration) return [...base, 'image-generation'];
+        } catch {
+            // Listing is read-only; on failure keep the static capabilities.
+        }
+        return base;
     }
 
     listCredentials(id: string): PublicCredential[] { return this.repo.listCredentials(id); }
@@ -524,7 +539,9 @@ export class AiProviderService {
             });
             if (!out || !fs.existsSync(out)) throw new Error('Provider returned no image.');
             const bytes = fs.statSync(out).size;
-            this.repo.update(id, { status: 'healthy', lastTestAt: new Date().toISOString(), lastError: undefined });
+            const at = new Date().toISOString();
+            this.repo.update(id, { status: 'healthy', lastTestAt: at, lastError: undefined });
+            if (FREELLM_KINDS.has(this.repo.get(id).kind)) imageProvidersService.markImageVerified(id, at);
             return { ok: true, bytes };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

@@ -126,13 +126,14 @@ test('testImage renders one throwaway image and reports the size', async () => {
         } as any);
         aiProviderRepository.secret = () => 'k';
         aiProviderRepository.update = ((_id: string, patch: any) => { patches.push(patch); return {} as any; }) as any;
+        const probePng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(120, 3)]);
         (globalThis as any).fetch = async (url: any) => {
             if (String(url).includes('8188')) throw new Error('comfyui offline');
-            return new Response(JSON.stringify({ b64: Buffer.from('IMG').toString('base64') }), { status: 200 });
+            return new Response(JSON.stringify({ b64: probePng.toString('base64') }), { status: 200 });
         };
         const result = await service.testImage('p_probe');
-        assert.equal(result.ok, true);
-        assert.equal(result.bytes, 3);
+        assert.equal(result.ok, true, result.error);
+        assert.equal(result.bytes, probePng.length);
         assert.equal(patches.at(-1)?.status, 'healthy');
     } finally {
         (globalThis as any).fetch = realFetch;

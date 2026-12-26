@@ -23,12 +23,17 @@ test('AI image generation selects a saved default image provider key using mocke
         credentials: [], models: [], status: 'healthy', createdAt: '', updatedAt: '',
     } as any));
     const secret = mock.method(aiProviderRepository, 'secret', () => 'test-only-key');
+    const find = mock.method(aiProviderRepository, 'find', () => undefined as any);
+    const recordSuccess = mock.method(aiProviderRepository, 'recordSuccess', () => undefined);
+    const recordFailure = mock.method(aiProviderRepository, 'recordFailure', () => undefined);
+    const excludeFor = mock.method(aiProviderRepository, 'excludeFor', () => ({}) as any);
+    const update = mock.method(aiProviderRepository, 'update', () => ({}) as any);
     const requests: Array<{ url: string; authorization?: string }> = [];
     const fetchMock = mock.method(globalThis, 'fetch', async (input: any, init?: RequestInit) => {
         const url = String(input);
         requests.push({ url, authorization: new Headers(init?.headers).get('Authorization') || undefined });
         if (url.includes('/images/generations')) {
-            return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('mock-image').toString('base64') }] }), {
+            return new Response(JSON.stringify({ data: [{ b64_json: Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), Buffer.alloc(120, 1)]).toString('base64') }] }), {
                 status: 200, headers: { 'Content-Type': 'application/json' },
             });
         }
@@ -45,6 +50,11 @@ test('AI image generation selects a saved default image provider key using mocke
         assert.equal(request?.authorization, 'Bearer test-only-key');
     } finally {
         fetchMock.mock.restore();
+        update.mock.restore();
+        excludeFor.mock.restore();
+        recordFailure.mock.restore();
+        recordSuccess.mock.restore();
+        find.mock.restore();
         secret.mock.restore();
         get.mock.restore();
         all.mock.restore();

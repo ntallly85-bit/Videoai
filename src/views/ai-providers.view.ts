@@ -6,6 +6,7 @@ import { imageProvidersService, type ImageSupport } from '../services/image-prov
 import type { Request } from 'express';
 
 const IMAGE_SUPPORT_LABEL: Record<ImageSupport, string> = {
+    verified: 'مؤكّد (نجح توليد حقيقي)',
     declared: 'مُعلن (محوّل متاح)',
     candidate: 'مرشّح (يتطلب اختباراً)',
     'chat-only': 'محادثة فقط',
@@ -16,47 +17,56 @@ const IMAGE_SUPPORT_LABEL: Record<ImageSupport, string> = {
 /** Read-only unified image-provider table across FreeLLMAPI + VideoAI (no keys). */
 function imageProvidersSection(): string {
     let rows: ReturnType<typeof imageProvidersService.list> = [];
+    let order: string[] = [];
     try {
         rows = imageProvidersService.list();
+        order = imageProvidersService
+            .rank({ allowPaidFallback: true, maxCandidates: 50 })
+            .ordered.map((row) => row.id);
     } catch {
         rows = [];
+        order = [];
     }
     const freeLlm = rows.filter((row) => row.source === 'FreeLLMAPI');
     const tableRows = rows.length
         ? rows
               .map((row) => {
                   const testLabel = row.lastTestResult === 'ok' ? 'ناجح' : row.lastTestResult === 'failed' ? 'فاشل' : '—';
+                  const rank = order.indexOf(row.id);
+                  const models = row.imageModels.length ? row.imageModels.slice(0, 3).join(', ') : '—';
                   return `<tr>
                     <td>${escapeHtml(row.source)}</td>
                     <td>${escapeHtml(row.name)}</td>
-                    <td>${escapeHtml(row.model || '—')}</td>
+                    <td>${escapeHtml(row.effectiveModel || row.model || '—')}</td>
+                    <td>${escapeHtml(models)}</td>
                     <td>${escapeHtml(row.protocol)}</td>
                     <td class="${row.connected ? 'ok' : 'muted'}">${row.connected ? 'متصل' : 'غير متصل'}</td>
                     <td>${escapeHtml(IMAGE_SUPPORT_LABEL[row.imageSupport])}</td>
                     <td>${row.hasApiKey ? 'محفوظ' : 'غير محفوظ'}</td>
-                    <td>${row.priority}</td>
                     <td>${row.isDefault ? 'نعم' : 'لا'}</td>
+                    <td>${rank >= 0 ? rank + 1 : '—'}</td>
                     <td>${escapeHtml(testLabel)}</td>
-                    <td>${escapeHtml(row.lastUsedAt ? row.lastUsedAt.slice(0, 16).replace('T', ' ') : '—')}</td>
+                    <td><button type="button" data-image-test="${escapeHtml(row.providerId)}">اختبار صورة</button></td>
                 </tr>`;
               })
               .join('')
-        : '<tr><td colspan="11" class="muted">لا توجد مزوّدات مسجّلة بعد.</td></tr>';
+        : '<tr><td colspan="12" class="muted">لا توجد مزوّدات مسجّلة بعد.</td></tr>';
     const options = freeLlm.length
         ? freeLlm.map((row) => `<option value="${escapeHtml(row.providerId)}">${escapeHtml(row.name)}</option>`).join('')
         : '<option value="">لا يوجد مزوّد FreeLLMAPI</option>';
     return `<div class="card-block" id="image-providers" style="margin-top:18px">
         <h3 style="margin:0 0 6px">مزوّدات الصور الموحّدة</h3>
-        <p class="muted" style="margin:0 0 12px">مزودات FreeLLMAPI ومزوّدات VideoAI في قائمة واحدة. القائمة لا تعرض المفاتيح، و«دعم الصور» يعني وجود محوّل فعلي وليس مجرد نجاح اتصال. FreeLLMAPI يظهر «غير معروف» حتى تشغّل الاكتشاف ثم اختبار صورة صريح.</p>
+        <p class="muted" style="margin:0 0 12px">مزوّدات FreeLLMAPI ومزوّدات VideoAI في قائمة واحدة، والمفاتيح محفوظة ومشفّرة ولا تُعرض هنا. «ترتيب fallback» هو الترتيب الفعلي الذي يولّد به المحرّك المشاهد. FreeLLMAPI يصبح «مرشّحاً» بعد اكتشاف واجهة <code>/v1/images/generations</code>، و«مؤكّداً» بعد نجاح توليد صورة حقيقية.</p>
         <div style="overflow:auto">
             <table class="stats-table">
                 <thead><tr>
-                    <th>المصدر</th><th>المزوّد</th><th>النموذج</th><th>البروتوكول</th><th>الاتصال</th>
-                    <th>دعم الصور</th><th>المفتاح</th><th>الأولوية</th><th>افتراضي</th><th>آخر اختبار</th><th>آخر استخدام</th>
+                    <th>مصدر المفتاح</th><th>المزوّد</th><th>نموذج الطلب</th><th>نماذج الصور</th><th>البروتوكول</th>
+                    <th>الاتصال</th><th>دعم الصور</th><th>المفتاح</th><th>افتراضي</th><th>ترتيب fallback</th><th>آخر اختبار</th><th>اختبار</th>
                 </tr></thead>
                 <tbody>${tableRows}</tbody>
             </table>
         </div>
+        <pre id="img-test-result" class="muted" style="white-space:pre-wrap;margin:10px 0 0"></pre>
         <div style="margin-top:16px;border-top:1px dashed var(--line-strong);padding-top:14px">
             <h4 style="margin:0 0 6px">اكتشاف دعم الصور في FreeLLMAPI (مجاني)</h4>
             <p class="muted" style="margin:0 0 8px">طلبات GET فقط (نماذج + فحص واجهة الصور). لا يولّد صورة ولا يستهلك رصيداً.</p>
@@ -511,6 +521,25 @@ ${providerManagerScript()}
     loadEleven();
     loadIdentities();
 
+    // One explicit image test per provider (spends one provider call, user-initiated).
+    var imgTestOut = document.getElementById('img-test-result');
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest('button[data-image-test]');
+        if (!button) return;
+        var id = button.getAttribute('data-image-test');
+        if (!id) return;
+        if (!confirm('توليد صورة اختبار واحدة عبر هذا المزوّد؟ قد يستهلك طلباً واحداً من رصيدك.')) return;
+        if (imgTestOut) imgTestOut.textContent = 'جارٍ توليد صورة اختبار...';
+        api('/api/ai/providers/' + encodeURIComponent(id) + '/test-image', { method: 'POST' })
+            .then(function (data) {
+                var text = data && data.ok
+                    ? 'نجح توليد صورة اختبار (' + (data.bytes || 0) + ' بايت).'
+                    : 'فشل: ' + ((data && data.error) || 'سبب غير معروف');
+                if (imgTestOut) imgTestOut.textContent = text;
+            })
+            .catch(function (error) { if (imgTestOut) imgTestOut.textContent = 'فشل الاختبار: ' + error.message; });
+    });
+
     // Unified image providers: free image-capability discovery (GET-only) for FreeLLMAPI.
     var imgDiscBtn = document.getElementById('img-discover-btn');
     var imgDiscSelect = document.getElementById('img-discover-provider');
@@ -525,6 +554,8 @@ ${providerManagerScript()}
                     var lines = [
                         'قابل للوصول: ' + (data.reachable ? 'نعم' : 'لا'),
                         'واجهة الصور: ' + data.imagesEndpoint,
+                        'نموذج auto متاح: ' + (data.autoModelAvailable ? 'نعم' : 'لا'),
+                        'نماذج رؤية (ليست توليداً): ' + (data.visionModels && data.visionModels.length ? data.visionModels.slice(0, 5).join(', ') : 'لا يوجد'),
                         'نماذج صور مرشحة: ' + (data.imageModels && data.imageModels.length ? data.imageModels.join(', ') : 'لا يوجد'),
                         data.reason ? 'ملاحظة: ' + data.reason : ''
                     ];
