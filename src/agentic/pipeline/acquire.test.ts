@@ -94,6 +94,49 @@ test('acquireAssets downloads candidates per scene with bounded concurrency', as
     fs.rmSync(ws.root, { recursive: true, force: true });
 });
 
+test('production acquisition generates each scene and never calls visual search', async () => {
+    const plan = fakePlan([{}, {}]);
+    let generated = 0;
+    let searched = 0;
+    const deps = {
+        requireGeneratedVisuals: true,
+        generateImage: async (args: any) => {
+            generated++;
+            const output = path.join(args.outDir, args.filename);
+            fs.mkdirSync(args.outDir, { recursive: true });
+            fs.writeFileSync(output, `fixture-${generated}`);
+            return output;
+        },
+        fetchVisual: async () => { searched++; return []; },
+        download: async () => { throw new Error('download must not run'); },
+        fetchMusic: async () => [],
+    } as any;
+
+    const { workspace, candidates } = await acquireAssets(plan, deps, 1);
+    const visuals = candidates.filter((candidate) => candidate.kind !== 'music');
+    assert.equal(generated, 2, 'one generator invocation per scene');
+    assert.equal(searched, 0, 'production must not invoke visual search');
+    assert.equal(visuals.length, 2);
+    assert.ok(visuals.every((candidate) => candidate.source === 'ai-generated'));
+    assert.ok(visuals.every((candidate) => fs.existsSync(candidate.localPath)));
+    fs.rmSync(workspace.root, { recursive: true, force: true });
+});
+
+test('production acquisition fails closed when generation fails without search or placeholder', async () => {
+    const plan = fakePlan([{}]);
+    let searched = 0;
+    const deps = {
+        requireGeneratedVisuals: true,
+        generateImage: async () => '',
+        fetchVisual: async () => { searched++; return []; },
+        download: async () => { throw new Error('download must not run'); },
+        fetchMusic: async () => [],
+    } as any;
+
+    await assert.rejects(acquireAssets(plan, deps, 1), /generation failed for scene 1/i);
+    assert.equal(searched, 0, 'failed generation must not trigger external search');
+});
+
 test('acquireAssets reuses local assets bound to a scene (no network)', async () => {
     const ws = fakeWs();
     // Create a fake local asset in input/visuals/ is complex; instead verify the

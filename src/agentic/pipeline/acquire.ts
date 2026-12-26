@@ -154,6 +154,13 @@ export interface AcquireDeps {
      * False/absent → stock pipeline byte-for-byte unchanged.
      */
     localPool?: boolean;
+    /** Production jobs require a generated visual for each scene and must not
+     *  substitute stock search, downloads, or FFmpeg placeholder cards. Tests
+     *  may override this flag while injecting local generator fixtures. */
+    requireGeneratedVisuals?: boolean;
+    /** Injectable generation boundaries; production defaults to configured engines. */
+    generateImage?: typeof generateSceneImage;
+    generateVideo?: typeof generateSceneVideo;
 }
 
 /**
@@ -293,6 +300,7 @@ function scanPool(): void {
 export async function acquireAssets(plan: Plan, deps: AcquireDeps, candidatesPerAsset = 2): Promise<AcquireResult> {
     const ws = createAgenticWorkspace(plan.jobId);
     const identity = resolveVisualIdentity(deps.cfg?.visualIdentityId);
+    const requireGeneratedVisuals = deps.requireGeneratedVisuals ?? process.env.NODE_ENV === 'production';
     const candidates: AssetCandidate[] = [];
     const sceneFetches: Array<
         () => Promise<{ i: number; kind: 'image' | 'video' | 'gen' | 'video-gen' | 'gen-local' | 'video-gen-local'; dir: string; scene: ScenePlan; fetched: FetchedVisual[] }>
@@ -303,21 +311,48 @@ export async function acquireAssets(plan: Plan, deps: AcquireDeps, candidatesPer
         const kind = scene.visualPreference;
         const dir = kind === 'image' ? sceneImageDir(ws, i) : sceneVideoDir(ws, i);
 
-        // Feature A — AI-generated visual preference ('gen'): when a generation
-        // key is configured, produce the still via an OpenAI-compatible image
-        // endpoint; otherwise treat 'gen' exactly like 'image' (stock fallback).
-        // Generation failures return '' so the stock ladder below runs normally.
-        if (kind === 'gen' && isGenEnabled()) {
+        // Production scenes are generated individually. A configured video
+        // engine is preferred for video requests; if unavailable/failing, use
+        // the configured image engine. Never search/download/placeholder here.
+        const videoPreferred = kind === 'video-gen' || (requireGeneratedVisuals && kind === 'video');
+        const attemptVideo = videoPreferred && (deps.generateVideo ? true : isVideoGenEnabled());
+        const attemptImage = requireGeneratedVisuals || kind === 'gen';
+        if (attemptVideo) {
             fs.mkdirSync(dir, { recursive: true });
-            const genPath = await generateSceneImage({
-                prompt: buildGenPrompt(scene.searchKeywords, scene.voiceoverText || '', plan.orientation, identity),
+            const genPath = await (deps.generateVideo ?? generateSceneVideo)({
+                prompt: buildVideoGenPrompt(scene.searchKeywords, scene.voiceoverText || '', plan.orientation, scene.durationSec),
                 outDir: dir,
+                filename: 'candidate_1.mp4',
+                orientation: plan.orientation,
+                durationSec: scene.durationSec,
+            }).catch(() => '');
+            if (genPath && fs.existsSync(genPath) && fs.statSync(genPath).size > 0) {
+                candidates.push({
+                    kind: 'video',
+                    sceneIndex: i,
+                    candidateIndex: 1,
+                    localPath: genPath,
+                    url: `gen://${path.basename(genPath)}`,
+                    source: 'ai-generated',
+                    license: 'AI-generated — owner holds rights under provider ToS',
+                    licenseUrl: '',
+                    keywords: scene.searchKeywords,
+                });
+                continue; // done; skip stock fetch
+            }
+        }
+        if (attemptImage || (requireGeneratedVisuals && videoPreferred)) {
+            const imageDir = requireGeneratedVisuals && kind !== 'image' ? sceneImageDir(ws, i) : dir;
+            fs.mkdirSync(imageDir, { recursive: true });
+            const genPath = await (deps.generateImage ?? generateSceneImage)({
+                prompt: buildGenPrompt(scene.searchKeywords, scene.voiceoverText || '', plan.orientation, identity),
+                outDir: imageDir,
                 filename: 'candidate_1.jpg',
                 orientation: plan.orientation,
                 providerId: deps.cfg?.imageProviderId,
                 identity,
-            });
-            if (genPath) {
+            }).catch(() => '');
+            if (genPath && fs.existsSync(genPath) && fs.statSync(genPath).size > 0) {
                 candidates.push({
                     kind: 'image',
                     sceneIndex: i,
@@ -331,38 +366,11 @@ export async function acquireAssets(plan: Plan, deps: AcquireDeps, candidatesPer
                 });
                 continue; // done; skip stock fetch
             }
-            // Fall through to stock fetch with kind coerced to 'image'.
         }
-        // Feature 1 — AI-generated MOTION (text-to-video) 'video-gen': when a
-        // T2V key is configured, produce a short clip via an OpenAI-compatible
-        // /videos/generations (or Kling/Seedream/Runway/Luma) endpoint; otherwise
-        // treat exactly like 'video' (stock fallback). Failures return '' so the
-        // stock ladder below runs normally.
-        if (kind === 'video-gen' && isVideoGenEnabled()) {
-            fs.mkdirSync(dir, { recursive: true });
-            const genPath = await generateSceneVideo({
-                prompt: buildVideoGenPrompt(scene.searchKeywords, scene.voiceoverText || '', plan.orientation, scene.durationSec),
-                outDir: dir,
-                filename: 'candidate_1.mp4',
-                orientation: plan.orientation,
-                durationSec: scene.durationSec,
-            });
-            if (genPath) {
-                candidates.push({
-                    kind: 'video',
-                    sceneIndex: i,
-                    candidateIndex: 1,
-                    localPath: genPath,
-                    url: `gen://${path.basename(genPath)}`,
-                    source: 'ai-generated-video',
-                    license: 'AI-generated — owner holds rights under provider ToS',
-                    licenseUrl: '',
-                    keywords: scene.searchKeywords,
-                });
-                continue; // done; skip stock fetch
-            }
-            // Fall through to stock fetch with kind coerced to 'video'.
+        if (requireGeneratedVisuals) {
+            throw new Error(`Visual generation failed for scene ${i + 1}; production acquisition does not use search, downloads, or placeholders.`);
         }
+        // In non-production tool flows, preserve the legacy stock-search path.
         const effectiveKind: 'image' | 'video' = kind === 'gen' ? 'image' : kind === 'video-gen' ? 'video' : kind === 'gen-local' ? 'image' : kind === 'video-gen-local' ? 'video' : kind;
 
         // P1b — local material pool (off by default): when enabled and the
