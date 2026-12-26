@@ -1,14 +1,13 @@
 import { parseScript, validateScript } from './lib/script-parser';
-import { fetchVisualsForScene, downloadMedia, getVideoMetadata, invalidateCachedVisual } from './lib/visual-fetcher';
+import { getVideoMetadata, type MediaAsset } from './lib/visual-fetcher';
 import { generateVoiceovers, DEFAULT_VOICE_CONFIG, LANGUAGE_DEFAULTS } from './lib/voice-generator';
 import { AudioCaptionSegment } from './lib/voice-types';
 import { getAudioDuration, splitAudioFile, generateSilence, applyAutoDucking } from './lib/audio-processor';
-import { verifyMedia, verificationPasses, MEDIA_VERIFICATION_ENABLED } from './lib/media-verifier';
 import { resolveFreeBackgroundMusic } from './lib/free-music';
 import * as fs from 'fs';
 import * as path from 'path';
 import { logError, logInfo } from './shared/logging/runtime-logging';
-import { resolveProjectPath } from './shared/runtime/paths';
+import { resolveProjectPath, resolveWorkspacePath } from './shared/runtime/paths';
 import { INPUT_ASSET_ROOT, inputAssetPath } from './lib/path-safety';
 
 import { createPipelineWorkspace, ensurePipelineWorkspace, toPublicRelativePath } from './pipeline-workspace';
@@ -16,6 +15,9 @@ import { JobCancellationError } from './lib/job-cancellation';
 import { runAbortableStage, withDeadline } from './lib/with-deadline';
 import { studioSettingsRepository } from './infrastructure/persistence/studio-settings-repository';
 import { writeSceneDataFile } from './lib/scene-data-storage';
+import { buildGenPrompt, generateSceneImage } from './lib/gen-image';
+import { buildVideoGenPrompt, generateSceneVideo, isVideoGenEnabled } from './lib/gen-video';
+import { isSafeDevelopmentMode } from './shared/runtime/safe-development-mode';
 
 const console = {
     log: (...args: unknown[]) => logInfo(...args),
@@ -77,7 +79,6 @@ export async function generateVideo(
         orientation = 'portrait',
         title,
         showText = true,
-        defaultVideo = 'default.mp4',
         publicId,
         personalAudio,
         musicVolume,
@@ -205,25 +206,92 @@ export async function generateVideo(
 
         const step2Time = Date.now() - step2Start;
 
-        // STEP 3: Fetch Visuals
+        // STEP 3: Generate or reuse explicitly supplied local visuals.
         const step3Start = Date.now();
         const videoDir = workspace.videosDir;
         const visualsDir = workspace.visualsDir;
-        const visuals: (import('./lib/visual-fetcher').MediaAsset | null)[] = [];
+        let previousScenes: any[] = [];
+        const previousManifestPath = path.join(outputDir, 'scene-data.json');
+        if (fs.existsSync(previousManifestPath)) {
+            try {
+                const previousManifest = JSON.parse(fs.readFileSync(previousManifestPath, 'utf8'));
+                if (Array.isArray(previousManifest.scenes)) previousScenes = previousManifest.scenes;
+            } catch {
+                // Ignore an unreadable old manifest; regenerate and persist atomically.
+            }
+        }
+        const previousSceneFor = parsed.scenes.map((scene, index) => {
+            const previous = previousScenes[index];
+            const matches = previous && previous.sceneNumber === scene.sceneNumber
+                && previous.voiceoverText === scene.voiceoverText
+                && previous.visualDescription === scene.visualDescription
+                && JSON.stringify(previous.searchKeywords || []) === JSON.stringify(scene.searchKeywords || [])
+                && previous.localAsset === scene.localAsset;
+            return matches ? previous : undefined;
+        });
+        const visuals: (MediaAsset | null)[] = [];
+        const visualStates = parsed.scenes.map(() => ({
+            status: 'not_started' as 'not_started' | 'creating' | 'completed' | 'failed',
+            attempts: 0,
+            error: undefined as string | undefined,
+            origin: undefined as 'generated' | 'local' | undefined,
+        }));
 
         ensurePipelineWorkspace(workspace);
+
+        const persistPartialSceneData = () => writeSceneDataFile(outputDir, {
+            scenes: parsed.scenes.map((scene, index) => ({
+                ...scene,
+                visual: visuals[index] || undefined,
+                visualStatus: visualStates[index].status,
+                visualAttempts: visualStates[index].attempts,
+                visualError: visualStates[index].error,
+                visualOrigin: visualStates[index].origin,
+            })),
+            totalDuration: parsed.scenes.reduce((total, scene) => total + (Number(scene.duration) || 0), 0),
+            style: parsed.videoStyle,
+            orientation,
+            title,
+            showText,
+            textConfig,
+            partial: true,
+            updatedAt: new Date().toISOString(),
+            assetNamespace: workspace.publicNamespace,
+        });
+
+        // Create a recoverable manifest before any scene generation begins.
+        persistPartialSceneData();
 
         const CONCURRENCY = 5;
         const activePromises: Promise<void>[] = [];
 
         const processScene = async (i: number) => {
             const scene = parsed.scenes[i];
-            const progressPercent = 15 + Math.floor((i / parsed.scenes.length) * 35);
-            reportProgress('visuals', progressPercent, `Downloading video ${i + 1}/${parsed.scenes.length}`);
+            const progressPercent = 15 + Math.floor((visualStates.filter((state) => state.status === 'completed').length / parsed.scenes.length) * 35);
+            reportProgress('visuals', progressPercent, `Preparing generated scene ${i + 1}/${parsed.scenes.length}`);
             throwIfCancelled(shouldCancel);
 
             try {
-                let visual: any = null;
+                let visual: MediaAsset | null = null;
+
+                const previous = previousSceneFor[i];
+                if (!scene.localAsset && previous?.visualOrigin === 'generated' && previous.visualStatus === 'completed'
+                    && previous.visual?.localPath && typeof previous.visual.localPath === 'string') {
+                    const storedPath = resolveWorkspacePath(...previous.visual.localPath.split(/[\\/]+/));
+                    if (fs.existsSync(storedPath) && fs.statSync(storedPath).size > 0) {
+                        const storedVisual = { ...previous.visual, localPath: toPublicRelativePath(storedPath) } as MediaAsset;
+                        if (storedVisual.type === 'video') {
+                            const videoMetadata = await runStage(`ffprobe-reused-scene-${i + 1}`, 30_000, (signal) =>
+                                getVideoMetadata(storedPath, undefined, signal),
+                            );
+                            storedVisual.videoDuration = videoMetadata.durationSeconds;
+                            storedVisual.videoTrimAfterFrames = videoMetadata.trimAfterFrames;
+                        }
+                        visual = storedVisual;
+                        visualStates[i].attempts = Number(previous.visualAttempts) || 0;
+                        visualStates[i].origin = 'generated';
+                    }
+                }
 
                 if (scene.localAsset) {
                     const assetsDir = inputAssetPath();
@@ -244,6 +312,7 @@ export async function generateVideo(
                             height: orientation === 'landscape' ? 1080 : 1920,
                             localPath: toPublicRelativePath(targetPath),
                         };
+                        visualStates[i].origin = 'local';
 
                         if (isVideo) {
                             const videoMetadata = await runStage(`ffprobe-scene-${i + 1}`, 30_000, (signal) =>
@@ -256,82 +325,61 @@ export async function generateVideo(
                 }
 
                 if (!visual) {
-                    visual = await runStage(`visual-search-${i + 1}`, 120_000, (signal) =>
-                        fetchVisualsForScene(scene.searchKeywords, true, orientation, scene.voiceoverText, 0, signal),
+                    const scenePrompt = buildGenPrompt(
+                        scene.searchKeywords,
+                        scene.voiceoverText || scene.visualDescription,
+                        orientation,
                     );
 
-                    if (visual && visual.type === 'video') {
-                        try {
-                            const filename = `scene_${i + 1}.mp4`;
-                            const downloadResult = await runStage(`visual-download-${i + 1}`, 5 * 60_000, (signal) =>
-                                downloadMedia(visual.url, videoDir, filename, { signal }),
+                    if (isVideoGenEnabled()) {
+                        const generatedVideoPath = await runStage(`scene-video-generation-${i + 1}`, 15 * 60_000, () =>
+                            generateSceneVideo({
+                                prompt: buildVideoGenPrompt(scene.searchKeywords, scene.voiceoverText || scene.visualDescription, orientation, scene.duration),
+                                outDir: videoDir,
+                                filename: `scene_${i + 1}.mp4`,
+                                orientation,
+                                durationSec: scene.duration,
+                            }),
+                        );
+                        if (generatedVideoPath && fs.existsSync(generatedVideoPath) && fs.statSync(generatedVideoPath).size > 0) {
+                            const videoMetadata = await runStage(`ffprobe-generated-scene-${i + 1}`, 30_000, (signal) =>
+                                getVideoMetadata(generatedVideoPath, undefined, signal),
                             );
-                            if (downloadResult.videoTrimAfterFrames && downloadResult.videoTrimAfterFrames < 5) {
-                                throw new Error(`Downloaded video clip is too short to render reliably: ${filename}`);
-                            }
-                            visual.localPath = toPublicRelativePath(downloadResult.path);
-                            visual.videoDuration = downloadResult.videoDuration;
-                            visual.videoTrimAfterFrames = downloadResult.videoTrimAfterFrames;
-
-                            if (MEDIA_VERIFICATION_ENABLED) {
-                                const verification = await withDeadline(
-                                    () => verifyMedia(downloadResult.path, scene.searchKeywords),
-                                    pipelineDeadline,
-                                    `visual verification for scene ${i + 1}`,
-                                );
-                                if (!verificationPasses(verification)) {
-                                    invalidateCachedVisual(scene.searchKeywords, orientation);
-                                    try {
-                                        fs.unlinkSync(downloadResult.path);
-                                    } catch {
-                                        /* ignore — cleanup */
-                                    }
-                                    throw new Error(`Visual verification failed for ${filename}`);
-                                }
-                            }
-                        } catch (err: any) {
-                            invalidateCachedVisual(scene.searchKeywords, orientation);
-                            visual = null;
+                            visual = {
+                                type: 'video',
+                                url: `local://scene_${i + 1}.mp4`,
+                                width: orientation === 'landscape' ? 1920 : 1080,
+                                height: orientation === 'landscape' ? 1080 : 1920,
+                                localPath: toPublicRelativePath(generatedVideoPath),
+                                videoDuration: videoMetadata.durationSeconds,
+                                videoTrimAfterFrames: videoMetadata.trimAfterFrames,
+                            };
+                            visualStates[i].origin = 'generated';
                         }
                     }
-                }
 
-                if (!visual) {
-                    const fallbackPathInput = inputAssetPath(defaultVideo);
-                    const fallbackPathVisuals = path.join(visualsDir, defaultVideo);
-
-                    if (fs.existsSync(fallbackPathInput)) {
-                        if (!fs.existsSync(fallbackPathVisuals)) {
-                            fs.copyFileSync(fallbackPathInput, fallbackPathVisuals);
+                    if (!visual) {
+                        const generatedImagePath = await runStage(`scene-image-generation-${i + 1}`, 10 * 60_000, () =>
+                            generateSceneImage({
+                                prompt: scenePrompt,
+                                outDir: visualsDir,
+                                filename: `scene_${i + 1}.png`,
+                                orientation,
+                                strict: true,
+                            }),
+                        );
+                        if (!generatedImagePath || !fs.existsSync(generatedImagePath) || fs.statSync(generatedImagePath).size === 0) {
+                            throw new Error('The configured image generator did not produce a usable scene asset.');
                         }
-                        const isImage = /\.(jpg|jpeg|png|webp|gif)$/i.test(defaultVideo);
                         visual = {
-                            type: isImage ? 'image' : 'video',
-                            url: `local://${defaultVideo}`,
+                            type: 'image',
+                            url: `local://scene_${i + 1}.png`,
                             width: orientation === 'landscape' ? 1920 : 1080,
                             height: orientation === 'landscape' ? 1080 : 1920,
-                            localPath: toPublicRelativePath(fallbackPathVisuals),
+                            localPath: toPublicRelativePath(generatedImagePath),
                         };
-                        if (!isImage) {
-                            const videoMetadata = await runStage(
-                                `ffprobe-fallback-${i + 1}`,
-                                30_000,
-                                (signal) => getVideoMetadata(fallbackPathVisuals, undefined, signal),
-                            );
-                            visual.videoDuration = videoMetadata.durationSeconds;
-                            visual.videoTrimAfterFrames = videoMetadata.trimAfterFrames;
-                        }
+                        visualStates[i].origin = 'generated';
                     }
-                }
-
-                if (!visual) {
-                    const imageFallback = await runStage(`visual-image-fallback-${i + 1}`, 120_000, (signal) =>
-                        fetchVisualsForScene(scene.searchKeywords, false, orientation, scene.voiceoverText, 0, signal),
-                    );
-                    const imageFallbackSingle = Array.isArray(imageFallback)
-                        ? imageFallback[0]
-                        : imageFallback;
-                    visual = imageFallbackSingle?.type === 'image' ? imageFallbackSingle : null;
                 }
 
                 if (visual?.type === 'video' && !visual.localPath) {
@@ -339,9 +387,24 @@ export async function generateVideo(
                 }
 
                 visuals[i] = visual;
+                if (!visual) throw new Error('No generated or explicitly supplied local asset is available for this scene.');
+                visualStates[i] = {
+                    status: 'completed',
+                    attempts: visualStates[i].attempts,
+                    error: undefined,
+                    origin: visualStates[i].origin,
+                };
+                persistPartialSceneData();
                 throwIfCancelled(shouldCancel);
             } catch (err: any) {
                 visuals[i] = null;
+                visualStates[i] = {
+                    status: 'failed',
+                    attempts: visualStates[i].attempts,
+                    error: err instanceof Error ? err.message : String(err),
+                    origin: visualStates[i].origin,
+                };
+                persistPartialSceneData();
                 throwIfCancelled(shouldCancel);
                 throw err instanceof Error ? err : new Error(String(err));
             }
@@ -350,7 +413,12 @@ export async function generateVideo(
         const processSceneWithRetries = async (i: number): Promise<void> => {
             let lastError: unknown;
             const maxAttempts = 3;
+            const previousAttempts = Number(previousSceneFor[i]?.visualAttempts) || 0;
             for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+                visualStates[i].attempts = previousAttempts + attempt;
+                visualStates[i].status = 'creating';
+                visualStates[i].error = undefined;
+                persistPartialSceneData();
                 try {
                     await processScene(i);
                     if (visuals[i]) return;
@@ -360,7 +428,7 @@ export async function generateVideo(
                     throwIfCancelled(shouldCancel);
                 }
                 if (attempt < maxAttempts) {
-                    reportProgress('visuals', 15 + Math.floor((i / parsed.scenes.length) * 35), `Retrying scene ${i + 1} (${attempt + 1}/${maxAttempts})`);
+                    reportProgress('visuals', 15 + Math.floor((visualStates.filter((state) => state.status === 'completed').length / parsed.scenes.length) * 35), `Retrying scene ${i + 1} (${attempt + 1}/${maxAttempts})`);
                     await new Promise((resolve) => setTimeout(resolve, Math.min(1000, 250 * (2 ** (attempt - 1)))));
                 }
             }
@@ -382,6 +450,7 @@ export async function generateVideo(
             }
         }
         await Promise.all(activePromises);
+        throwIfCancelled(shouldCancel);
 
         const visualsFound = visuals.filter((v) => v !== null).length;
         const step3Time = Date.now() - step3Start;
@@ -393,18 +462,8 @@ export async function generateVideo(
             throw new Error(`Visual assets are missing for required scenes: ${missingScenes.join(', ')}.`);
         }
 
-        // Publish a partial manifest so the dashboard can preview visuals while
-        // voiceover generation and final scene assembly are still running.
-        const partialSceneData = {
-            scenes: parsed.scenes.map((scene, index) => ({
-                ...scene,
-                visual: visuals[index],
-            })),
-            totalDuration: parsed.scenes.reduce((total, scene) => total + (Number(scene.duration) || 0), 0),
-            partial: true,
-            updatedAt: new Date().toISOString(),
-        };
-        writeSceneDataFile(outputDir, partialSceneData);
+        // The dashboard can now preview each generated scene before audio/render.
+        persistPartialSceneData();
 
         // STEP 4: Generate Voiceovers
         const step4Start = Date.now();
@@ -414,7 +473,10 @@ export async function generateVideo(
         let audioFiles = new Map<number, { path: string; duration: number; captionSegments?: AudioCaptionSegment[] }>();
 
         try {
-            if (personalAudio) {
+            if (isSafeDevelopmentMode() && !personalAudio) {
+                audioStatus = 'unavailable';
+                reportProgress('audio', 70, 'Safe Development Mode: skipping external voice generation');
+            } else if (personalAudio) {
                 reportProgress('audio', 55, 'Processing personal audio recording');
                 const personalAudioPath = resolveProjectPath('input', 'voiceover', personalAudio);
 
@@ -460,7 +522,7 @@ export async function generateVideo(
 
         // Background Music & Auto-Ducking
         let resolvedMusicPath: string | undefined = undefined;
-        if (!backgroundMusic) {
+        if (!backgroundMusic && !isSafeDevelopmentMode()) {
             try {
                 const freeMusic = await withDeadline(
                     () => resolveFreeBackgroundMusic({ query: title || parsed.videoStyle || 'ambient lofi' }),
@@ -530,6 +592,10 @@ export async function generateVideo(
                 ...scene,
                 duration: actualDuration,
                 visual: visuals[index],
+                visualStatus: visualStates[index].status,
+                visualAttempts: visualStates[index].attempts,
+                visualError: visualStates[index].error,
+                visualOrigin: visualStates[index].origin,
                 audioPath: audioResult?.path ? toPublicRelativePath(audioResult.path) : undefined,
                 captionSegments:
                     audioResult?.captionSegments && audioResult.captionSegments.length > 0
@@ -582,17 +648,19 @@ export async function generateVideo(
             .map((k) => `#${k}`)
             .join(' ');
 
-        try {
-            const { generateMetadataAI } = await import('./services/ai.service.js');
-            const aiMeta = await withDeadline(
-                () => generateMetadataAI(title || 'Video', parsed.scenes),
-                pipelineDeadline,
-                'metadata generation',
-            );
-            if (aiMeta.description) description = aiMeta.description;
-            if (aiMeta.hashtags) hashtags = aiMeta.hashtags;
-        } catch {
-            // AI unavailable — fall back to the mechanical defaults above
+        if (!isSafeDevelopmentMode()) {
+            try {
+                const { generateMetadataAI } = await import('./services/ai.service.js');
+                const aiMeta = await withDeadline(
+                    () => generateMetadataAI(title || 'Video', parsed.scenes),
+                    pipelineDeadline,
+                    'metadata generation',
+                );
+                if (aiMeta.description) description = aiMeta.description;
+                if (aiMeta.hashtags) hashtags = aiMeta.hashtags;
+            } catch {
+                // AI unavailable — fall back to the mechanical defaults above
+            }
         }
 
         const metadataContent = `${title || 'Video'}\n\n${description}\n\n${hashtags}`;
