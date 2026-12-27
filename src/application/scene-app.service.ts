@@ -6,7 +6,8 @@ import { deleteJobScene, reorderJobScenes, updateSceneInJob } from '../infrastru
 import { resolveJobStorage } from '../infrastructure/persistence/job-storage-resolver';
 import { jobStore } from '../infrastructure/persistence/job-store';
 import type { JobStatus } from '../shared/contracts/job.contract';
-import { ConflictError, NotFoundError } from '../lib/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '../lib/errors';
+import { decodeUploadedImage, storeSceneAsset } from '../lib/scene-asset';
 import { refineSceneAI } from '../services/ai.service';
 import { resolveProjectPath } from '../shared/runtime/paths';
 import { renderJobVideo, resolveRendererKind } from '../renderers';
@@ -27,6 +28,8 @@ export type SceneDataResult = {
 type SceneServiceDeps = {
     getJob: (jobId: string) => JobStatus | undefined;
     resolveStorage: typeof resolveJobStorage;
+    /** Where attached stills are stored; defaults to input/visuals/. */
+    assetsDir?: () => string;
 };
 
 const defaultDeps: SceneServiceDeps = {
@@ -233,6 +236,52 @@ export class SceneAppService {
     updateScene(jobId: string, sceneIndex: number, updates: unknown) {
         const outputDir = this.deps.resolveStorage(jobId).outputDir;
         return updateSceneInJob(outputDir, sceneIndex, updates);
+    }
+
+    /**
+     * Attach a user-supplied image to one scene. The file lands in
+     * input/visuals/ and the scene records it as `localAsset`, so this scene is
+     * produced from the attachment while every other scene keeps generating.
+     * A previously generated visual for this scene is cleared so the new
+     * attachment is actually used on the next run.
+     */
+    attachSceneAsset(jobId: string, sceneIndex: number, payload: { dataBase64: string; filename?: string }) {
+        const storage = this.deps.resolveStorage(jobId);
+        const data = readSceneData(storage.sceneDataPath);
+        getSceneOrThrow(data.scenes, sceneIndex);
+
+        const bytes = decodeUploadedImage(String(payload?.dataBase64 ?? ''));
+        const stored = storeSceneAsset(sceneIndex, bytes, this.deps.assetsDir?.());
+
+        const scene = data.scenes[sceneIndex];
+        scene.localAsset = stored.name;
+        scene.visual = undefined;
+        scene.visualStatus = 'pending';
+        scene.visualError = undefined;
+        scene.visualOrigin = 'local';
+        data.updatedAt = new Date().toISOString();
+        writeSceneDataFile(storage.outputDir, data);
+
+        return { scene, localAsset: stored.name, url: stored.url, bytes: stored.bytes };
+    }
+
+    /** Detach the scene's uploaded image so the scene generates again. */
+    clearSceneAsset(jobId: string, sceneIndex: number) {
+        const storage = this.deps.resolveStorage(jobId);
+        const data = readSceneData(storage.sceneDataPath);
+        getSceneOrThrow(data.scenes, sceneIndex);
+
+        const scene = data.scenes[sceneIndex];
+        if (!scene.localAsset) throw new BadRequestError('This scene has no attached image.');
+        scene.localAsset = undefined;
+        scene.visual = undefined;
+        scene.visualStatus = 'pending';
+        scene.visualError = undefined;
+        scene.visualOrigin = undefined;
+        data.updatedAt = new Date().toISOString();
+        writeSceneDataFile(storage.outputDir, data);
+
+        return { scene };
     }
 
     reorderScenes(jobId: string, fromIndex: number, toIndex: number) {

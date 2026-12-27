@@ -194,6 +194,14 @@ export const updateSceneBodySchema = z
         message: 'At least one scene field must be provided.',
     });
 
+/** Base64 scene image attachment (bounded; the route raises the JSON limit). */
+export const attachSceneAssetBodySchema = z
+    .object({
+        dataBase64: z.string().min(16).max(28_000_000),
+        filename: safeFilenameSchema.optional(),
+    })
+    .strict();
+
 export const refineSceneBodySchema = z
     .object({
         instruction: z.string().trim().min(1).max(500),

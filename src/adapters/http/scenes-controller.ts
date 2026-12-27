@@ -26,6 +26,23 @@ export const updateJobScene = async (req: Request, res: Response) => {
     res.json({ success: true, data: updatedScene });
 };
 
+export const attachSceneAsset = (req: Request, res: Response) => {
+    const data = sceneAppService.attachSceneAsset(
+        String(req.params.jobId),
+        toSceneIndex(String(req.params.sceneIndex)),
+        req.body as { dataBase64: string; filename?: string },
+    );
+    res.json({ success: true, data });
+};
+
+export const clearSceneAsset = (req: Request, res: Response) => {
+    const data = sceneAppService.clearSceneAsset(
+        String(req.params.jobId),
+        toSceneIndex(String(req.params.sceneIndex)),
+    );
+    res.json({ success: true, data });
+};
+
 export const reorderScenes = async (req: Request, res: Response) => {
     const { fromIndex, toIndex } = req.body as { fromIndex: number; toIndex: number };
     const scenes = await sceneAppService.reorderScenes(String(req.params.jobId), fromIndex, toIndex);

@@ -341,6 +341,11 @@ function hasImageSignature(bytes: Buffer): boolean {
     return IMAGE_SIGNATURES.some((entry) => entry.test(bytes));
 }
 
+/** File extension of a real image payload, or null when it is not one. */
+export function imageExtensionFor(bytes: Buffer): string | null {
+    return IMAGE_SIGNATURES.find((entry) => entry.test(bytes))?.ext ?? null;
+}
+
 /** Sniff real image bytes: an HTML error page or JSON body is not a still. */
 export function looksLikeImageBuffer(bytes: Buffer): boolean {
     return Boolean(bytes) && bytes.length >= 64 && hasImageSignature(bytes);

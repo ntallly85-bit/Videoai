@@ -226,6 +226,18 @@ export async function generateVideo(
                 // Ignore an unreadable old manifest; regenerate and persist atomically.
             }
         }
+        // Attachments are explicit user intent, so they survive a re-run of the
+        // generation stage: a scene that was bound to an uploaded file keeps it
+        // even though the script is parsed again. Deprecated/cleared attachments
+        // are absent from the manifest and therefore not restored.
+        if (previousScenes.length > 0) {
+            parsed.scenes.forEach((scene, index) => {
+                const previous = previousScenes[index];
+                if (!scene.localAsset && previous?.sceneNumber === scene.sceneNumber && typeof previous.localAsset === 'string' && previous.localAsset) {
+                    scene.localAsset = previous.localAsset;
+                }
+            });
+        }
         const previousSceneFor = parsed.scenes.map((scene, index) => {
             const previous = previousScenes[index];
             const matches = previous && previous.sceneNumber === scene.sceneNumber
@@ -468,7 +480,14 @@ export async function generateVideo(
             const missingScenes = visuals
                 .map((visual, index) => visual ? null : index + 1)
                 .filter((scene): scene is number => scene !== null);
-            throw new Error(`Visual assets are missing for required scenes: ${missingScenes.join(', ')}.`);
+            const reasons = missingScenes
+                .map((sceneNumber) => {
+                    const reason = visualStates[sceneNumber - 1]?.error;
+                    return reason ? `scene ${sceneNumber}: ${reason}` : `scene ${sceneNumber}: no reason recorded`;
+                })
+                .join(' | ');
+            reportProgress('visuals', 50, `Visual generation failed — ${reasons}`);
+            throw new Error(`Visual assets are missing for required scenes: ${missingScenes.join(', ')}. ${reasons}`);
         }
 
         // The dashboard can now preview each generated scene before audio/render.

@@ -68,6 +68,7 @@ import {
     startJobBodySchema,
     updateEnvBodySchema,
     updateSceneBodySchema,
+    attachSceneAssetBodySchema,
     videoIdParamsSchema,
     viewFileQuerySchema,
     saveToBodySchema,
@@ -273,6 +274,18 @@ router.post(
     requireLocalAccess,
     validateRequest({ params: sceneParamsSchema, body: updateSceneBodySchema }),
     asyncHandler(ScenesController.updateJobScene),
+);
+router.post(
+    '/jobs/:jobId/scenes/:sceneIndex/asset',
+    requireLocalAccess,
+    validateRequest({ params: sceneParamsSchema, body: attachSceneAssetBodySchema }),
+    asyncHandler(async (req: Request, res: Response) => ScenesController.attachSceneAsset(req, res)),
+);
+router.delete(
+    '/jobs/:jobId/scenes/:sceneIndex/asset',
+    requireLocalAccess,
+    validateRequest({ params: sceneParamsSchema }),
+    asyncHandler(async (req: Request, res: Response) => ScenesController.clearSceneAsset(req, res)),
 );
 router.post(
     '/jobs/:jobId/scenes/:sceneIndex/render',

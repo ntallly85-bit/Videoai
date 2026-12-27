@@ -16,7 +16,7 @@ test('scene artifact key is stable and changes when editable inputs change', () 
     assert.equal(first.rendererKind, 'ffmpeg');
 });
 
-function setup(jobOverrides: Record<string, unknown> = {}) {
+function setup(jobOverrides: Record<string, unknown> = {}, extraDeps: Record<string, unknown> = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-scenes-'));
     const outputDir = path.join(root, 'output');
     fs.mkdirSync(outputDir, { recursive: true });
@@ -35,6 +35,7 @@ function setup(jobOverrides: Record<string, unknown> = {}) {
             sceneDataCandidates: [path.join(outputDir, 'scene-data.json'), path.join(root, 'fallback.json')],
             directorPath: path.join(root, 'director.json'),
         }),
+        ...extraDeps,
     } as any);
     return { root, outputDir, job, service };
 }
@@ -71,5 +72,69 @@ test('scene structure can be rebuilt locally from the stored source script', asy
         assert.equal(JSON.parse(fs.readFileSync(path.join(outputDir, 'scene-data.json'), 'utf8')).recoveredFrom, 'stored-script');
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+const PNG_BASE64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function writeScenes(outputDir: string, count: number) {
+    const scenes = Array.from({ length: count }, (_, index) => ({
+        voiceoverText: `scene ${index + 1}`,
+        searchKeywords: ['robot'],
+        duration: 3,
+        visualStatus: 'failed',
+        visualError: 'provider said no',
+        visualOrigin: 'generated',
+    }));
+    fs.writeFileSync(
+        path.join(outputDir, 'scene-data.json'),
+        JSON.stringify({ scenes, assetNamespace: 'default', updatedAt: new Date().toISOString(), assetTotalDuration: count * 3 }, null, 2),
+    );
+}
+
+test('attaching an image binds only that scene and keeps the others generating', () => {
+    const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-assets-'));
+    const { root, outputDir, service } = setup({}, { assetsDir: () => assetsDir });
+    try {
+        writeScenes(outputDir, 3);
+        const attached = service.attachSceneAsset('job-1', 1, { dataBase64: `data:image/png;base64,${PNG_BASE64}` });
+
+        assert.match(attached.localAsset, /^scene-2-[0-9a-f]{10}\.png$/);
+        assert.equal(attached.url, `/assets/input/visuals/${attached.localAsset}`);
+        assert.ok(fs.existsSync(path.join(assetsDir, attached.localAsset)), 'the uploaded file is on disk');
+
+        const data = JSON.parse(fs.readFileSync(path.join(outputDir, 'scene-data.json'), 'utf8'));
+        assert.equal(data.scenes[1].localAsset, attached.localAsset);
+        assert.equal(data.scenes[1].visualStatus, 'pending');
+        assert.equal(data.scenes[1].visualError, undefined, 'a stale failure reason is cleared');
+        assert.equal(data.scenes[0].localAsset, undefined, 'scene 1 is untouched');
+        assert.equal(data.scenes[2].localAsset, undefined, 'scene 3 is untouched');
+
+        const cleared = service.clearSceneAsset('job-1', 1);
+        assert.equal(cleared.scene.localAsset, undefined);
+        const after = JSON.parse(fs.readFileSync(path.join(outputDir, 'scene-data.json'), 'utf8'));
+        assert.equal(after.scenes[1].localAsset, undefined);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(assetsDir, { recursive: true, force: true });
+    }
+});
+
+test('attaching a non-image is rejected and leaves the scene data untouched', () => {
+    const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-assets-'));
+    const { root, outputDir, service } = setup({}, { assetsDir: () => assetsDir });
+    try {
+        writeScenes(outputDir, 2);
+        const before = fs.readFileSync(path.join(outputDir, 'scene-data.json'), 'utf8');
+        assert.throws(
+            () => service.attachSceneAsset('job-1', 0, { dataBase64: Buffer.from('<html>not an image</html>').toString('base64') }),
+            /not a PNG/i,
+        );
+        assert.equal(fs.readFileSync(path.join(outputDir, 'scene-data.json'), 'utf8'), before);
+        assert.equal(fs.readdirSync(assetsDir).length, 0, 'nothing is written for a rejected upload');
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(assetsDir, { recursive: true, force: true });
     }
 });

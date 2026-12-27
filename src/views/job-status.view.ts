@@ -800,13 +800,75 @@ export function jobPage(req: Request, jobId: string, cspNonce?: string): string 
                 return;
             }
             container.innerHTML = sceneList.map(function (scene, index) {
-                const visualReady = Boolean(scene.visual?.localPath || scene.visual?.url || scene.localAsset);
+                const attached = typeof scene.localAsset === 'string' && scene.localAsset ? scene.localAsset : '';
+                const visualReady = Boolean(scene.visual?.localPath || scene.visual?.url || attached);
                 const audioReady = Boolean(scene.audioPath);
                 const complete = visualReady && audioReady;
+                const failed = scene.visualStatus === 'failed';
                 const summary = String(scene.voiceoverText || scene.text || '').slice(0, 72);
-                return '<div class="scene-progress-card"><span><strong>مشهد ' + (index + 1) + '</strong> — ' + escapeHtml(summary || 'قيد التجهيز') + '</span><span class="scene-state ' + (complete ? '' : 'pending') + '">' + (complete ? 'جاهز' : (visualReady ? 'بانتظار الصوت' : 'بانتظار الوسائط')) + '</span></div>';
+                const stateLabel = complete ? 'جاهز' : failed ? 'فشل' : attached ? 'صورة مرفقة' : (visualReady ? 'بانتظار الصوت' : 'بانتظار الوسائط');
+                const stateClass = complete ? '' : failed ? 'failed' : 'pending';
+                const reason = failed && scene.visualError ? '<div class="scene-error muted">' + escapeHtml(String(scene.visualError)) + '</div>' : '';
+                const attachedNote = attached ? '<div class="muted">الصورة المرفقة: ' + escapeHtml(attached) + '</div>' : '';
+                const controls = '<div class="scene-attach" style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+                    + '<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-scene-attach="' + index + '" style="max-width:200px" />'
+                    + (attached ? '<button type="button" class="button secondary small" data-scene-detach="' + index + '">إزالة الصورة</button>' : '')
+                    + '<span class="muted" data-scene-attach-status="' + index + '"></span>'
+                    + '</div>';
+                return '<div class="scene-progress-card"><span><strong>مشهد ' + (index + 1) + '</strong> — ' + escapeHtml(summary || 'قيد التجهيز') + '</span><span class="scene-state ' + stateClass + '">' + stateLabel + '</span>' + reason + attachedNote + controls + '</div>';
             }).join('');
         }
+
+        function readFileAsBase64(file) {
+            return new Promise(function (resolve, reject) {
+                const reader = new FileReader();
+                reader.onload = function () { resolve(String(reader.result || '')); };
+                reader.onerror = function () { reject(new Error('تعذر قراءة الملف.')); };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        async function refreshScenesNow() {
+            lastSceneFetchAt = 0;
+            lastSceneHash = '';
+            await loadScenes();
+        }
+
+        document.addEventListener('change', async function (event) {
+            const input = event.target && event.target.matches && event.target.matches('input[data-scene-attach]') ? event.target : null;
+            if (!input || !input.files || !input.files.length) return;
+            const index = Number(input.getAttribute('data-scene-attach'));
+            const status = document.querySelector('[data-scene-attach-status="' + index + '"]');
+            const file = input.files[0];
+            if (status) status.textContent = 'جارٍ رفع الصورة...';
+            try {
+                const dataBase64 = await readFileAsBase64(file);
+                await requestJson('/api/jobs/' + jobId + '/scenes/' + index + '/asset', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ dataBase64: dataBase64, filename: file.name })
+                });
+                if (status) status.textContent = 'تم إرفاق الصورة.';
+                await refreshScenesNow();
+            } catch (error) {
+                if (status) status.textContent = 'فشل الرفع: ' + error.message;
+            }
+        });
+
+        document.addEventListener('click', async function (event) {
+            const button = event.target && event.target.closest ? event.target.closest('[data-scene-detach]') : null;
+            if (!button) return;
+            const index = Number(button.getAttribute('data-scene-detach'));
+            button.disabled = true;
+            try {
+                await requestJson('/api/jobs/' + jobId + '/scenes/' + index + '/asset', { method: 'DELETE' });
+                await refreshScenesNow();
+            } catch (error) {
+                button.disabled = false;
+                const status = document.querySelector('[data-scene-attach-status="' + index + '"]');
+                if (status) status.textContent = 'تعذرت الإزالة: ' + error.message;
+            }
+        });
 
         function scenePreviewUrl(scene) {
             const localPath = scene && scene.visual && scene.visual.localPath;

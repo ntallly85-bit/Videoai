@@ -332,3 +332,53 @@ test('acquireAssets sorts candidates: music last, then by scene/candidate index'
     for (let i = 0; i < musicIdx; i++) assert.notEqual(candidates[i].kind, 'music');
     fs.rmSync(ws.root, { recursive: true, force: true });
 });
+
+// Attached images and generated images must be independent: a scene bound to an
+// uploaded file is produced from that file even in production mode (where every
+// other scene is generated), and the generator is never called for it.
+test('acquireAssets uses an attached scene image instead of generating (production mode)', async () => {
+    const ws = fakeWs();
+    const visualsDir = path.resolve(process.cwd(), 'input', 'visuals');
+    fs.mkdirSync(visualsDir, { recursive: true });
+    const stagedName = `avs_attach_${Date.now()}_scene.png`;
+    const stagedPath = path.join(visualsDir, stagedName);
+    const stagedBytes = Buffer.from('ATTACHED-PNG-BYTES-' + Date.now());
+    fs.writeFileSync(stagedPath, stagedBytes);
+
+    try {
+        const plan = fakePlan([{ kind: 'image', text: 'attached scene' }, { kind: 'image', text: 'generated scene' }]);
+        plan.scenes[0].localAsset = stagedName;
+
+        const generatedFor: number[] = [];
+        const deps = {
+            requireGeneratedVisuals: true,
+            generateImage: async (opts: { filename: string; outDir: string }) => {
+                generatedFor.push(Number(/(\d+)/.exec(opts.filename)?.[1] ?? 0));
+                fs.mkdirSync(opts.outDir, { recursive: true });
+                const out = path.join(opts.outDir, opts.filename);
+                fs.writeFileSync(out, Buffer.from('GENERATED-PNG-BYTES'));
+                return out;
+            },
+            fetchVisual: async () => {
+                throw new Error('stock fetch must not run in production mode');
+            },
+            download: async () => {
+                throw new Error('network download must not run in production mode');
+            },
+            fetchMusic: async () => [],
+        } as any;
+
+        const { candidates, workspace } = await acquireAssets(plan, deps, 1);
+        const attached = candidates.filter((c) => c.source === 'local-asset');
+        assert.equal(attached.length, 1, 'the attached scene binds exactly one local-asset candidate');
+        assert.equal(attached[0].sceneIndex, 0);
+        assert.deepEqual(fs.readFileSync(attached[0].localPath), stagedBytes, 'attached bytes are preserved');
+        assert.equal(candidates.filter((c) => c.source === 'ai-generated').length, 1, 'the other scene is generated');
+        assert.deepEqual(generatedFor, [1], 'the generator runs for the unattached scene only');
+
+        fs.rmSync(workspace.root, { recursive: true, force: true });
+    } finally {
+        fs.rmSync(stagedPath, { force: true });
+    }
+    fs.rmSync(ws.root, { recursive: true, force: true });
+});

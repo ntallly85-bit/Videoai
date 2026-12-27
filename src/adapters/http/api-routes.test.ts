@@ -225,6 +225,8 @@ test('api-routes registers all expected routes', async () => {
         { method: 'POST', path: '/jobs/:jobId/scenes/reorder' },
         { method: 'POST', path: '/jobs/:jobId/scenes/:sceneIndex' },
         { method: 'POST', path: '/jobs/:jobId/scenes/:sceneIndex/render' },
+        { method: 'POST', path: '/jobs/:jobId/scenes/:sceneIndex/asset' },
+        { method: 'DELETE', path: '/jobs/:jobId/scenes/:sceneIndex/asset' },
         { method: 'DELETE', path: '/jobs/:jobId/scenes/:sceneIndex' },
         { method: 'POST', path: '/jobs/:jobId/scenes/:sceneIndex/refine' },
         { method: 'POST', path: '/jobs/:jobId/confirm' },

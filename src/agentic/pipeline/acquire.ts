@@ -317,6 +317,33 @@ export async function acquireAssets(plan: Plan, deps: AcquireDeps, candidatesPer
         const videoPreferred = kind === 'video-gen' || (requireGeneratedVisuals && kind === 'video');
         const attemptVideo = videoPreferred && (deps.generateVideo ? true : isVideoGenEnabled());
         const attemptImage = requireGeneratedVisuals || kind === 'gen';
+
+        // An attached user file wins over every generator: the scene is bound to
+        // input/visuals/<file>, so generation is skipped for this scene only and
+        // the other scenes keep generating. A missing file falls through.
+        if (scene.localAsset) {
+            const srcPath = inputAssetPath(scene.localAsset);
+            if (fs.existsSync(srcPath)) {
+                const ext = path.extname(scene.localAsset).toLowerCase();
+                const isVideo = ['.mp4', '.mov', '.webm', '.m4v'].includes(ext);
+                const destName = `candidate_1${ext}`;
+                const destPath = path.join(dir, destName);
+                fs.mkdirSync(dir, { recursive: true });
+                if (!fs.existsSync(destPath)) fs.copyFileSync(srcPath, destPath);
+                candidates.push({
+                    kind: isVideo ? 'video' : 'image',
+                    sceneIndex: i,
+                    candidateIndex: 1,
+                    localPath: destPath,
+                    url: `local://${scene.localAsset}`,
+                    source: 'local-asset',
+                    license: 'User-supplied — owner attribution',
+                    licenseUrl: '',
+                    keywords: scene.searchKeywords,
+                });
+                continue; // done with this scene
+            }
+        }
         if (attemptVideo) {
             fs.mkdirSync(dir, { recursive: true });
             const genPath = await (deps.generateVideo ?? generateSceneVideo)({
@@ -400,33 +427,6 @@ export async function acquireAssets(plan: Plan, deps: AcquireDeps, candidatesPer
                 });
                 continue; // done with this scene
             }
-        }
-
-        // P1a — local asset reuse: if this scene is bound to a user file in
-        // input/visuals/, copy it in directly and skip stock fetching.
-        if (scene.localAsset) {
-            const srcPath = inputAssetPath(scene.localAsset);
-            if (fs.existsSync(srcPath)) {
-                const ext = path.extname(scene.localAsset).toLowerCase();
-                const isVideo = ['.mp4', '.mov', '.webm', '.m4v'].includes(ext);
-                const destName = `candidate_1${ext}`;
-                const destPath = path.join(dir, destName);
-                fs.mkdirSync(dir, { recursive: true });
-                if (!fs.existsSync(destPath)) fs.copyFileSync(srcPath, destPath);
-                candidates.push({
-                    kind: isVideo ? 'video' : 'image',
-                    sceneIndex: i,
-                    candidateIndex: 1,
-                    localPath: destPath,
-                    url: `local://${scene.localAsset}`,
-                    source: 'local-asset',
-                    license: 'User-supplied — owner attribution',
-                    licenseUrl: '',
-                    keywords: scene.searchKeywords,
-                });
-                continue; // done with this scene
-            }
-            // File missing → fall through to stock fetch below.
         }
 
         // Fetch all scenes with a bounded concurrency so a 20-scene plan does

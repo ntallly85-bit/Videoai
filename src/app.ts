@@ -139,6 +139,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     next();
 });
 
+// A scene image attachment travels as base64 JSON, so that one route opts out
+// of the small default body limit; every other route stays capped at 32kb.
+app.use('/api/jobs/:jobId/scenes/:sceneIndex/asset', express.json({ limit: '25mb', strict: true }));
 app.use(express.json({ limit: '32kb', strict: true }));
 
 app.use((req: Request, res: Response, next: NextFunction) => {
