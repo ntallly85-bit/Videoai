@@ -136,7 +136,36 @@ workspace/storyboard/<projectId>/
 
 ---
 
-## 6. الأداء على أجهزة محدودة (Termux)
+## 6. التوافق مع الأنظمة (Termux / Linux / Windows)
+
+| البند | Termux (Android ARM64) | Linux | Windows |
+|---|---|---|---|
+| FFmpeg | **مطلوب تثبيته**: `pkg install ffmpeg` — لا يوجد بناء `ffmpeg-static` لـ android | `ffmpeg-static` أو ffmpeg النظام | `ffmpeg-static` المرفق يعمل |
+| تثبيت الحزم | `npm ci --ignore-scripts` ثم `pkg install ffmpeg espeak-ng` (سكربت `ffmpeg-static` يفشل على android/arm64 ويوقف `npm install`) | `npm ci` | `npm ci` |
+| ffprobe | يأتي مع حزمة ffmpeg في Termux | مع ffmpeg النظام | يأتي مع ffmpeg-static |
+| libass (النصوص) | موجود في ffmpeg من Termux — يُفحص تلقائياً | يُفحص تلقائياً | يُفحص تلقائياً |
+| خط عربي | `/system/fonts` (NotoNaskhArabic) يُكتشف ويُمرَّر إلى libass | نوتو/Debian يُكتشف تلقائياً | يعتمد على خطوط النظام |
+| piper / espeak | `$PREFIX/bin` أو `~/.local/bin` (يُبحث فيهما) | PATH | `piper.exe` / `espeak-ng.exe` عبر PATHEXT |
+| مسارات مؤقتة | `workspace/storyboard/<id>/render/run_*` | نفسه | نفسه (تُكتب بشرطات مائلة أمامية لتفكيك concat) |
+
+**فحص تلقائي بدل الافتراض:** `GET /api/storyboard/capabilities` يعيد الآن:
+
+- `filters`: `{ ass, xfade, zoompan, sidechaincompress }` — مأخوذة من `ffmpeg -filters` الفعلي للنسخة المستخدمة.
+- `captions`: `{ font, fontsDir, arabicFontFound }` — الخط العربي المكتشف فعلياً.
+- `localEngines`: piper/espeak مع سبب عدم التوفّر.
+
+إذا كانت نسخة FFmpeg بلا `ass` (libass) لا يتوقف التصدير: يُنشأ الفيديو بدون نصوص، وتظهر لافتة تحذير
+في الواجهة، ويُسجّل التحذير في سجل المهمة.
+
+### Piper: نسختان مختلفتان
+
+`--output_file` (البناء C++ الكلاسيكي) و`--output-file` (حزمة `pip install piper-tts`). يُجرَّب الأول ثم الثاني
+تلقائياً. وإذا فشل piper أثناء التشغيل (مثل غياب onnxruntime) ينتقل التعليق الصوتي تلقائياً إلى eSpeak بدل
+إفشال التصدير.
+
+---
+
+## 7. الأداء على أجهزة محدودة (Termux)
 
 - استهلاك الذاكرة ثابت تقريباً (~مشهد واحد) لأن الترميز تسلسلي.
 - المعاينة بنصف الدقة تُنتج في ثوانٍ (مثال: مشهدان + تعليق ≈ 2.3 ثانية).
@@ -146,7 +175,7 @@ workspace/storyboard/<projectId>/
 
 ---
 
-## 7. استكشاف الأخطاء
+## 8. استكشاف الأخطاء
 
 | العرض | السبب المرجّح | الحل |
 |---|---|---|
@@ -155,3 +184,8 @@ workspace/storyboard/<projectId>/
 | `narration.recommended = none` | لا piper ولا espeak ولا مفتاح ElevenLabs | ثبّت `espeak` (الأخف) أو موديل piper |
 | صوت عربي غير مفهوم | espeak يعمل بدل piper | ضع موديل `ar_JO-kareem-medium.onnx` في أحد أدلة البحث |
 | التصدير يفشل عند الترميز | مساحة قرص/ذاكرة | جرّب جودة `720p` أو قلّل عدد المشاهد |
+| لا تظهر النصوص على الفيديو | نسخة FFmpeg بلا libass (`filters.ass = false`) | ثبّت FFmpeg مع libass (Termux: `pkg install ffmpeg`) |
+| النصوص تظهر مربّعات | لا خط عربي على الجهاز (`captions.arabicFontFound = false`) | ضع خطاً عربياً في `STORYBOARD_FONTS_DIR` واضبط `STORYBOARD_CAPTION_FONT` |
+| `npm install` يفشل على Termux | سكربت `ffmpeg-static` لا يجد بناء android/arm64 | `npm ci --ignore-scripts` ثم `pkg install ffmpeg` |
+| «تم إنتاج فيديو بدون مسار صوتي…» | طُلب تعليق صوتي لكن الملف الناتج بلا صوت | تحقّق من المحرّك في `/capabilities` أو ارفع ملفاً صوتياً مسجّلاً |
+| رفع ملف صوتي مرفوض | الملف بلا مسار صوتي فعلي (فيديو أُعيدت تسميته) | ارفع MP3/WAV/M4A/OGG حقيقياً |

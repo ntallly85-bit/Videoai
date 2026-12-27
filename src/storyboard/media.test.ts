@@ -129,6 +129,16 @@ describe('ingestImage', () => {
         const projectId = makeProject();
         await assert.rejects(() => ingestImage(projectId, Buffer.alloc(0), 'empty.jpg'), /فارغ/);
     });
+
+    test('rejects a corrupt JPEG (valid magic bytes, unreadable data) as a 400, not a 500', async (t) => {
+        if (!ffmpegAvailable()) {
+            t.skip('ffmpeg is not installed in this environment');
+            return;
+        }
+        const projectId = makeProject();
+        const corrupt = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(4096, 0x41)]);
+        await assert.rejects(() => ingestImage(projectId, corrupt, 'broken.jpg'), /ليست صورة صالحة|تعذّر قراءة/);
+    });
 });
 
 describe('ingestAudio', () => {
@@ -154,5 +164,18 @@ describe('ingestAudio', () => {
     test('rejects unsupported audio extensions', async () => {
         const projectId = makeProject();
         await assert.rejects(() => ingestAudio(projectId, Buffer.from('id3fake'), 'evil.exe'), /صيغة الصوت غير مدعومة/);
+    });
+
+    test('rejects a video renamed to .mp3 (no audio stream) instead of mixing silence', async (t) => {
+        if (!ffmpegAvailable()) {
+            t.skip('ffmpeg is not installed in this environment');
+            return;
+        }
+        const projectId = makeProject();
+        const source = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-src-')), 'silent.mp4');
+        execFileSync(ffmpegPath(), ['-y', '-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=1', '-an', source], {
+            stdio: 'ignore',
+        });
+        await assert.rejects(() => ingestAudio(projectId, fs.readFileSync(source), 'fake.mp3'), /مسار صوتي/);
     });
 });

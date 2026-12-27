@@ -39,7 +39,8 @@ export interface NarrationCapabilities {
 }
 
 export function narrationCapabilities(): NarrationCapabilities {
-    const local = detectLocalTts();
+    // Force a re-probe: users install piper/espeak while the server is running.
+    const local = detectLocalTts(true);
     const configured = isElevenLabsConfigured();
     return {
         local: {
@@ -120,13 +121,48 @@ export async function synthesizeNarration(request: NarrationRequest): Promise<Na
                 'ثبّت Piper أو eSpeak NG، أو اختر ElevenLabs مع مفتاح صالح.',
         );
     }
-    const engine = local.preferred;
-    const cachedPath = path.join(request.outDir, cacheFileName(text, engine, 'default', rate, '.wav'));
-    if (usable(cachedPath)) {
-        return { path: cachedPath, engine, providerRequested: provider, fellBack: false, cached: true };
+
+    // A detected engine can still fail at runtime (missing onnxruntime, an
+    // incompatible Piper build, a broken voice model). Never lose the whole
+    // render for that: fall through to the other local engine when allowed.
+    const order: LocalEngine[] = local.preferred === 'piper' ? ['piper', 'espeak'] : ['espeak', 'piper'];
+    let lastError: Error | undefined;
+    for (const engine of order) {
+        const status = engine === 'piper' ? local.piper : local.espeak;
+        if (!status.available) continue;
+        const cachedPath = path.join(request.outDir, cacheFileName(text, engine, 'default', rate, '.wav'));
+        if (usable(cachedPath)) {
+            const fellBack = engine !== local.preferred;
+            return {
+                path: cachedPath,
+                engine,
+                providerRequested: provider,
+                fellBack,
+                fallbackReason: fellBack ? lastError?.message : undefined,
+                cached: true,
+            };
+        }
+        try {
+            const result = await synthesizeLocal({ text, outPath: cachedPath, rate, engine });
+            const fellBack = engine !== local.preferred;
+            return {
+                path: result.path,
+                engine: result.engine,
+                providerRequested: provider,
+                fellBack,
+                fallbackReason: fellBack ? lastError?.message : undefined,
+                cached: false,
+            };
+        } catch (error) {
+            lastError = error as Error;
+            logWarn(`[STORYBOARD][TTS] ${engine} failed, trying the next engine:`, lastError.message);
+            if (!allowFallback) break;
+        }
     }
-    const result = await synthesizeLocal({ text, outPath: cachedPath, rate, engine });
-    return { path: result.path, engine: result.engine, providerRequested: provider, fellBack: false, cached: false };
+    throw new Error(
+        `تعذّر توليد التعليق الصوتي محليًا. ${lastError?.message ?? 'لا يوجد محرّك صوت جاهز.'} ` +
+            'ثبّت eSpeak NG (pkg install espeak-ng) كبديل مضمون.',
+    );
 }
 
 export async function listElevenLabsVoices(): Promise<Array<{ id: string; name: string }>> {

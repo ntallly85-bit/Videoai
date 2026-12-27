@@ -38,17 +38,35 @@ function which(binaries: string[]): string | undefined {
         path.join(os.homedir(), '.local', 'bin'),
     ].filter(Boolean);
     for (const binary of binaries) {
-        for (const dir of [...extra, ...pathDirs]) {
-            const candidate = path.join(dir, binary);
-            try {
-                if (fs.existsSync(candidate)) return candidate;
-            } catch {
-                /* keep looking */
+        // PATH wins: a venv or a user-managed install must be able to override
+        // whatever else is lying around. The extras only cover Termux/minimal
+        // environments where PATH may be incomplete.
+        for (const dir of [...pathDirs, ...extra]) {
+            for (const candidate of binaryCandidates(dir, binary)) {
+                try {
+                    if (fs.existsSync(candidate)) return candidate;
+                } catch {
+                    /* keep looking */
+                }
             }
         }
     }
     return undefined;
 }
+
+/** Windows ships consoles as `piper.exe` / `espeak-ng.exe`; PATH lookups must add PATHEXT. */
+export function binaryCandidates(
+    dir: string,
+    binary: string,
+    platform: NodeJS.Platform = process.platform,
+    pathext: string | undefined = process.env.PATHEXT,
+): string[] {
+    const base = path.join(dir, binary);
+    if (platform !== 'win32') return [base];
+    const extensions = (pathext || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean);
+    return [base, ...extensions.flatMap((ext) => [base + ext, base + ext.toLowerCase()])];
+}
+
 
 function modelSearchDirs(): string[] {
     const configured = process.env.STORYBOARD_PIPER_MODEL_DIR?.trim();
@@ -124,10 +142,20 @@ export interface SynthOptions {
     engine?: LocalEngine;
 }
 
-/** Pure argv builders (unit tested; keeps the spawn path obvious). */
-export function buildPiperArgs(model: string, outPath: string, rate = 1): string[] {
+/**
+ * Pure argv builders (unit tested; keeps the spawn path obvious).
+ *
+ * Two Piper CLIs are in the wild: the classic C++ build (`--output_file`) and
+ * pip's `piper-tts` (piper1-gpl, `--output-file`). Both accept the text on
+ * stdin, so only the output flag differs and a failed first attempt can be
+ * retried with the other spelling.
+ */
+export type PiperArgStyle = 'classic' | 'pip';
+
+export function buildPiperArgs(model: string, outPath: string, rate = 1, style: PiperArgStyle = 'classic'): string[] {
     const lengthScale = (1 / Math.max(0.5, Math.min(2, rate))).toFixed(3);
-    return ['--model', model, '--output_file', outPath, '--length-scale', lengthScale];
+    const outputFlag = style === 'pip' ? '--output-file' : '--output_file';
+    return ['--model', model, outputFlag, outPath, '--length-scale', lengthScale];
 }
 
 export function buildEspeakArgs(outPath: string, rate = 1, voice = 'ar'): string[] {
@@ -191,12 +219,21 @@ export async function synthesizeLocal(options: SynthOptions): Promise<{ path: st
     const temp = `${options.outPath}.part.wav`;
     try {
         if (engine === 'piper') {
-            await runWithInput(
-                status.piper.binary as string,
-                buildPiperArgs(status.piper.model as string, temp, options.rate ?? 1),
-                `${options.text}\n`,
-                180000,
-            );
+            const binary = status.piper.binary as string;
+            const model = status.piper.model as string;
+            const text = `${options.text}\n`;
+            try {
+                await runWithInput(binary, buildPiperArgs(model, temp, options.rate ?? 1, 'classic'), text, 180000);
+            } catch (classicError) {
+                // pip's piper-tts rejects the classic flags; retry with its spelling.
+                await runWithInput(binary, buildPiperArgs(model, temp, options.rate ?? 1, 'pip'), text, 180000).catch(
+                    (pipError) => {
+                        throw new Error(
+                            `فشل Piper: ${(pipError as Error).message} (المحاولة الأولى: ${(classicError as Error).message})`,
+                        );
+                    },
+                );
+            }
         } else {
             await runWithInput(
                 status.espeak.binary as string,

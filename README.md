@@ -389,6 +389,10 @@ npm run dev            # then open http://localhost:3000/storyboard
 - Fast half-resolution preview before the full render; the final video lands in the normal library.
 - Local Arabic TTS: drop `ar_JO-kareem-medium.onnx` into `input/tts/voices` (or `~/.local/share/piper`), or rely on `espeak`.
 - Kill switch: `STORYBOARD_ENABLED=0` (all `/api/storyboard` routes return 404).
+- Termux/Android has no bundled ffmpeg: `npm ci --ignore-scripts && pkg install ffmpeg espeak-ng` (the `ffmpeg-static`
+  postinstall fails on android/arm64). Linux/Windows use the bundled binary.
+- `GET /api/storyboard/capabilities` reports the real state of ffmpeg filters (libass), the detected Arabic font,
+  and the local TTS engines, so a device tells you what it can actually do instead of failing mid-render.
 
 Full guide: [docs/STORYBOARD_PHOTO_MODE.md](docs/STORYBOARD_PHOTO_MODE.md)
 

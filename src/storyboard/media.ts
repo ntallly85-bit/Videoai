@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
-import { BadRequestError, NotFoundError } from '../lib/errors';
+import { BadRequestError, NotFoundError, ServiceUnavailableError } from '../lib/errors';
 import { runFfmpeg } from '../lib/ffmpeg';
 import { resolveFfprobeBinary } from '../lib/video-verifier';
 import { logWarn } from '../shared/logging/runtime-logging';
@@ -27,6 +27,8 @@ export interface MediaProbe {
     pixFmt?: string;
     codec?: string;
     hasAlpha?: boolean;
+    hasAudio?: boolean;
+    hasVideo?: boolean;
 }
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
@@ -86,6 +88,8 @@ export async function probeMedia(file: string, timeoutMs = 20000): Promise<Media
         pixFmt,
         codec,
         hasAlpha: Boolean(pixFmt && /a|rgba|yuva|pal8/.test(pixFmt)),
+        hasAudio: Boolean(audio),
+        hasVideo: Boolean(video),
     };
     const width = Number(video?.width ?? 0);
     const height = Number(video?.height ?? 0);
@@ -182,7 +186,16 @@ export async function ingestImage(projectId: string, buffer: Buffer, originalNam
     fs.writeFileSync(uploadTemp, buffer, { flag: 'wx' });
 
     try {
-        const probe = await probeMedia(uploadTemp);
+        let probe: MediaProbe;
+        try {
+            probe = await probeMedia(uploadTemp);
+        } catch (error) {
+            // A missing ffprobe is a server problem, not a bad upload.
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                throw new ServiceUnavailableError('ffprobe غير متاح على هذا الجهاز، لذا لا يمكن التحقق من الصور.');
+            }
+            throw new BadRequestError('الملف ليس صورة صالحة أو أنه تالف. جرّب صورة JPG أو PNG أخرى.');
+        }
         if (!probe.width || !probe.height) {
             throw new BadRequestError('تعذّر قراءة أبعاد الصورة. تأكد أن الملف صورة صالحة.');
         }
@@ -258,6 +271,9 @@ export async function ingestAudio(projectId: string, buffer: Buffer, originalNam
             probe = await probeMedia(temp);
         } catch {
             throw new BadRequestError('تعذّر قراءة الملف الصوتي. تأكد أن الملف صوت صالح.');
+        }
+        if (!probe.hasAudio) {
+            throw new BadRequestError('الملف لا يحتوي على مسار صوتي. ارفع ملف صوت أو فيديو يحتوي على صوت.');
         }
         if (!probe.durationSec) {
             throw new BadRequestError('تعذّر تحديد مدة الملف الصوتي.');

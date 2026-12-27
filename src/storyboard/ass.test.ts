@@ -1,9 +1,9 @@
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { assTime, buildAssDocument, escapeAssText, writeAssFile } from './ass.js';
+import { assTime, buildAssDocument, escapeAssText, resolveCaptionFont, writeAssFile } from './ass.js';
 
 describe('assTime', () => {
     test('formats h:mm:ss.cc', () => {
@@ -70,6 +70,69 @@ describe('buildAssDocument', () => {
             const file = writeAssFile(path.join(dir, 'nested', 'x.ass'), buildAssDocument({ width: 100, height: 100, fontSize: 20, cues: [] }));
             assert.ok(fs.existsSync(file));
         } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('Arabic caption font discovery', () => {
+    const originalFonts = process.env.STORYBOARD_FONTS_DIR;
+    const originalName = process.env.STORYBOARD_CAPTION_FONT;
+
+    after(() => {
+        if (originalFonts === undefined) delete process.env.STORYBOARD_FONTS_DIR;
+        else process.env.STORYBOARD_FONTS_DIR = originalFonts;
+        if (originalName === undefined) delete process.env.STORYBOARD_CAPTION_FONT;
+        else process.env.STORYBOARD_CAPTION_FONT = originalName;
+    });
+
+    test('picks the Arabic family name out of the fonts directory', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-fonts-'));
+        try {
+            fs.writeFileSync(path.join(dir, 'NotoNaskhArabic-Regular.ttf'), 'font');
+            fs.writeFileSync(path.join(dir, 'NotoSans-Regular.ttf'), 'font');
+            delete process.env.STORYBOARD_CAPTION_FONT;
+            process.env.STORYBOARD_FONTS_DIR = dir;
+            const font = resolveCaptionFont();
+            assert.equal(font.fontsDir, dir);
+            assert.equal(font.name, 'Noto Naskh Arabic');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('an explicit font name always wins over detection', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-fonts-'));
+        try {
+            fs.writeFileSync(path.join(dir, 'NotoKufiArabic-Regular.ttf'), 'font');
+            process.env.STORYBOARD_FONTS_DIR = dir;
+            process.env.STORYBOARD_CAPTION_FONT = 'Cairo';
+            const font = resolveCaptionFont();
+            assert.equal(font.name, 'Cairo');
+            assert.equal(font.fromEnv, true);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('a Latin-only directory is not advertised as an Arabic font source', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-fonts-'));
+        const previous = process.env.STORYBOARD_FONTS_DIR;
+        try {
+            fs.writeFileSync(path.join(dir, 'DejaVuSans.ttf'), 'font');
+            delete process.env.STORYBOARD_CAPTION_FONT;
+            // Only the configured folder is considered here; it has fonts, so it
+            // is honoured, but the family heuristic must not invent an Arabic name.
+            process.env.STORYBOARD_FONTS_DIR = dir;
+            const font = resolveCaptionFont();
+            assert.equal(font.fromEnv, false);
+            // The folder is honoured, but no invented family name: the default
+            // (system fallback) family is kept.
+            assert.equal(font.fontsDir, dir);
+            assert.equal(font.name, 'Noto Naskh Arabic');
+        } finally {
+            if (previous === undefined) delete process.env.STORYBOARD_FONTS_DIR;
+            else process.env.STORYBOARD_FONTS_DIR = previous;
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });

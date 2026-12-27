@@ -16,6 +16,17 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **`mode: 'storyboard'`:** additive job-contract option; AI jobs keep their existing renderer selection, storyboard jobs always use FFmpeg.
 - Kill switch `STORYBOARD_ENABLED=0`, loopback-only API, and a new guide in [docs/STORYBOARD_PHOTO_MODE.md](STORYBOARD_PHOTO_MODE.md).
 
+### Fixed (photo mode — cross-platform review)
+- **Termux:** documented the real install path (`npm ci --ignore-scripts` + `pkg install ffmpeg espeak-ng`) — `ffmpeg-static`'s postinstall exits 1 on android/arm64 and blocks a plain `npm install`.
+- **Windows:** PATH lookups now append `PATHEXT`, so `piper.exe`/`espeak-ng.exe` are found; `fontsdir` in the libass filter is escaped (a `C:` drive letter no longer truncates the filter graph); concat lists are written with forward slashes.
+- **Narration resilience:** a Piper that is detected but fails at runtime (missing onnxruntime, pip vs classic CLI flags) now falls back to eSpeak instead of failing the render; both Piper CLI spellings are attempted; `PATH` now takes precedence over hard-coded fallback directories.
+- **No silent videos:** a render that requested narration fails loudly if the delivered file has no audio stream.
+- **Captions degrade instead of crashing:** ffmpeg filter support (`ass`, `xfade`, `zoompan`, `sidechaincompress`) is probed once and exposed in `/api/storyboard/capabilities`; without libass the video is still produced (text omitted) with a UI warning.
+- **Arabic font discovery:** caption font/folder are auto-detected (Termux `/system/fonts`, Linux Noto, Windows fonts, `~/.fonts`), preferring Naskh, and reported as `captions.arabicFontFound`.
+- **Uploads:** a corrupt image returns 400 (not 500) and a missing `ffprobe` returns 503; audio uploads must contain a real audio stream.
+- **Concurrency:** each render uses its own `render/run_*` work directory, so parallel jobs (or a render racing a preview) can no longer delete each other's segments.
+- **Capabilities are live:** `/capabilities` and `/voices` re-probe installed engines instead of returning a stale boot-time result.
+
 ### Added (2026-08-22 production pass)
 - **`npm run doctor`:** One-command pre-flight health check (ffmpeg/ffprobe, RAM, disk, provider DNS reachability, bundled offline pack, TTS backend) with blocker/warn severities.
 - **`npm run agentic:perspectives`:** One topic → five editorial angles (mechanism/history/impact/howto/myths), batch-rendered with a side-by-side comparison sheet.

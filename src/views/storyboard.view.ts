@@ -544,9 +544,15 @@ export function storyboardPage(_req: Request, cspNonce?: string): string {
       if (!caps.ffmpeg) {
         banner.className = 'sb-banner warn show';
         banner.textContent = 'FFmpeg غير متاح: لن يعمل إنشاء الفيديو. ثبّت ffmpeg أو اضبط FFMPEG_BIN.';
+      } else if (caps.filters && caps.filters.ass === false) {
+        banner.className = 'sb-banner warn show';
+        banner.textContent = 'نسخة FFmpeg هذه بلا libass: سيُنشأ الفيديو بدون نصوص مكتوبة. ثبّت نسخة تدعم libass لعرض النص.';
       } else if (!caps.narration.local.available) {
         banner.className = 'sb-banner info show';
         banner.textContent = 'الصوت المحلي غير جاهز (ثبّت Piper أو eSpeak NG). يمكنك رفع تسجيل صوتي أو اختيار ElevenLabs.';
+      }
+      if (caps.captions && caps.captions.arabicFontFound === false) {
+        toast('لم يُعثر على خط عربي على الجهاز؛ قد تظهر النصوص غير واضحة.');
       }
     } catch (error) {
       toast('تعذّر جلب حالة النظام: ' + error.message);

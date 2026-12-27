@@ -82,6 +82,61 @@ describe('narration routing', () => {
         await assert.rejects(() => synthesizeNarration({ text: '   ', outDir: tmpDir() }), /فارغ/);
     });
 
+    test('a present but broken piper falls back to espeak instead of killing the render', async (t) => {
+        const espeak = detectLocalTts(true).espeak;
+        if (!espeak.available) {
+            t.skip('espeak is not installed in this environment');
+            return;
+        }
+        const dir = tmpDir();
+        const model = path.join(dir, 'ar_JO-kareem-medium.onnx');
+        fs.writeFileSync(model, 'model');
+        const broken = path.join(dir, 'piper');
+        // Detected (binary + model) yet fails at runtime — the classic
+        // "pip install piper-tts went wrong" case on Termux.
+        fs.writeFileSync(broken, `#!${process.execPath}\nprocess.exit(1);\n`, { mode: 0o755 });
+        const previousModel = process.env.STORYBOARD_PIPER_MODEL;
+        try {
+            // The fake piper shadows the real one, while the system espeak
+            // stays reachable (that is what the fallback needs).
+            process.env.PATH = `${dir}${path.delimiter}${ORIGINAL_PATH}`;
+            process.env.STORYBOARD_PIPER_MODEL = model;
+            delete process.env.PREFIX;
+            resetLocalTtsCache();
+            assert.equal(detectLocalTts(true).preferred, 'piper');
+
+            const result = await synthesizeNarration({ text: 'تعذّر بايبر', outDir: dir });
+            assert.equal(result.engine, 'espeak');
+            assert.equal(result.fellBack, true);
+            assert.match(result.fallbackReason ?? '', /Piper/);
+            assert.ok(fs.statSync(result.path).size > 2000);
+        } finally {
+            if (previousModel === undefined) delete process.env.STORYBOARD_PIPER_MODEL;
+            else process.env.STORYBOARD_PIPER_MODEL = previousModel;
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('no usable engine at all fails loudly instead of producing silence', async () => {
+        const dir = tmpDir();
+        try {
+            process.env.PATH = dir;
+            delete process.env.PREFIX;
+            delete process.env.STORYBOARD_PIPER_MODEL;
+            delete process.env.STORYBOARD_PIPER_MODEL_DIR;
+            resetLocalTtsCache();
+            const status = detectLocalTts(true);
+            if (status.preferred) {
+                // A system-wide piper/espeak was found through the fallback
+                // directories; that is a valid machine state, nothing to assert.
+                return;
+            }
+            await assert.rejects(() => synthesizeNarration({ text: 'بلا محرك', outDir: dir }), /لا يوجد محرّك صوت/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test('capabilities reflect the machine state', () => {
         const caps = narrationCapabilities();
         assert.equal(typeof caps.local.available, 'boolean');

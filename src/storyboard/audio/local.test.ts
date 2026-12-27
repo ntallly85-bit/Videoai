@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+    binaryCandidates,
     buildEspeakArgs,
     buildPiperArgs,
     detectLocalTts,
@@ -38,6 +39,18 @@ describe('local TTS argv builders', () => {
     test('espeak uses the Arabic voice and scales words-per-minute', () => {
         assert.deepEqual(buildEspeakArgs('/tmp/out.wav', 1), ['-v', 'ar', '-s', '150', '-w', '/tmp/out.wav']);
         assert.equal(buildEspeakArgs('/tmp/out.wav', 0.8)[3], '120');
+    });
+
+    test('piper supports both the classic and pip CLI output flags', () => {
+        assert.ok(buildPiperArgs('/m/ar.onnx', '/tmp/o.wav').includes('--output_file'));
+        assert.ok(buildPiperArgs('/m/ar.onnx', '/tmp/o.wav', 1, 'pip').includes('--output-file'));
+    });
+
+    test('Windows lookups append PATHEXT so piper.exe is found', () => {
+        const candidatesWindows = binaryCandidates('C:\\tools', 'piper', 'win32', '.EXE;.CMD');
+        assert.ok(candidatesWindows.includes(path.join('C:\\tools', 'piper.exe')));
+        assert.ok(candidatesWindows.includes(path.join('C:\\tools', 'piper.EXE')));
+        assert.deepEqual(binaryCandidates('/usr/bin', 'piper', 'linux'), [path.join('/usr/bin', 'piper')]);
     });
 });
 
@@ -111,6 +124,35 @@ describe('local synthesis', () => {
             const result = await synthesizeLocal({ text: 'مرحبا بكم', outPath: out, engine: 'piper' });
             assert.equal(result.engine, 'piper');
             assert.ok(fs.statSync(out).size > 2000);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('piper CLI flag mismatch is retried with --output-file', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-piper-'));
+        const model = path.join(dir, 'ar_JO-kareem-medium.onnx');
+        fs.writeFileSync(model, 'model');
+        const fake = path.join(dir, 'piper');
+        // Mimics pip's piper-tts: rejects --output_file, honours --output-file.
+        const script = `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (args.includes('--output_file')) { console.error('unrecognized arguments: --output_file'); process.exit(2); }
+const file = args[args.indexOf('--output-file') + 1];
+process.stdin.resume();
+process.stdin.on('end', () => { fs.writeFileSync(file, Buffer.alloc(4400, 1)); });
+`;
+        fs.writeFileSync(fake, script, { mode: 0o755 });
+        try {
+            process.env.PATH = dir;
+            process.env.STORYBOARD_PIPER_MODEL = model;
+            delete process.env.PREFIX;
+            resetLocalTtsCache();
+            const out = path.join(dir, 'voice.wav');
+            const result = await synthesizeLocal({ text: 'مرحبا', outPath: out, engine: 'piper' });
+            assert.equal(result.engine, 'piper');
+            assert.ok(fs.statSync(out).size >= 2000);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }

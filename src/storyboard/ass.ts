@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 /**
@@ -29,6 +30,9 @@ export interface AssDocumentOptions {
 }
 
 const DEFAULT_FONT = 'Noto Naskh Arabic';
+
+/** Families that actually carry Arabic glyphs; only these are worth pointing libass at. */
+const ARABIC_FONT_FILE = /(naskh|kufi|arabic|amiri|lateef|scheherazade)/i;
 
 export function assFontName(): string {
     return process.env.STORYBOARD_CAPTION_FONT?.trim() || DEFAULT_FONT;
@@ -66,7 +70,7 @@ function marginVFor(position: CaptionPosition | undefined, height: number): numb
 
 export function buildAssDocument(options: AssDocumentOptions): string {
     const { width, height, fontSize, cues } = options;
-    const font = options.fontName ?? assFontName();
+    const font = options.fontName ?? resolveCaptionFont().name;
     const header = [
         '[Script Info]',
         'ScriptType: v4.00+',
@@ -110,16 +114,93 @@ export function writeAssFile(file: string, content: string): string {
 /**
  * Optional font directory so libass can find a bundled Arabic font even on
  * systems without fontconfig (Electron/Termux minimal installs).
+ *
+ * Only directories that actually hold an Arabic-capable font are returned:
+ * pointing libass at a Latin-only folder is worse than leaving it to the
+ * system fallback, especially on Android where `/system/fonts` already ships
+ * `NotoNaskhArabic`.
  */
 export function assFontsDir(): string | undefined {
     const configured = process.env.STORYBOARD_FONTS_DIR?.trim();
-    const candidates = [configured ?? '', path.resolve(process.cwd(), 'assets', 'fonts')].filter(Boolean);
+    const candidates = [
+        configured ?? '',
+        path.resolve(process.cwd(), 'assets', 'fonts'),
+        ...platformFontDirs(),
+        ...(configured ? [] : homeFontDirs()),
+    ].filter(Boolean);
     for (const dir of candidates) {
         try {
-            if (fs.existsSync(dir) && fs.readdirSync(dir).some((name) => /\.(ttf|otf)$/i.test(name))) return dir;
+            if (!fs.existsSync(dir)) continue;
+            const entries = fs.readdirSync(dir);
+            if (entries.some((name) => /\.(ttf|otf)$/i.test(name) && ARABIC_FONT_FILE.test(name))) return dir;
+            // An explicitly configured folder is honoured even without Arabic files.
+            if (dir === configured && entries.some((name) => /\.(ttf|otf)$/i.test(name))) return dir;
         } catch {
             /* keep looking */
         }
     }
     return undefined;
 }
+
+function platformFontDirs(): string[] {
+    if (process.platform === 'android' || String(process.env.PREFIX || '').includes('com.termux')) {
+        return ['/system/fonts'];
+    }
+    if (process.platform === 'win32') {
+        const win = process.env.WINDIR || 'C:\\Windows';
+        return [path.join(win, 'Fonts')];
+    }
+    if (process.platform === 'darwin') {
+        return ['/System/Library/Fonts', '/Library/Fonts'];
+    }
+    return ['/usr/share/fonts/truetype/noto', '/usr/share/fonts/opentype/noto', '/usr/share/fonts/TTF', '/usr/share/fonts'];
+}
+
+function homeFontDirs(): string[] {
+    const home = os.homedir();
+    return [path.join(home, '.local', 'share', 'fonts'), path.join(home, '.fonts')];
+}
+
+/**
+ * Family name implied by the Arabic font we found (best effort). Keeps the
+ * caption style in sync with whatever font is actually installed instead of
+ * hard-coding a family that may be missing on the device.
+ */
+export function resolveCaptionFont(): { name: string; fontsDir?: string; fromEnv: boolean } {
+    const fromEnv = Boolean(process.env.STORYBOARD_CAPTION_FONT?.trim());
+    const fontsDir = assFontsDir();
+    if (fromEnv) return { name: assFontName(), fontsDir, fromEnv };
+    if (!fontsDir) return { name: DEFAULT_FONT, fromEnv };
+    try {
+        const arabic = fs
+            .readdirSync(fontsDir)
+            .filter((name) => /\.(ttf|otf)$/i.test(name) && ARABIC_FONT_FILE.test(name))
+            .sort((left, right) => fontPreference(left) - fontPreference(right))[0];
+        if (arabic) return { name: familyFromFile(arabic) ?? DEFAULT_FONT, fontsDir, fromEnv };
+    } catch {
+        /* fall through to the default family */
+    }
+    return { name: DEFAULT_FONT, fontsDir, fromEnv };
+}
+
+/** Naskh reads best for captions; Kufi is a display face. Lower rank wins. */
+function fontPreference(filename: string): number {
+    if (/naskh/i.test(filename)) return 0;
+    if (/sans.*arabic|arabic.*sans/i.test(filename)) return 1;
+    if (/amiri|lateef|scheherazade/i.test(filename)) return 2;
+    if (/kufi/i.test(filename)) return 3;
+    return 4;
+}
+
+/** `NotoNaskhArabic-Regular.ttf` → `Noto Naskh Arabic`; `Amiri-Regular.ttf` → `Amiri`. */
+function familyFromFile(filename: string): string | undefined {
+    const stem = filename.replace(/\.(ttf|otf)$/i, '').split('-')[0];
+    if (!stem) return undefined;
+    if (/^DejaVu/i.test(stem)) return 'DejaVu Sans';
+    const spaced = stem
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/([A-Za-z])(\d)/g, '$1 $2')
+        .trim();
+    return spaced.length >= 3 ? spaced : undefined;
+}
+

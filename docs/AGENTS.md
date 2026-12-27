@@ -376,3 +376,12 @@ success — costs one provider call), `GET|POST|PATCH|DELETE /api/visual-identit
 
 See also: `docs/SETTINGS_CENTER.md` (settings model, precedence, persistence) and
 `docs/AI_GATEWAYS.md` (gateway kinds, credentials, rotation, failover, API).
+
+## Photo (storyboard) mode — portability constraints
+
+- Storyboard jobs (`mode: 'storyboard'`) bypass the AI pipeline and always use `PhotoFfmpegRenderer`; never route them through `resolveRendererKind()` defaults.
+- Captions are burned with **libass (`ass=` filter)**, not `drawtext`: the bundled `ffmpeg-static` build has libass but **no drawtext/freetype**, and drawtext cannot shape Arabic. Probe availability with `ffmpegSupportsFilter()` and degrade, never crash.
+- No Arabic font is bundled in `assets/fonts`; `resolveCaptionFont()` discovers one (Termux `/system/fonts`, Linux Noto, Windows fonts).
+- Termux has no `ffmpeg-static` binary: `ffmpeg-static`'s postinstall exits 1 on android/arm64, so installs need `npm ci --ignore-scripts` plus `pkg install ffmpeg` (`ffmpegPath()`/`resolveFfprobeBinary()` already prefer `$PREFIX/bin`).
+- TTS: `piper` exists in two CLI flavours (`--output_file` vs `--output-file`) — try both; a broken Piper must fall back to eSpeak rather than fail the job.
+- Every render writes to its own `render/run_*` directory; do not reintroduce fixed temp filenames (parallel jobs would corrupt each other).

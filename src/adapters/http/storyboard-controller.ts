@@ -21,8 +21,10 @@ import {
     updateProject,
 } from '../../storyboard/service';
 import { assetFilePath, assetThumbPath, requireAsset } from '../../storyboard/media';
+import { ffmpegSupportsFilter } from '../../storyboard/render';
 import { narrationCapabilities, listElevenLabsVoices, synthesizeNarration } from '../../storyboard/audio/providers';
 import { detectLocalTts } from '../../storyboard/audio/local';
+import { resolveCaptionFont } from '../../storyboard/ass';
 import { storyboardRoot } from '../../storyboard/paths';
 import { STORYBOARD_LIMITS, storyboardProjectUpdateSchema } from '../../storyboard/types';
 
@@ -56,7 +58,16 @@ export const getCapabilities = (_req: Request, res: Response) => {
     } catch {
         ffmpegAvailable = false;
     }
-    const local = detectLocalTts();
+    const local = detectLocalTts(true);
+    const captionFont = resolveCaptionFont();
+    const filters = ffmpegAvailable
+        ? {
+              ass: ffmpegSupportsFilter('ass'),
+              xfade: ffmpegSupportsFilter('xfade'),
+              zoompan: ffmpegSupportsFilter('zoompan'),
+              sidechaincompress: ffmpegSupportsFilter('sidechaincompress'),
+          }
+        : null;
     res.json({
         success: true,
         data: {
@@ -67,6 +78,12 @@ export const getCapabilities = (_req: Request, res: Response) => {
             localEngines: {
                 piper: { available: local.piper.available, reason: local.piper.reason },
                 espeak: { available: local.espeak.available, reason: local.espeak.reason },
+            },
+            filters,
+            captions: {
+                font: captionFont.name,
+                fontsDir: captionFont.fontsDir,
+                arabicFontFound: Boolean(captionFont.fontsDir) || captionFont.fromEnv,
             },
         },
     });
@@ -175,7 +192,7 @@ export const previewFileHandler = (req: Request, res: Response) => {
 };
 
 export const voicesHandler = async (_req: Request, res: Response) => {
-    const local = detectLocalTts();
+    const local = detectLocalTts(true);
     let elevenLabs: Array<{ id: string; name: string }> = [];
     let elevenLabsError: string | null = null;
     try {

@@ -1,6 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { runFfmpeg } from '../lib/ffmpeg';
+import { runFfmpeg, runFfmpegSync } from '../lib/ffmpeg';
 import { logInfo, logWarn } from '../shared/logging/runtime-logging';
 import { resolveProjectPath } from '../shared/runtime/paths';
 import { listMusicFiles } from '../services/video.service';
@@ -92,12 +93,16 @@ export function buildZoomExpression(motion: StoryboardMotion, frames: number, pr
     }
 }
 
+/** libass filter paths: forward slashes, with `:` and `'` escaped inside the graph. */
+export function filterPath(value: string): string {
+    return value.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+}
+
 function assFilter(assPath: string): string {
     const fontsDir = assFontsDir();
-    const suffix = fontsDir ? `:fontsdir=${fontsDir.replace(/\\/g, '/')}` : '';
-    // Path escaping for libass: colons and backslashes must be escaped.
-    const escaped = assPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-    return `ass='${escaped}'${suffix}`;
+    // `fontsdir` is not quoted, so a Windows `C:` would end the filter's option list.
+    const suffix = fontsDir ? `:fontsdir=${filterPath(fontsDir)}` : '';
+    return `ass='${filterPath(assPath)}'${suffix}`;
 }
 
 function safeBasename(value: string): string {
@@ -153,6 +158,39 @@ export interface StoryboardRenderResult {
     outputPath: string;
     durationSec: number;
     segments: number;
+    /** Degradations accepted to keep the render alive (e.g. no libass). */
+    warnings: string[];
+}
+
+const filterCache = new Map<string, boolean>();
+
+/**
+ * ffmpeg builds differ wildly (this is the main cross-platform risk): a
+ * distro/Termux build may ship without libass or xfade. Probe once instead of
+ * letting a missing filter kill a 10-minute render.
+ */
+export function ffmpegSupportsFilter(name: string): boolean {
+    if (filterCache.has(name)) return filterCache.get(name) as boolean;
+    let supported = true;
+    try {
+        const listing = String(runFfmpegSync(['-hide_banner', '-filters'], { timeoutMs: 20000 }));
+        const names = new Set(
+            listing
+                .split('\n')
+                .map((line) => line.trim().split(/\s+/))
+                .filter((parts) => parts.length >= 3 && /^[A-Z.]{2,3}$/.test(parts[0]))
+                .map((parts) => parts[1]),
+        );
+        supported = names.has(name);
+    } catch (error) {
+        logWarn(`[STORYBOARD] could not list ffmpeg filters, assuming '${name}' exists:`, (error as Error).message);
+    }
+    filterCache.set(name, supported);
+    return supported;
+}
+
+export function __resetFilterCapabilityCache(): void {
+    filterCache.clear();
 }
 
 /**
@@ -178,16 +216,11 @@ export async function renderStoryboardVideo(ctx: RenderContext): Promise<Storybo
     const progress = (percent: number, message: string) => ctx.onProgress?.(Math.max(0, Math.min(99, percent)), message);
     progress(2, 'تجهيز لوحة القصة');
 
-    fs.mkdirSync(paths.renderDir, { recursive: true });
-    for (const stale of fs.readdirSync(paths.renderDir)) {
-        if (/^(seg_|card_|silent_|list_).*\.(mp4|ass|txt)$/.test(stale)) {
-            try {
-                fs.unlinkSync(path.join(paths.renderDir, stale));
-            } catch {
-                /* ignore */
-            }
-        }
-    }
+    // One work directory per render: two jobs for the same project (or a
+    // render racing a preview) can never delete each other's segments, and a
+    // crashed run leaves no stale files behind.
+    const workDir = path.join(paths.renderDir, `run_${randomBytes(4).toString('hex')}`);
+    fs.mkdirSync(workDir, { recursive: true });
 
     // ── 1) Narration: uploads are already on disk, TTS is synthesised + cached ──
     const prepared: PreparedScene[] = [];
@@ -273,10 +306,22 @@ export async function renderStoryboardVideo(ctx: RenderContext): Promise<Storybo
     );
 
     // ── 2) Encode one segment per scene (sequential: phone-friendly memory) ──
+    const warnings: string[] = [];
+    const captionsRequested =
+        block.captionsEnabled &&
+        (sceneData.scenes.some((scene) => Boolean(scene.text?.content)) || Boolean(intro || outro));
+    if (captionsRequested && !ffmpegSupportsFilter('ass')) {
+        const warning =
+            'نسخة ffmpeg الحالية لا تدعم libass، لذلك أُنشئ الفيديو بدون نصوص مكتوبة. ' +
+            'ثبّت ffmpeg مع libass (Termux: pkg install ffmpeg) لعرض النصوص.';
+        warnings.push(warning);
+        logWarn(`[STORYBOARD] ${warning}`);
+    }
+
     const segments: string[] = [];
     for (const [index, entry] of prepared.entries()) {
         assertNotCancelled(ctx);
-        const segmentPath = path.join(paths.renderDir, `seg_${String(index + 1).padStart(3, '0')}.mp4`);
+        const segmentPath = path.join(workDir, `seg_${String(index + 1).padStart(3, '0')}.mp4`);
         progress(
             25 + Math.round((index / prepared.length) * 50),
             `ترميز المشهد ${index + 1}/${prepared.length}`,
@@ -292,7 +337,7 @@ export async function renderStoryboardVideo(ctx: RenderContext): Promise<Storybo
     // ── 3) Join segments ──
     assertNotCancelled(ctx);
     progress(78, 'دمج المشاهد والانتقالات');
-    const silentPath = path.join(paths.renderDir, 'silent.mp4');
+    const silentPath = path.join(workDir, 'silent.mp4');
     const usesCrossfade = timeline.entries.some((entry) => entry.transitionIn);
     if (usesCrossfade) {
         await crossfadeSegments(segments, timeline.entries, silentPath, block, profile, ctx);
@@ -319,6 +364,13 @@ export async function renderStoryboardVideo(ctx: RenderContext): Promise<Storybo
     });
 
     // ── 5) Thumbnail + scene-data bookkeeping ──
+    const expectedAudio = timeline.entries.some((entry, index) => Boolean(prepared[index].audioPath));
+    if (expectedAudio) {
+        const audioCheck = await probeMedia(outputPath);
+        if (!audioCheck.hasAudio) {
+            throw new Error('تم إنتاج فيديو بدون مسار صوتي رغم طلب التعليق الصوتي. لم يُعتمد الملف الناتج.');
+        }
+    }
     progress(95, 'إنشاء الصورة المصغّرة');
     await makePoster(outputPath, path.join(ctx.outputDir, 'thumbnail.jpg'), totalDuration, ctx);
     const finalProbe = await probeMedia(outputPath);
@@ -327,16 +379,14 @@ export async function renderStoryboardVideo(ctx: RenderContext): Promise<Storybo
     sceneData.audioStatus = prepared.some((entry) => entry.audioPath) ? 'available' : 'unavailable';
     fs.writeFileSync(sceneDataPath, JSON.stringify(sceneData, null, 2));
 
-    for (const file of [...segments, silentPath]) {
-        try {
-            fs.unlinkSync(file);
-        } catch {
-            /* cleanup is best effort */
-        }
+    try {
+        fs.rmSync(workDir, { recursive: true, force: true });
+    } catch {
+        /* cleanup is best effort */
     }
     progress(99, 'تم إنشاء الفيديو');
     logInfo(`[STORYBOARD] rendered ${path.basename(outputPath)} (${finalDuration.toFixed(1)}s, ${width}x${height})`);
-    return { outputPath, durationSec: finalDuration, segments: segments.length };
+    return { outputPath, durationSec: finalDuration, segments: segments.length, warnings };
 }
 
 function safeOutputName(title: string | undefined): string {
@@ -392,7 +442,7 @@ async function encodeImageSegment(
         filters.push(`[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1,${tail}[vbase]`);
     }
 
-    if (entry.text?.content) {
+    if (entry.text?.content && ffmpegSupportsFilter('ass')) {
         const assPath = writeAssFile(
             destination.replace(/\.mp4$/, '.ass'),
             buildAssDocument({
@@ -454,6 +504,7 @@ async function encodeCardSegment(
     ctx: RenderContext,
 ): Promise<void> {
     const { width, height, fps } = block;
+    const captionsSupported = ffmpegSupportsFilter('ass');
     const assPath = writeAssFile(
         path.join(path.dirname(destination), `card_${index}.ass`),
         buildAssDocument({
@@ -486,7 +537,7 @@ async function encodeCardSegment(
             '-y',
             '-f', 'lavfi',
             '-i', `color=c=0x0E1116:s=${width}x${height}:d=${entry.durationSec.toFixed(3)}:r=${fps}`,
-            '-filter_complex', `[0:v]${assFilter(assPath)},format=yuv420p[vout]`,
+            '-filter_complex', captionsSupported ? `[0:v]${assFilter(assPath)},format=yuv420p[vout]` : '[0:v]format=yuv420p[vout]',
             '-map', '[vout]',
             '-t', entry.durationSec.toFixed(3),
             '-r', String(fps),
@@ -503,9 +554,14 @@ async function encodeCardSegment(
     );
 }
 
+/** ffconcat body: posix separators (the demuxer would eat Windows backslashes). */
+export function buildConcatList(segments: string[]): string {
+    return segments.map((file) => `file '${path.resolve(file).replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
+}
+
 async function concatSegments(segments: string[], destination: string, ctx: RenderContext): Promise<void> {
     const listPath = path.join(path.dirname(destination), 'list_concat.txt');
-    fs.writeFileSync(listPath, segments.map((file) => `file '${file.replace(/'/g, "'\\''")}'`).join('\n'), 'utf8');
+    fs.writeFileSync(listPath, buildConcatList(segments), 'utf8');
     await runGuarded(
         ['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', '-movflags', '+faststart', destination],
         ctx,

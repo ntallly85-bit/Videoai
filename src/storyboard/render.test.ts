@@ -9,7 +9,7 @@ import { detectLocalTts, resetLocalTtsCache } from './audio/local.js';
 import { compileStoryboard } from './compiler.js';
 import { probeMedia } from './media.js';
 import { projectPaths, readAssetIndex } from './paths.js';
-import { renderStoryboardVideo } from './render.js';
+import { buildConcatList, filterPath, renderStoryboardVideo } from './render.js';
 import { addImage, createProject, deleteProject, getProject, updateProject } from './service.js';
 import type { CompiledSceneData } from './compiler.js';
 
@@ -170,5 +170,24 @@ describe('storyboard renderer', () => {
                 }),
             /لوحة القصة/,
         );
+    });
+});
+
+describe('cross-platform ffmpeg arguments', () => {
+    test('concat lists use forward slashes so Windows paths survive the demuxer', () => {
+        const list = buildConcatList([path.join('C:', 'Users', 'me', 'seg_001.mp4')]);
+        assert.ok(list.startsWith("file '"));
+        assert.ok(!list.includes('\\'), list);
+        assert.ok(list.endsWith("seg_001.mp4'"), list);
+    });
+
+    test('apostrophes in paths stay parseable', () => {
+        const list = buildConcatList(["/tmp/a'b/seg_001.mp4"]);
+        assert.equal(list, "file '/tmp/a'\\''b/seg_001.mp4'");
+    });
+
+    test('libass filter paths escape the Windows drive colon', () => {
+        assert.equal(filterPath('C:\\Users\\me\\fonts'), 'C\\:/Users/me/fonts');
+        assert.equal(filterPath("/tmp/it's/clip.ass"), "/tmp/it\\'s/clip.ass");
     });
 });
