@@ -73,6 +73,7 @@ export function dashboardPage(_req: Request, cspNonce?: string): string {
         <div class="control-actions">
           <a class="button" href="/"><i data-lucide="plus-circle" style="width:17px;height:17px;vertical-align:middle;margin-inline-end:5px;"></i> إنشاء فيديو</a>
           <a class="button secondary" href="/settings"><i data-lucide="settings" style="width:17px;height:17px;vertical-align:middle;margin-inline-end:5px;"></i> مركز الإعدادات</a>
+          <a class="button secondary" href="/storyboard"><i data-lucide="images" style="width:17px;height:17px;vertical-align:middle;margin-inline-end:5px;"></i> فيديو من صورك</a>
           <a class="button secondary" href="/ai-providers"><i data-lucide="sparkles" style="width:17px;height:17px;vertical-align:middle;margin-inline-end:5px;"></i> مزوّدو الذكاء الاصطناعي</a>
           <a class="button secondary" href="/jobs"><i data-lucide="activity" style="width:17px;height:17px;vertical-align:middle;margin-inline-end:5px;"></i> مراقبة المهام</a>
         </div>

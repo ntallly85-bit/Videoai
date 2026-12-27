@@ -15,6 +15,7 @@ export function heroSection(totalVideos: number, totalVoices: number, setupSumma
                 </div>
                 <div class="toolbar">
                     <a class="button" href="#workspace"><i data-lucide="terminal" style="width:18px;height:18px"></i> Open Workspace</a>
+                    <a class="button secondary" href="/storyboard"><i data-lucide="images" style="width:18px;height:18px"></i> Create from photos</a>
                     <a class="button secondary" href="${PROJECT_REPOSITORY_URL}" target="_blank" rel="noreferrer"><i data-lucide="github" style="width:18px;height:18px"></i> View Repository</a>
                     <a class="button ghost" href="/llms.txt"><i data-lucide="info" style="width:18px;height:18px"></i> AI Summary</a>
                 </div>

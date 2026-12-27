@@ -1,5 +1,6 @@
 import express, { NextFunction, Request, Response } from 'express';
 import apiRoutes from './adapters/http/api-routes';
+import { storyboardRoutes } from './adapters/http/storyboard-routes';
 import viewRoutes from './adapters/http/view-routes';
 import fileRoutes from './adapters/http/file-routes';
 import agenticRoutes from './adapters/http/agentic-controller.js';
@@ -166,6 +167,8 @@ app.post(
     asyncHandler(startJobController),
 );
 
+// Photo storyboard API (additive): loopback-only, isolated storage, FFmpeg render.
+app.use('/api/storyboard', storyboardRoutes);
 app.use('/api', apiRoutes);
 app.use(fileRoutes);
 app.use(viewRoutes);

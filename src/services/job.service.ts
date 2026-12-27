@@ -315,6 +315,14 @@ async function runRenderPipeline(jobId: string, outputDir: string): Promise<void
             shouldCancel: () => isCancelRequested(jobId),
             exportCaptions: opts.exportCaptions,
             captionCueMode: opts.captionMode === 'word' ? 'word' : 'sentence',
+            onProgress: (percent, message) => {
+                if (isCancelRequested(jobId)) return;
+                jobStore.set(jobId, {
+                    stage: 'render',
+                    progress: Math.min(99, 75 + Math.round((Math.max(0, Math.min(100, percent)) / 100) * 24)),
+                    message,
+                });
+            },
         });
 
         assertNotCancelled(jobId);

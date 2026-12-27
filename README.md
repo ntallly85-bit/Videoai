@@ -370,6 +370,27 @@ Use `[Visual: ...]` tags for frame-perfect scene control:
 | **🤖 Local AI Generation**   | ComfyUI (SD1.5/SDXL), CogVideoX (T2V), AnimateDiff (I2V), Real-ESRGAN (upscale), rembg (bg removal) |
 | **🧠 AI Intelligence**       | Beat-sync, CLIP semantic matching, script enhancement, multi-language subs, storyboard gen      |
 | **🔌 AI Job Queue**          | Serial AI processing — runs one AI job at a time (6GB RAM safe)                                 |
+| **📷 Video From Your Photos** | Independent photo→video mode (`/storyboard`): your images, motion, transitions, captions and narration — no AI generation, works offline |
+| **🗣️ Offline Narration**      | Photo mode narrates Arabic offline via `piper`/`espeak`, ElevenLabs optional; capability detection picks the best engine |
+
+---
+
+## 📷 Video From Your Photos (no AI)
+
+A second, fully independent production path: upload photos, and VideoAI animates them (Ken Burns),
+joins them with fades/cuts, burns captions and narrates each scene — locally, with no image/video model
+and no API key. It never touches the AI pipeline, its providers, or its stored settings.
+
+```bash
+npm run dev            # then open http://localhost:3000/storyboard
+```
+
+- Per-scene duration, motion, transition, colour grade, caption and narration (TTS or your own recording).
+- Fast half-resolution preview before the full render; the final video lands in the normal library.
+- Local Arabic TTS: drop `ar_JO-kareem-medium.onnx` into `input/tts/voices` (or `~/.local/share/piper`), or rely on `espeak`.
+- Kill switch: `STORYBOARD_ENABLED=0` (all `/api/storyboard` routes return 404).
+
+Full guide: [docs/STORYBOARD_PHOTO_MODE.md](docs/STORYBOARD_PHOTO_MODE.md)
 
 ---
 

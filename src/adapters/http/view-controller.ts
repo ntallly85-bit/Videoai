@@ -11,6 +11,7 @@ import { resolveProjectPath } from '../../shared/runtime/paths';
 import { dashboardPage } from '../../views/dashboard.view';
 import { aiProvidersPage } from '../../views/ai-providers.view';
 import { settingsPage } from '../../views/settings.view';
+import { storyboardPage } from '../../views/storyboard.view';
 
 export const renderHome = (req: Request, res: Response) => {
     const { videos, setupStatus, musicFiles, voiceFiles } = portalAppService.getHomePageData(req);
@@ -27,6 +28,23 @@ export const renderAiProviders = (req: Request, res: Response) => {
 
 export const renderSettings = (req: Request, res: Response) => {
     res.type('html').send(settingsPage(req, res.locals.cspNonce));
+};
+
+export const renderStoryboard = (req: Request, res: Response) => {
+    if (process.env.STORYBOARD_ENABLED === '0') {
+        res.status(404)
+            .type('html')
+            .send(
+                layout(`Storyboard disabled | ${PROJECT_NAME}`, '<section><h1>وضع الصور معطّل</h1><p class="muted">أعد تشغيل الخادم بدون STORYBOARD_ENABLED=0 لتفعيله.</p><a class="button secondary" href="/">رجوع</a></section>', {
+                    cspNonce: res.locals.cspNonce,
+                    robots: 'noindex, nofollow',
+                    lang: 'ar',
+                    dir: 'rtl',
+                }),
+            );
+        return;
+    }
+    res.type('html').send(storyboardPage(req, res.locals.cspNonce));
 };
 
 export const renderWatch = (req: Request, res: Response) => {

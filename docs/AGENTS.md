@@ -46,6 +46,7 @@ Hexagonal architecture with layers:
 - `public/` — Served by web portal
 - `remotion/` — React video compositions
 - `src/agentic/` — **Agentic video pipeline** (fully agent-controlled)
+- `src/storyboard/` — **Photo mode** (photos → video, no AI); see `docs/STORYBOARD_PHOTO_MODE.md`
 - `bin/agentic-run.ts` — one-shot CLI to generate a video from a topic
 - `bin/agentic-batch.ts` — generate + verify multiple videos
 - `skills/agentic-video/SKILL.md` — canonical agent-driving doc
@@ -101,6 +102,22 @@ approve/reject, and the final render gate).
 **The legacy `npm run generate` workflow (`src/video-generator.ts`,
 `src/lib/script-parser.ts`, `input/scripts/input-scripts.json`) is UNCHANGED** — the
 agentic system is purely additive.
+
+## Photo mode (photos → video, independent of the AI pipeline)
+
+`src/storyboard/` turns uploaded images into a video without any image/video model:
+`media.ts` (ingest/normalize/thumbnail/dedupe) → `compiler.ts` (scenes + timeline) →
+`render.ts` (per-scene encode → concat → final encode) → `service.ts` (projects, preview, render
+enqueue). Narration comes from `audio/providers.ts`: `piper` → `espeak` → optional ElevenLabs,
+with capability detection and content-hash caching.
+
+Rules that keep the AI path intact:
+
+- `mode: 'storyboard'` is the only switch; `resolveRendererKind()` sends those jobs to the FFmpeg
+  renderer and leaves every AI job's renderer choice untouched.
+- All routes live under `/api/storyboard`, are loopback-only, and disappear when `STORYBOARD_ENABLED=0`.
+- Testing a storyboard render needs `ffmpeg` on PATH; a full-suite run also needs the `ffmpeg-static`
+  binary (`node node_modules/ffmpeg-static/install.js`) or ~50 media tests fail with `ENOENT`.
 
 ## Common Commands
 

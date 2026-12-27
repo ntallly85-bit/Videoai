@@ -9,6 +9,13 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added (photo mode)
+- **Video from your photos (`/storyboard`):** an independent production path that turns an uploaded photo set into a finished video — per-scene Ken Burns motion, fades/cuts, colour grades, ASS captions and narration — with no image/video model, no provider keys and no change to the AI pipeline.
+- **Multi-provider narration:** `piper` (Arabic voice models) → `espeak` → optional ElevenLabs, with capability detection, a `recommended` engine, content-hash caching and automatic local fallback.
+- **Fast previews:** half-resolution storyboard preview rendered outside the job queue, with signature caching so unchanged projects re-open instantly.
+- **`mode: 'storyboard'`:** additive job-contract option; AI jobs keep their existing renderer selection, storyboard jobs always use FFmpeg.
+- Kill switch `STORYBOARD_ENABLED=0`, loopback-only API, and a new guide in [docs/STORYBOARD_PHOTO_MODE.md](STORYBOARD_PHOTO_MODE.md).
+
 ### Added (2026-08-22 production pass)
 - **`npm run doctor`:** One-command pre-flight health check (ffmpeg/ffprobe, RAM, disk, provider DNS reachability, bundled offline pack, TTS backend) with blocker/warn severities.
 - **`npm run agentic:perspectives`:** One topic → five editorial angles (mechanism/history/impact/howto/myths), batch-rendered with a side-by-side comparison sheet.
