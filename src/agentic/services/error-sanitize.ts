@@ -11,9 +11,9 @@ const BEARER_RE = /(Bearer\s+)[A-Za-z0-9._-]+/gi;
 const BASIC_RE = /(Basic\s+)[A-Za-z0-9+/=]+/gi;
 // Provider-style headers/fields (e.g. "xi-api-key: abc123", "apiKey=abc123",
 // "Authorization: abc") that do NOT use a Bearer prefix.
-const HEADER_KEY_RE = /\b(x[-_]?api[-_]?key|api[-_]?key|apikey|authorization|secret)\b(\s*[:=]\s*["']?)([A-Za-z0-9._\-]{6,})["']?/gi;
+const HEADER_KEY_RE = /\b(x[-_]?api[-_]?key|api[-_]?key|apikey|authorization|secret)\b(\s*[:=]\s*["']?)([A-Za-z0-9._-]{6,})["']?/gi;
 // OpenAI/Anthropic-style literal keys ("sk-...", "sk-ant-...") inline in text.
-const SK_KEY_RE = /\bsk-[A-Za-z0-9._\-]{6,}/g;
+const SK_KEY_RE = /\bsk-[A-Za-z0-9._-]{6,}/g;
 
 /** Sanitize an error message to remove sensitive information */
 export function sanitizeError(error: unknown): string {
