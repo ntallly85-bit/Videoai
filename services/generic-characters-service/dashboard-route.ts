@@ -71,6 +71,8 @@ type CastMember = {
 };
 type Scene = {
     text?: string; narration?: string; description?: string; duration_sec?: number;
+    env?: string;
+    shots?: Array<Record<string, unknown>>;
     characters?: Array<Record<string, unknown>>;
 };
 type Story = {
@@ -309,8 +311,14 @@ function sceneEditor(si: number, sc: Scene): string {
       <label>وصف الحدث <textarea data-f="description" rows="2">${esc(sc.description ?? '')}</textarea></label>
       <label>نص الشاشة (الترجمة) <textarea data-f="text" rows="2">${esc(sc.text ?? '')}</textarea></label>
       <label>نص التعليق الصوتي <textarea data-f="narration" rows="2">${esc(sc.narration ?? '')}</textarea></label>
+      <input type="hidden" data-keep value="${esc(JSON.stringify({ env: sc.env || '', shots: sc.shots || [], characters: (sc.characters || []).map((c) => ({ ref_id: (c as Record<string, unknown>).ref_id || '' })) }))}">
       <div class="chars">${chars.map((c) => charEditor(c as Record<string, unknown>)).join('')}</div>
       <button type="button" data-add-char="1">+ إضافة شخصية لهذا المشهد</button>
+      <div class="scene-preview">
+        <button type="button" data-scene-preview="1">▶ معاينة متحركة للمشهد</button>
+        <span class="hint">${sc.shots && sc.shots.length ? `${sc.shots.length} لقطة سينمائية — المعاينة تولّد مقطعًا قصيرًا من اللقطات الحالية كما ستظهر في الفيديو` : 'هذا المشهد بلا لقطات سينمائية (يُنتج كصورة ثابتة) — أعد تحليل السكربت لإنشاء اللقطات'}</span>
+      </div>
+      <video class="scenevideo hidden" controls muted loop playsinline preload="none"></video>
     </section>`;
 }
 
@@ -361,6 +369,7 @@ function pageHtml(story: Story = DEFAULT_STORY, currentFile = '', message = '', 
   button.danger{background:#a33} button.primary{background:#1d9e75;font-size:17px;padding:13px 20px;width:100%}
   button.analyze{background:#2f6fd8;font-size:17px;padding:13px 20px;width:100%}
   .scene{background:#201a33;border:1px solid #3d3358;border-radius:12px;padding:12px;margin:14px 0}
+  .scene-preview{margin-top:10px} .scenevideo{display:block;width:200px;max-width:60vw;margin-top:8px;border-radius:10px}
   .scenehead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
   .dur{color:#b9aed6;font-size:13px}
   .char{display:flex;gap:10px;background:#191327;border-radius:10px;padding:10px;margin:10px 0}
@@ -546,6 +555,62 @@ function refreshPreview(charEl){
   img.src = '/generic-characters/charpreview?cfg=' + encodeURIComponent(JSON.stringify(cfg));
 }
 function refreshAllPreviews(){ document.querySelectorAll('[data-char]').forEach(refreshPreview); }
+function previewScene(btn){
+  const sec = btn.closest('[data-scene]');
+  const vid = sec.querySelector('.scenevideo');
+  const hint = sec.querySelector('.scene-preview .hint');
+  if (!vid) return;
+  if (!vid.classList.contains('hidden') && vid.src) { vid.play(); return; }
+  btn.disabled = true;
+  if (hint) hint.textContent = 'جارٍ توليد المعاينة المتحركة… قد تستغرق ثوانٍ على الهاتف.';
+  const sc = {};
+  sec.querySelectorAll(':scope > label textarea').forEach(t=>{ sc[t.dataset.f] = t.value; });
+  const durEl = sec.querySelector('[data-dur]');
+  if (durEl && durEl.dataset.dur) sc.duration_sec = parseFloat(durEl.dataset.dur);
+  // carry director shots/env + ref_ids exactly like the save path, so the
+  // preview renders the same shots that will be saved
+  const keep = sec.querySelector('[data-keep]');
+  if (keep && keep.value) {
+    try {
+      const kept = JSON.parse(keep.value);
+      if (kept.env) sc.env = kept.env;
+      if (Array.isArray(kept.shots) && kept.shots.length) sc.shots = kept.shots;
+      if (Array.isArray(kept.characters)) {
+        sec.querySelectorAll('[data-char]').forEach((cEl, ci)=>{
+          const orig = kept.characters[ci];
+          if (orig && orig.ref_id) cEl.dataset.refId = orig.ref_id;
+        });
+      }
+    } catch (err) {}
+  }
+  sc.characters = [];
+  sec.querySelectorAll('[data-char]').forEach(c=>{
+    const cc = collectChar(c);
+    if (c.dataset.refId) cc.ref_id = c.dataset.refId;
+    sc.characters.push(cc);
+  });
+  const payload = { story: {
+    title: document.querySelector('[name="title2"]').value,
+    subtitle: document.querySelector('[name="subtitle"]').value,
+    palette: ${JSON.stringify(DEFAULT_PALETTE)},
+    characters: [], scenes: [sc]
+  }};
+  fetch('/generic-characters/scenepreview', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(payload)
+  }).then(async r=>{
+    if (!r.ok) throw new Error(await r.text());
+    const blob = await r.blob();
+    vid.src = URL.createObjectURL(blob);
+    vid.classList.remove('hidden');
+    vid.load();
+    vid.play().catch(()=>{});
+    if (hint) hint.textContent = 'معاينة متحركة من لقطات المشهد الحالية (تُحفظ اللقطات كما هي عند الحفظ).';
+  }).catch(err=>{
+    if (hint) hint.textContent = 'تعذّر توليد المعاينة: ' + err.message;
+  }).finally(()=>{ btn.disabled = false; });
+}
 document.addEventListener('change', e=>{
   const c = e.target.closest('[data-char]');
   if (c) refreshPreview(c);
@@ -557,8 +622,29 @@ document.getElementById('storyForm').addEventListener('submit', e=>{
     s.querySelectorAll(':scope > label textarea').forEach(t=>{ sc[t.dataset.f] = t.value; });
     const durEl = s.querySelector('[data-dur]');
     if (durEl && durEl.dataset.dur) sc.duration_sec = parseFloat(durEl.dataset.dur);
+    // preserve director shots/env + character ref_ids exactly as analyzed,
+    // so saving never silently downgrades a cinematic scene to static
+    const keep = s.querySelector('[data-keep]');
+    if (keep && keep.value) {
+      try {
+        const kept = JSON.parse(keep.value);
+        if (kept.env) sc.env = kept.env;
+        if (Array.isArray(kept.shots) && kept.shots.length) sc.shots = kept.shots;
+        if (Array.isArray(kept.characters)) {
+          const byIndex = kept.characters;
+          s.querySelectorAll('[data-char]').forEach((cEl, ci)=>{
+            const orig = byIndex[ci];
+            if (orig && orig.ref_id) cEl.dataset.refId = orig.ref_id;
+          });
+        }
+      } catch (err) {}
+    }
     sc.characters = [];
-    s.querySelectorAll('[data-char]').forEach(c=> sc.characters.push(collectChar(c)));
+    s.querySelectorAll('[data-char]').forEach(c=>{
+      const cc = collectChar(c);
+      if (c.dataset.refId) cc.ref_id = c.dataset.refId;
+      sc.characters.push(cc);
+    });
     scenes.push(sc);
   });
   if (!scenes.length) {
@@ -582,6 +668,8 @@ document.getElementById('storyForm').addEventListener('click', e=>{
   if (e.target.closest('[data-remove-char]')) { removeChar(e.target.closest('[data-remove-char]')); return; }
   const ac = e.target.closest('[data-add-char]');
   if (ac) { addChar(ac); return; }
+  const pv = e.target.closest('[data-scene-preview]');
+  if (pv) { previewScene(pv); return; }
 });
 const addSceneBtn = document.getElementById('addSceneBtn');
 if (addSceneBtn) addSceneBtn.addEventListener('click', ()=>{ addScene(); });
@@ -656,6 +744,51 @@ router.get('/charpreview', (req: Request, res: Response) => {
     });
 });
 
+// Animated per-scene preview: renders the scene's current cinematic shots
+// (exactly as they will appear in the final video) into a short silent MP4.
+// The browser sends the whole edited story; we render only the requested
+// scene index. Scenes without shots fall back to the legacy static frame,
+// still as a (static) clip so the button never dead-ends.
+router.post('/scenepreview', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const storyIn = (body.story ?? {}) as Story;
+    const scenes = Array.isArray(storyIn.scenes) ? storyIn.scenes : [];
+    // the browser sends exactly the one edited scene to preview
+    const scene = scenes[0];
+    if (!scene) {
+        res.status(400).type('text/plain').send('لا يوجد مشهد للمعاينة');
+        return;
+    }
+    // Re-attach director shots: the browser form does not carry them, so the
+    // preview re-directs from the scene text with the same director rules.
+    const previewStory: Story = {
+        title: storyIn.title || 'معاينة',
+        subtitle: storyIn.subtitle || '',
+        palette: storyIn.palette,
+        characters: Array.isArray(storyIn.characters) ? storyIn.characters : [],
+        scenes: [{ ...scene, duration_sec: scene.duration_sec || 4 }],
+    };
+    const payload = JSON.stringify({ story: previewStory });
+    const child = spawn(pythonBin(), ['-c', SCENE_PREVIEW_SCRIPT], { cwd: SERVICE_DIR });
+    const chunks: Buffer[] = [];
+    let err = '';
+    const killer = setTimeout(() => { child.kill('SIGKILL'); }, 180_000);
+    child.stdout.on('data', (d) => { chunks.push(d as Buffer); });
+    child.stderr.on('data', (d) => { err += String(d); });
+    child.stdin.write(payload);
+    child.stdin.end();
+    child.on('error', () => { clearTimeout(killer); res.status(500).type('text/plain').send('scene preview failed to start'); });
+    child.on('close', (code) => {
+        clearTimeout(killer);
+        const out = Buffer.concat(chunks);
+        if (code === 0 && out.length > 5000) {
+            res.type('mp4').send(out);
+        } else {
+            res.status(500).type('text/plain').send(`scene preview failed: ${err.slice(-300)}`);
+        }
+    });
+});
+
 router.get('/download', (_req: Request, res: Response) => {
     const p = path.join(OUT_DIR, 'short.mp4');
     if (fs.existsSync(p)) {
@@ -725,6 +858,54 @@ bg.alpha_composite(img)
 buf = BytesIO()
 bg.convert("RGB").save(buf, format="PNG")
 sys.stdout.buffer.write(buf.getvalue())
+`;
+
+// Renders ONE scene (as sent by the browser) to a short silent MP4 on
+// stdout. Uses the same director/stage engine as the final render, so the
+// preview is truthful. If the scene has no shots yet, the director creates
+// them from its text; the final save reuses the same rules, keeping preview
+// and saved story consistent.
+const SCENE_PREVIEW_SCRIPT = `
+import sys, json, io, os, tempfile, shutil, subprocess
+sys.path.insert(0, ".")
+from pathlib import Path
+data = json.loads(sys.stdin.read() or "{}")
+story = data.get("story") or {}
+scenes = story.get("scenes") or []
+if not scenes:
+    sys.exit("no scene")
+sc = scenes[0]
+# ensure director shots exist (same rules as analyzer)
+if not sc.get("shots"):
+    try:
+        from director import direct_story
+        cast = {c.get("id"): c for c in (story.get("characters") or []) if c.get("id")}
+        # synthesize cast entries from scene characters when the browser
+        # sent an empty cast list
+        if not cast:
+            for i, ch in enumerate(sc.get("characters") or []):
+                ref = ch.get("ref_id") or f"c{i+1}"
+                cast[ref] = {"id": ref, "name": ch.get("name") or "", "base": ch.get("base") or "man", "role": ch.get("role") or ""}
+                ch.setdefault("ref_id", ref)
+        story2 = {"characters": list(cast.values()), "scenes": [sc]}
+        direct_story(story2)
+        sc = story2["scenes"][0]
+    except Exception as e:
+        sys.stderr.write(f"director skipped: {e}")
+# render via the real engine into a temp mp4, then stream bytes to stdout
+tmp = Path(tempfile.mkdtemp(prefix="gcs_preview_"))
+story_file = tmp / "story.json"
+out_file = tmp / "preview.mp4"
+story_file.write_text(json.dumps(story, ensure_ascii=False), encoding="utf-8")
+try:
+    r = subprocess.run([sys.executable, "make_video.py", "--story", str(story_file), "--out", str(out_file)],
+                       capture_output=True, text=True, timeout=170)
+    if r.returncode != 0 or not out_file.exists():
+        sys.stderr.write((r.stderr or "")[-1500:])
+        sys.exit(2)
+    sys.stdout.buffer.write(out_file.read_bytes())
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
 `;
 
 export default router;

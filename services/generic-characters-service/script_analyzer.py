@@ -89,6 +89,14 @@ NAME_STOP = {
     "عم", "وجد", "عاد", "عادت", "فرحت", "فرح", "ابتسمت", "حزينة", "حزين",
     "صغيرة", "صغير", "كبيرة", "كبير", "جديدة", "جديد", "أول", "أخير",
     "قليلًا", "قليلاً", "قليل", "كثير", "كل", "النهاية", "البداية", "الأيام",
+    # common verbs / pronouns / adverbs that recur but are never names
+    "خرج", "خرجت", "دخل", "دخلت", "مشى", "يمشي", "ركض", "جرى", "ذهب", "عاد", "عادت",
+    "يبحث", "بحث", "نطق", "قال", "قالت", "شاهد", "رأى", "رأت", "نظر", "ينظر", "حوله", "حولها",
+    "عنها", "عنه", "منها", "منه", "لها", "له", "معًا", "معا", "وهما", "وهو", "وهي",
+    "أمسك", "حمل", "أخذ", "جلس", "جلست", "جلسا", "وقف", "وقفت", "أشار", "لوّح", "اقترب", "اقتربت",
+    "يرسم", "يرسمان", "يلعب", "يلعبان", "ضحك", "ضحكا", "فرح", "فرحين", "سعيد", "سعيدة",
+    "صديقه", "صديقته", "صديقيه", "أخيه", "أخته", "منزله", "منزلها", "بيده", "بيدها",
+    "الآن", "اليوم", "أمس", "غدًا", "هناك", "هنا", "أين", "متى", "كيف", "لماذا",
 }
 DIALOGUE_VERBS = ("قال", "قالت", "سأل", "سألت", "أجاب", "أجابت", "ردّ", "ردت", "صرخ", "همس", "نطق", "تحدث", "حدّث")
 
@@ -96,6 +104,14 @@ DIALOGUE_VERBS = ("قال", "قالت", "سأل", "سألت", "أجاب", "أج�
 def _norm(text: str) -> str:
     text = unicodedata.normalize("NFKC", text or "")
     return text
+
+
+def _clean_token(tok: str) -> str:
+    """Strip attached punctuation/clitics so 'ليلى،' and 'سامي.' count as
+    the bare name 'ليلى' / 'سامي'."""
+    t = tok.strip("،؛.!؟?؛:«»\"'()[]")
+    t = t.lstrip("و") if len(t) > 3 else t
+    return t
 
 
 def _contains_any(text: str, words) -> bool:
@@ -200,6 +216,7 @@ def extract_characters(scenes_text):
     contexts = {}
     for idx, st in enumerate(scenes_text):
         for tok in token_re.findall(st):
+            tok = _clean_token(tok)
             if tok in NAME_STOP or tok.startswith("ال"):
                 continue
             freq[tok] += 1
@@ -208,9 +225,11 @@ def extract_characters(scenes_text):
     strong = Counter()
     for st in scenes_text:
         for m in re.findall(r"(?:يا|أيها|أيتها)\s+([\u0600-\u06FF]{2,18})", st):
+            m = _clean_token(m)
             if m not in NAME_STOP:
                 strong[m] += 1
         for m in re.findall(r"([\u0600-\u06FF]{2,18})\s+(?:قال|قالت|سأل|سألت|أجاب|أجابت|ردّ|صرخ|همس)", st):
+            m = _clean_token(m)
             if m not in NAME_STOP:
                 strong[m] += 1
     names = [n for n, c in freq.items() if c >= 2 or strong.get(n, 0) >= 1]
@@ -339,6 +358,12 @@ def analyze_script(script: str, target_seconds: float = 45.0):
                 appears = True
             if si in member["_scenes"] or appears:
                 present.append(member)
+        # dual pronouns (جلسا، عادا، وهما...) mean "both of them": when a
+        # scene refers to the pair without naming anyone, bring the two
+        # most-present cast members on stage together.
+        if not present and len(cast) >= 2 and _contains_any(st, ("جلسا", "عادا", "وهما", "معًا", "معا", "يلعبان", "يرسمان", "ضحكا", "فرحا")):
+            ranked = sorted(cast, key=lambda m: -len(m["_scenes"]))
+            present = ranked[:2]
         present = present[:4]
         if not present:
             present = [cast[0]]
@@ -374,7 +399,7 @@ def analyze_script(script: str, target_seconds: float = 45.0):
         m = dict(member)
         m.pop("_scenes", None)
         public_cast.append(m)
-    return {
+    story = {
         "title": title,
         "subtitle": subtitle,
         "palette": [[[30, 34, 66], [84, 52, 96]], [[24, 44, 52], [46, 96, 88]], [[52, 38, 28], [96, 64, 40]]],
@@ -387,6 +412,15 @@ def analyze_script(script: str, target_seconds: float = 45.0):
             "target_seconds": target_seconds,
         },
     }
+    # cinematic layer: environments + shot lists + actor tracks (additive;
+    # old consumers that ignore "shots" keep working unchanged)
+    try:
+        from director import direct_story
+        story = direct_story(story)
+        story["meta"]["director"] = "shots-v1"
+    except Exception:
+        pass
+    return story
 
 
 if __name__ == "__main__":

@@ -59,7 +59,7 @@ OUTFITS = {
 }
 HEADWEAR = [None, "turban", "crown", "cap", "hat", "hijab", "keffiyeh", "glasses"]
 EXPRESSIONS = ["neutral", "happy", "sad", "angry", "surprised", "thinking", "proud"]
-POSES = ["stand", "walk", "point", "wave", "sit"]
+POSES = ["stand", "walk", "run", "point", "wave", "sit", "reach", "hold"]
 
 
 def _arm(d, shoulder, hand, color, width=40):
@@ -94,10 +94,32 @@ def _body(d, cx, neck_y, hem_y, kind, main, accent, skin, pose):
             hand_pt = (cx + sx * (bot_w // 2 - 14), hip_y + 108)
             if pose == "point" and sx == 1:
                 hand_pt = (cx + sx * (bot_w // 2 + 74), neck_y + 6)
+            elif pose == "point_a" and sx == 1:
+                hand_pt = (cx + sx * (bot_w // 2 + 78), neck_y - 4)
+            elif pose == "point_b" and sx == 1:
+                hand_pt = (cx + sx * (bot_w // 2 + 62), neck_y + 26)
             elif pose == "wave" and sx == 1:
                 hand_pt = (cx + sx * (bot_w // 2 + 56), neck_y - 66)
+            elif pose == "wave_a" and sx == 1:
+                hand_pt = (cx + sx * (bot_w // 2 + 76), neck_y - 84)
+            elif pose == "wave_b" and sx == 1:
+                hand_pt = (cx + sx * (bot_w // 2 + 34), neck_y - 62)
             elif pose == "walk":
                 hand_pt = (cx + sx * (bot_w // 2 - 6), hip_y + 96 + (26 if sx < 0 else -10))
+            elif pose == "run":
+                # bent pumping arms: front arm up, back arm down
+                hand_pt = (cx + sx * (bot_w // 2 + 40), neck_y + 40) if sx > 0 else (cx + sx * (bot_w // 2 + 10), hip_y + 70)
+            elif pose == "sit":
+                # one forearm forward (drawing/writing on a surface)
+                hand_pt = (cx + sx * (bot_w // 2 - 20), hip_y + 60) if sx > 0 else (cx + sx * (bot_w // 2 - 14), hip_y + 108)
+            elif pose == "draw_a" and sx == 1:
+                hand_pt = (cx + sx * (bot_w // 2 - 34), hip_y + 44)
+            elif pose == "draw_b" and sx == 1:
+                hand_pt = (cx + sx * (bot_w // 2 - 6), hip_y + 76)
+            elif pose == "hold":
+                hand_pt = (cx + sx * (bot_w // 2 + 30), hip_y + 30) if sx > 0 else (cx + sx * (bot_w // 2 - 14), hip_y + 108)
+            elif pose == "reach":
+                hand_pt = (cx + sx * (bot_w // 2 + 66), neck_y + 30) if sx > 0 else (cx + sx * (bot_w // 2 - 14), hip_y + 108)
             end = _arm(d, sh, hand_pt, main, width=44)
             _hand(d, end, skin)
         # shoes peeking under hem
@@ -124,10 +146,30 @@ def _body(d, cx, neck_y, hem_y, kind, main, accent, skin, pose):
             hand_pt = (cx + sx * (top_w // 2 + 30), hip_y + 44)
             if pose == "point" and sx == 1:
                 hand_pt = (cx + sx * (top_w // 2 + 104), neck_y + 2)
+            elif pose == "point_a" and sx == 1:
+                hand_pt = (cx + sx * (top_w // 2 + 110), neck_y - 10)
+            elif pose == "point_b" and sx == 1:
+                hand_pt = (cx + sx * (top_w // 2 + 92), neck_y + 26)
             elif pose == "wave" and sx == 1:
                 hand_pt = (cx + sx * (top_w // 2 + 82), neck_y - 72)
+            elif pose == "wave_a" and sx == 1:
+                hand_pt = (cx + sx * (top_w // 2 + 96), neck_y - 92)
+            elif pose == "wave_b" and sx == 1:
+                hand_pt = (cx + sx * (top_w // 2 + 54), neck_y - 64)
             elif pose == "walk":
                 hand_pt = (cx + sx * (top_w // 2 + 40), hip_y + 34 + (20 if sx < 0 else -8))
+            elif pose == "run":
+                hand_pt = (cx + sx * (top_w // 2 + 52), neck_y + 36) if sx > 0 else (cx + sx * (top_w // 2 + 16), hip_y + 60)
+            elif pose == "sit":
+                hand_pt = (cx + sx * (top_w // 2 - 14), hip_y + 56) if sx > 0 else (cx + sx * (top_w // 2 + 30), hip_y + 44)
+            elif pose == "draw_a" and sx == 1:
+                hand_pt = (cx + sx * (top_w // 2 - 30), hip_y + 40)
+            elif pose == "draw_b" and sx == 1:
+                hand_pt = (cx + sx * (top_w // 2 - 2), hip_y + 70)
+            elif pose == "hold":
+                hand_pt = (cx + sx * (top_w // 2 + 46), hip_y + 26) if sx > 0 else (cx + sx * (top_w // 2 + 30), hip_y + 44)
+            elif pose == "reach":
+                hand_pt = (cx + sx * (top_w // 2 + 88), neck_y + 24) if sx > 0 else (cx + sx * (top_w // 2 + 30), hip_y + 44)
             end = _arm(d, sh, hand_pt, main, width=44)
             _hand(d, end, skin)
         # belt / waistband
@@ -137,7 +179,16 @@ def _body(d, cx, neck_y, hem_y, kind, main, accent, skin, pose):
         leg_col = (250, 250, 250) if kind == "sport" else (54, 60, 88)
         if kind == "sport":
             leg_col = accent
-        step = 22 if pose == "walk" else 0
+        step = 22 if pose == "walk" else (46 if pose == "run" else 0)
+        if pose in ("sit", "draw_a", "draw_b"):
+            # thighs horizontal, shins dropped: reads as seated on a bench
+            for sx in (-1, 1):
+                kx, ky = cx + sx * 52, hip_y + int((hem_y - hip_y) * 0.30)
+                fx = kx + sx * 30
+                d.line([kx, ky - 26, fx, hem_y - 8], fill=OUTLINE, width=58, joint="curve")
+                d.line([kx, ky - 26, fx, hem_y - 8], fill=leg_col, width=46, joint="curve")
+                d.ellipse([fx - 34, hem_y - 14, fx + 34, hem_y + 8], fill=SHOE, outline=OUTLINE, width=4)
+            return
         for sx in (-1, 1):
             lx = cx + sx * 52 + (step if sx > 0 else -step // 2)
             pts = [(lx - 42, hip_y + 10), (lx + 42, hip_y + 10), (lx + 40, leg_end), (lx - 40, leg_end)]

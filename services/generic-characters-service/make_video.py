@@ -149,6 +149,136 @@ def title_frame(title, subtitle=""):
     return img
 
 
+# ---------------------------------------------------------------- animated
+def _char_config_for(cfg, cast_by_id):
+    """Merge a scene character entry with its cast definition (ref_id)."""
+    base_cfg = dict(BASE_CHARACTERS.get(cfg.get("base", "man"), BASE_CHARACTERS["man"]))
+    member = cast_by_id.get(cfg.get("ref_id") or "") or {}
+    for src in (member, cfg):
+        role = src.get("role")
+        if role and role in ROLE_COSTUMES:
+            base_cfg.update(ROLE_COSTUMES[role])
+        for k in ("outfit", "hair_style", "hair_color", "skin", "headwear", "beard", "beard_color"):
+            if src.get(k) not in (None, ""):
+                base_cfg[k] = src[k]
+    if cfg.get("expression"):
+        base_cfg["expression"] = cfg["expression"]
+    kind = base_cfg.pop("kind", cfg.get("base") or member.get("base", "man"))
+    return kind, base_cfg
+
+
+def build_sprite_set(scene, cast_by_id):
+    """Pre-render every pose sprite each actor needs in this scene.
+    Returns {ref_id: {pose: image}} plus the actor order list."""
+    from characters import POSES as CHAR_POSES
+    sprites = {}
+    order = []
+    poses_needed = set(CHAR_POSES) | {"stand", "walk", "run", "sit", "point", "wave", "reach", "hold",
+                                      "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b"}
+    for i, cfg in enumerate(scene.get("characters") or []):
+        ref = cfg.get("ref_id") or f"a{i}"
+        order.append(ref)
+        kind, base_cfg = _char_config_for(cfg, cast_by_id)
+        flip = bool(cfg.get("flip"))
+        per_pose = {}
+        for pose in poses_needed:
+            kw = dict(base_cfg)
+            # draw_character accepts any pose string (wave_a/wave_b etc. are
+            # handled inside characters._body); never collapse to "stand".
+            kw["pose"] = pose
+            try:
+                per_pose[pose] = draw_character(kind=kind, size=(420, 760), flip=flip, **kw)
+            except Exception:
+                continue
+        sprites[ref] = per_pose
+    return sprites, order
+
+
+def _frame_diff(a, b):
+    """Mean absolute pixel difference between two RGB frames (0..255)."""
+    import numpy as _np  # local: numpy is optional in the legacy path
+    aa = _np.asarray(a.resize((180, 320)), dtype=_np.int16)
+    bb = _np.asarray(b.resize((180, 320)), dtype=_np.int16)
+    return float(abs(aa - bb).mean())
+
+
+def _draw_caption(img, text):
+    if not text:
+        return img
+    d = ImageDraw.Draw(img)
+    # soft dark band behind the caption for legibility
+    d.rectangle([0, H - 210, W, H], fill=(0, 0, 0))
+    band = Image.new("RGBA", (W, 210), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(band)
+    bd.rectangle([0, 0, W, 210], fill=(18, 14, 26, 190))
+    img.paste(band, (0, H - 210), band)
+    d = ImageDraw.Draw(img)
+    draw_text_block(d, text, W // 2, H - 105, 44, max_w=W - 80)
+    return img
+
+
+def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir, qa_report):
+    """Render a scene as a sequence of moving shots. Returns next frame
+    index. Appends QA evidence to qa_report (motion scores + frame diffs)
+    so the caller can reject a scene that stayed frozen."""
+    from stage import Shot, render_shot_frame, shot_motion_score
+    shots_data = scene.get("shots") or []
+    sprites, _order = build_sprite_set(scene, cast_by_id)
+    idx = first_idx
+    scene_text = scene.get("text", "")
+    for sh_i, shd in enumerate(shots_data):
+        shot = Shot.from_dict(shd)
+        # per-actor expression override from the track
+        local_sprites = {}
+        for ref, per_pose in sprites.items():
+            track = next((a for a in shot.actors if a.get("ref_id") == ref), None)
+            expr = (track or {}).get("expression") if track else None
+            if expr:
+                cfg = next((c for c in scene.get("characters") or [] if (c.get("ref_id") or "") == ref), {})
+                kind, base_cfg = _char_config_for(cfg, cast_by_id)
+                base_cfg["expression"] = expr
+                per_pose = {}
+                for pose in ("stand", "walk", "run", "sit", "point", "wave", "hold", "reach",
+                             "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b"):
+                    kw = dict(base_cfg)
+                    kw["pose"] = pose
+                    try:
+                        per_pose[pose] = draw_character(kind=kind, size=(420, 760), flip=bool(cfg.get("flip")), **kw)
+                    except Exception:
+                        continue
+            local_sprites[ref] = per_pose
+        n = max(1, int(round(shot.duration * FPS)))
+        # QA samples at 4 phases of the shot so a two-phase gesture can
+        # never alias to identical frames at both sampled instants.
+        samples = {}
+        sample_idx = {0, n // 4, n // 2, (3 * n) // 4}
+        for f in range(n):
+            t = f / max(1, n - 1) if n > 1 else 0.0
+            frame = render_shot_frame(shot, t, W, H, local_sprites, palette_pair)
+            frame = _draw_caption(frame, scene_text)
+            if f in sample_idx:
+                samples[f] = frame.copy()
+            frame.save(frames_dir / f"f{idx:06d}.png")
+            idx += 1
+        try:
+            keys = sorted(samples)
+            diff = 0.0
+            for a_i in range(len(keys)):
+                for b_i in range(a_i + 1, len(keys)):
+                    diff = max(diff, _frame_diff(samples[keys[a_i]], samples[keys[b_i]]))
+        except Exception:
+            diff = 0.0
+        qa_report.append({
+            "shot": sh_i, "env": shot.env, "framing": shot.shot,
+            "duration_sec": round(shot.duration, 2),
+            "motion_score": round(shot_motion_score(shot), 3),
+            "frame_diff": round(diff, 3),
+            "actors": [a.get("ref_id") for a in shot.actors],
+            "actions": [a.get("action") for a in shot.actors],
+        })
+    return idx
+
+
 def run(cmd):
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -191,6 +321,11 @@ def main():
     ap.add_argument("--voice", default="ar-EG-SalmaNeural")
     ap.add_argument("--seconds-per-scene", type=float, default=0,
                     help="fixed seconds per scene (0 = auto from audio/text)")
+    ap.add_argument("--legacy", action="store_true",
+                    help="use the old static-frame renderer (one image repeated per scene)")
+    ap.add_argument("--qa", default="", help="write a JSON QA report to this path")
+    ap.add_argument("--min-motion", type=float, default=0.0,
+                    help="reject shots whose frame-diff is below this (0 = report only)")
     a = ap.parse_args()
 
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -236,19 +371,53 @@ def main():
         shutil.copyfile(first_title, frames / f"f{idx:06d}.png")
         idx += 1
     palette = story.get("palette", [[36, 30, 62], [96, 58, 96]])
+    cast_by_id = {}
+    for m in story.get("characters") or []:
+        if m.get("id"):
+            cast_by_id[m["id"]] = m
+    qa_report = []
     for si, sc in enumerate(scenes):
         top = tuple(palette[si % len(palette)][0])
         bot = tuple(palette[si % len(palette)][1]) if len(palette[si % len(palette)]) > 1 else tuple(palette[si % len(palette)][0])
-        n = int(durations[si] * FPS)
-        # Fast path: render the static scene frame once, duplicate the PNG.
-        fr = scene_frame(sc, top, bot, progress=0.5)
-        first = frames / f"f{idx:06d}.png"
-        fr.save(first)
-        idx += 1
-        for _ in range(n - 1):
-            shutil.copyfile(first, frames / f"f{idx:06d}.png")
+        shots = sc.get("shots") or []
+        if shots and not a.legacy:
+            # animated path: rescale shot durations to the scene's audio
+            # duration so narration and motion stay in sync
+            target = durations[si]
+            shot_total = sum(float(s.get("duration_sec") or 0) for s in shots) or target
+            for s in shots:
+                s["duration_sec"] = round(float(s.get("duration_sec") or 0) * target / shot_total, 2)
+            idx = render_scene_animated(sc, cast_by_id, (top, bot), idx, frames, qa_report)
+        else:
+            n = int(durations[si] * FPS)
+            # Legacy fast path: render the static scene frame once, duplicate.
+            fr = scene_frame(sc, top, bot, progress=0.5)
+            first = frames / f"f{idx:06d}.png"
+            fr.save(first)
             idx += 1
+            for _ in range(n - 1):
+                shutil.copyfile(first, frames / f"f{idx:06d}.png")
+                idx += 1
+            qa_report.append({"shot": 0, "env": sc.get("env", "generic"), "framing": "legacy-static",
+                              "duration_sec": round(durations[si], 2), "motion_score": 0.0,
+                              "frame_diff": 0.0, "actors": [c.get("ref_id") for c in sc.get("characters") or []],
+                              "actions": ["legacy-static"]})
     total_frames = idx
+
+    # ---- QA gate: a moving shot must actually move ---------------------
+    frozen = [q for q in qa_report
+              if q.get("framing") != "legacy-static" and q.get("motion_score", 0) > 0.05
+              and q.get("frame_diff", 0) < 0.35]
+    if a.qa:
+        Path(a.qa).write_text(json.dumps({
+            "shots": qa_report,
+            "frozen_shots": frozen,
+            "engine": "legacy" if a.legacy else "cinematic",
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    if frozen and a.min_motion > 0:
+        print(json.dumps({"ok": False, "error": "frozen shots detected",
+                          "frozen": frozen}, ensure_ascii=False))
+        sys.exit(3)
 
     # ---- audio track ----------------------------------------------------
     audio_file = None
@@ -285,7 +454,9 @@ def main():
     dur = probe_duration(a.out)
     print(json.dumps({"ok": True, "output": str(a.out), "duration_sec": round(dur, 2),
                       "frames": total_frames, "scenes": len(scenes),
-                      "audio": ("tts" if scene_audio else ("file" if a.audio else "silent"))}, ensure_ascii=False))
+                      "audio": ("tts" if scene_audio else ("file" if a.audio else "silent")),
+                      "engine": "legacy" if a.legacy else "cinematic",
+                      "frozen_shots": len(frozen)}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
