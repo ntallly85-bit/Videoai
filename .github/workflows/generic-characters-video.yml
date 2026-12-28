@@ -1,0 +1,60 @@
+name: Generic Characters Video (standalone service)
+
+# Independent service: renders a vertical short from a story JSON using ONLY
+# services/generic-characters-service/. It never touches the main project code.
+on:
+  workflow_dispatch:
+    inputs:
+      story_file:
+        description: "Story JSON path inside the repo"
+        required: true
+        default: "services/generic-characters-service/examples/story-sample.json"
+      use_tts:
+        description: "Synthesize Arabic narration with Edge-TTS (true/false)"
+        required: true
+        default: "true"
+      voice:
+        description: "Edge-TTS voice"
+        required: false
+        default: "ar-EG-SalmaNeural"
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core
+          pip install --quiet Pillow edge-tts
+      - name: Render short video
+        env:
+          STORY_FILE: ${{ inputs.story_file }}
+          USE_TTS: ${{ inputs.use_tts }}
+          VOICE: ${{ inputs.voice }}
+        run: |
+          case "$STORY_FILE" in
+            *".."*|/*) echo "Invalid story_file path" >&2; exit 1 ;;
+          esac
+          case "$VOICE" in
+            *[!A-Za-z0-9_-]*|"") echo "Invalid voice" >&2; exit 1 ;;
+          esac
+          cd services/generic-characters-service
+          if [ "$USE_TTS" = "true" ]; then
+            python3 make_video.py --story "../../$STORY_FILE" --tts --voice "$VOICE" --out short.mp4
+          else
+            python3 make_video.py --story "../../$STORY_FILE" --out short.mp4
+          fi
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 short.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generic-characters-short
+          path: services/generic-characters-service/short.mp4
+          if-no-files-found: error

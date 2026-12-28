@@ -1,0 +1,44 @@
+{
+  "title": "لعله خير",
+  "subtitle": "قصة الملك والوزير",
+  "palette": [
+    [[30, 34, 66], [84, 52, 96]],
+    [[52, 36, 40], [110, 66, 52]],
+    [[24, 44, 52], [46, 96, 88]],
+    [[44, 38, 66], [110, 84, 52]]
+  ],
+  "scenes": [
+    {
+      "text": "كان هناك ملكٌ عنده وزيرٌ حكيم",
+      "narration": "كان هناك ملك عنده وزير حكيم",
+      "characters": [
+        {"base": "man", "role": "king", "expression": "proud"},
+        {"base": "man", "role": "vizier", "expression": "happy"}
+      ]
+    },
+    {
+      "text": "قطع الملك إصبعه أثناء الصيد فغضب",
+      "narration": "قطع الملك إصبعه أثناء الصيد فغضب",
+      "characters": [
+        {"base": "man", "role": "king", "expression": "angry"},
+        {"base": "man", "role": "vizier", "expression": "thinking"}
+      ]
+    },
+    {
+      "text": "قال الوزير لعله خير فسجنه الملك",
+      "narration": "قال الوزير لعله خير فسجنه الملك",
+      "characters": [
+        {"base": "man", "role": "king", "expression": "angry"},
+        {"base": "man", "role": "vizier", "expression": "sad"}
+      ]
+    },
+    {
+      "text": "نجا الملك لأن إصبعه كان مقطوعًا",
+      "narration": "نجا الملك لأن إصبعه كان مقطوعا",
+      "characters": [
+        {"base": "man", "role": "king", "expression": "surprised"},
+        {"base": "man", "role": "vizier", "expression": "proud"}
+      ]
+    }
+  ]
+}
