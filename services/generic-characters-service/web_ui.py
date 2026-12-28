@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Generic Characters Service — web UI (independent, no extra dependencies).
+Generic Characters Studio — smart web UI (independent, no extra dependencies).
+
+Flow (4 steps):
+  1. Paste the full script  ->  2. "حلّل السكربت وأنشئ المشاهد" (offline analyzer)
+  -> 3. Review/edit scenes & cast cards  ->  4. "أنشئ الفيديو كاملاً" (existing FFmpeg engine)
+
+The advanced manual editor (every field per scene/character) stays available
+under a collapsed "الوضع المتقدم" section. Rendering still goes through
+make_video.py exactly as before; nothing here touches the main Videoai app.
 
 Run:  python3 web_ui.py            (listens on 127.0.0.1:8765)
 Then open in the phone browser:  http://127.0.0.1:8765
-
-You write/edit the story in the page, save it as a JSON file inside
-stories/, preview the characters, and render the vertical short.
-Only Python stdlib + the existing service modules are used.
 """
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -21,7 +24,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, unquote_plus, parse_qs
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -67,19 +70,32 @@ HAIR_STYLES = {"short": "قصير", "long": "طويل", "bun": "كعكة"}
 HAIR_COLORS = ["black", "brown", "blond", "red", "grey", "white"]
 SKINS = ["light", "medium", "tan", "brown", "deep"]
 VOICES = ["ar-EG-SalmaNeural", "ar-EG-ShakirNeural", "ar-SA-ZariyahNeural", "ar-SA-HamedNeural"]
+DEFAULT_PALETTE = [[[30, 34, 66], [84, 52, 96]], [[24, 44, 52], [46, 96, 88]], [[52, 38, 28], [96, 64, 40]]]
 
 DEFAULT_STORY = {
     "title": "قصتي الجديدة",
     "subtitle": "",
-    "palette": [[[30, 34, 66], [84, 52, 96]], [[24, 44, 52], [46, 96, 88]]],
+    "palette": DEFAULT_PALETTE,
+    "characters": [],
     "scenes": [
         {
             "text": "كان يا ما كان في قديم الزمان",
             "narration": "كان يا ما كان في قديم الزمان",
+            "description": "المشهد الافتتاحي",
+            "duration_sec": 4.0,
             "characters": [{"base": "man", "expression": "happy"}],
         }
     ],
 }
+
+SAMPLE_SCRIPT = """حكاية الملك الشجاع
+كان في قديم الزمان ملك عادل يحكم قرية صغيرة. أحب الملك رعيته وكان يمشي بينهم كل يوم.
+
+وفي يوم من الأيام جاءت مريم إلى القصر وهي حزينة، فقد ضاع خروفها الصغير. سأل الملك مريم عن الخبر فتفاجأ بحزنها.
+
+فكّر الملك قليلًا ثم أشار إلى الحراس ولوّح بيده. فرحت مريم وابتسمت ابتسامة كبيرة.
+
+وفي النهاية وجد الحراس الخروف وعاد إلى القرية، فعمّ الفرح الجميع."""
 
 # ----------------------------- helpers -----------------------------
 def safe_name(name: str) -> str:
@@ -98,7 +114,6 @@ def list_stories():
         except Exception:
             title = p.stem
         out.append({"file": p.name, "title": title})
-    # also offer the bundled examples (read-only sources to copy from)
     ex = HERE / "examples"
     if ex.exists():
         for p in sorted(ex.glob("*.json")):
@@ -171,12 +186,21 @@ def char_preview_png(cfg: dict) -> bytes:
     return buf.getvalue()
 
 
+def analyze(script: str, target_seconds: float):
+    from script_analyzer import analyze_script
+    return analyze_script(script, target_seconds)
+
+
 # ----------------------------- render job -----------------------------
-JOB = {"state": "idle", "msg": "", "file": "", "log": ""}
+JOB = {"state": "idle", "msg": "", "file": "", "log": "", "stages": []}
 
 
 def run_render(story_file: str, use_tts: bool, voice: str):
-    JOB.update({"state": "running", "msg": "جارٍ إنتاج الفيديو...", "file": "", "log": ""})
+    JOB.update({"state": "running", "msg": "جارٍ إنتاج الفيديو...",
+                "file": "", "log": "",
+                "stages": ["تجهيز الشخصيات والمراجع البصرية", "رسم المشاهد",
+                           ("توليد التعليق الصوتي" if use_tts else "تخطي الصوت (صامت)"),
+                           "تركيب المشاهد والترجمة", "التحقق من ملف الفيديو"]})
     out = OUT_DIR / "short.mp4"
     cmd = [sys.executable, str(HERE / "make_video.py"), "--story", str(HERE / "stories" / story_file),
            "--out", str(out)]
@@ -185,22 +209,40 @@ def run_render(story_file: str, use_tts: bool, voice: str):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200, cwd=str(HERE))
         JOB["log"] = (r.stdout or "") + (r.stderr or "")
-        if r.returncode == 0 and out.exists():
-            JOB.update({"state": "done", "msg": "اكتمل الفيديو بنجاح", "file": "short.mp4"})
+        ok = r.returncode == 0 and out.exists() and out.stat().st_size > 10000
+        if ok:
+            # verify the file is actually playable before calling it done
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "csv=p=0", str(out)], capture_output=True, text=True)
+            try:
+                dur = float((probe.stdout or "").strip())
+            except Exception:
+                dur = 0.0
+            if dur > 0:
+                JOB.update({"state": "done", "msg": f"اكتمل الفيديو بنجاح (المدة {dur:.1f} ثانية) — الملف صالح وقابل للتشغيل",
+                            "file": "short.mp4"})
+            else:
+                JOB.update({"state": "error", "msg": "أُنتج ملف لكن مدته غير صالحة، راجع السجل"})
         else:
-            JOB.update({"state": "error", "msg": "حدث خطأ أثناء الإنتاج، راجع السجل"})
+            JOB.update({"state": "error", "msg": "حدث خطأ أثناء الإنتاج، راجع السجل أسفل الصفحة"})
     except subprocess.TimeoutExpired:
         JOB.update({"state": "error", "msg": "انتهت مهلة الإنتاج (20 دقيقة)"})
     except Exception as e:
         JOB.update({"state": "error", "msg": f"خطأ غير متوقع: {e}"})
 
 
-# ----------------------------- HTML page -----------------------------
+# ----------------------------- HTML building -----------------------------
+def esc(s) -> str:
+    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
 def options_html(mapping, selected=""):
     parts = []
     for k, v in mapping.items():
         sel = " selected" if k == selected else ""
-        parts.append(f'<option value="{k}"{sel}>{v}</option>')
+        parts.append(f'<option value="{esc(k)}"{sel}>{esc(v)}</option>')
     return "".join(parts)
 
 
@@ -208,7 +250,7 @@ def outfit_options(selected=""):
     parts = ['<option value="">افتراضي حسب الشخصية/الدور</option>']
     for o in OUTFITS:
         sel = " selected" if o == selected else ""
-        parts.append(f'<option value="{o}"{sel}>{o}</option>')
+        parts.append(f'<option value="{esc(o)}"{sel}>{esc(o)}</option>')
     return "".join(parts)
 
 
@@ -216,7 +258,7 @@ def simple_options(values, selected=""):
     parts = ['<option value="">افتراضي</option>']
     for v in values:
         sel = " selected" if v == selected else ""
-        parts.append(f'<option value="{v}"{sel}>{v}</option>')
+        parts.append(f'<option value="{esc(v)}"{sel}>{esc(v)}</option>')
     return "".join(parts)
 
 
@@ -232,7 +274,7 @@ def char_editor_html(si, ci, ch):
     skin = ch.get("skin", "")
     beard_checked = " checked" if ch.get("beard") else ""
     flip_checked = " checked" if ch.get("flip") else ""
-    preview = f"/preview?scene={si}&char={ci}&t={int(time.time())}"
+    preview = f"/charpreview?cfg={esc(json.dumps(ch, ensure_ascii=False))}"
     return f"""
     <div class="char" data-char>
       <img class="charprev" src="{preview}" alt="معاينة الشخصية" loading="lazy">
@@ -250,7 +292,7 @@ def char_editor_html(si, ci, ch):
         <label>الوضعية
           <select data-f="pose">{options_html(POSES, pose)}</select></label>
         <label>الشعر
-          <select data-f="hair_style">{options_html(HAIR_STYLES, hs) if False else simple_options(list(HAIR_STYLES.keys()), hs)}</select></label>
+          <select data-f="hair_style">{simple_options(list(HAIR_STYLES.keys()), hs)}</select></label>
         <label>لون الشعر
           <select data-f="hair_color">{simple_options(HAIR_COLORS, hc)}</select></label>
         <label>البشرة
@@ -265,36 +307,63 @@ def char_editor_html(si, ci, ch):
 def scene_editor_html(si, sc):
     chars = sc.get("characters") or [{"base": "man"}]
     chars_html = "".join(char_editor_html(si, ci, ch) for ci, ch in enumerate(chars))
-    text = (sc.get("text") or "").replace('"', "&quot;")
-    narr = (sc.get("narration") or "").replace('"', "&quot;")
     return f"""
     <section class="scene" data-scene>
       <div class="scenehead">
         <strong>المشهد {si+1}</strong>
+        <span class="dur">⏱ <span data-dur>{esc(sc.get('duration_sec') or '')}</span> ث</span>
         <span>
           <button type="button" onclick="moveScene(this,-1)">↑ فوق</button>
           <button type="button" onclick="moveScene(this,1)">↓ تحت</button>
           <button type="button" class="danger" onclick="removeScene(this)">حذف المشهد</button>
         </span>
       </div>
+      <label>وصف الحدث
+        <textarea data-f="description" rows="2">{esc(sc.get('description') or '')}</textarea></label>
       <label>نص الشاشة (الترجمة)
-        <textarea data-f="text" rows="2">{text}</textarea></label>
+        <textarea data-f="text" rows="2">{esc(sc.get('text') or '')}</textarea></label>
       <label>نص التعليق الصوتي
-        <textarea data-f="narration" rows="2">{narr}</textarea></label>
+        <textarea data-f="narration" rows="2">{esc(sc.get('narration') or '')}</textarea></label>
       <div class="chars">{chars_html}</div>
       <button type="button" onclick="addChar(this)">+ إضافة شخصية لهذا المشهد</button>
     </section>"""
 
 
-def page_html(story=None, current_file="", message=""):
+def cast_card_html(member):
+    ref = esc(member.get("id", ""))
+    cfg = {k: member.get(k) for k in ("base", "role", "outfit", "headwear", "hair_style", "hair_color", "skin", "beard", "beard_color") if member.get(k) not in (None, "", False)}
+    cfg.setdefault("base", "man")
+    preview = f"/charpreview?cfg={esc(json.dumps(cfg, ensure_ascii=False))}"
+    role_label = ROLES.get(member.get("role", ""), "")
+    base_label = BASES.get(member.get("base", "man"), "")
+    meta = " · ".join(x for x in [base_label, role_label, member.get("age_hint", "")] if x)
+    return f"""
+    <div class="castcard" data-cast="{ref}">
+      <img class="castprev" src="{preview}" alt="مرجع {esc(member.get('name',''))}" loading="lazy">
+      <div class="castinfo">
+        <strong>{esc(member.get('name', ''))}</strong>
+        <div class="hint">{esc(meta)}</div>
+        {'<div class="hint">' + esc(member.get('notes')) + '</div>' if member.get('notes') else ''}
+      </div>
+    </div>"""
+
+
+def page_html(story=None, current_file="", message="", script_text="", step=1):
     story = story or DEFAULT_STORY
-    title = (story.get("title") or "").replace('"', "&quot;")
-    subtitle = (story.get("subtitle") or "").replace('"', "&quot;")
-    scenes_html = "".join(scene_editor_html(i, sc) for i, sc in enumerate(story.get("scenes", [])))
+    cast = story.get("characters") or []
+    scenes = story.get("scenes") or []
+    scenes_html = "".join(scene_editor_html(i, sc) for i, sc in enumerate(scenes))
+    cast_html = "".join(cast_card_html(m) for m in cast)
     stories_opts = "".join(
-        f'<option value="{s["file"]}">{s["title"]} ({s["file"]})</option>' for s in list_stories())
-    voices_opts = "".join(f'<option value="{v}">{v}</option>' for v in VOICES)
+        f'<option value="{esc(s["file"])}">{esc(s["title"])} ({esc(s["file"])})</option>' for s in list_stories())
+    voices_opts = "".join(f'<option value="{esc(v)}">{esc(v)}</option>' for v in VOICES)
     job_state = JOB.get("state", "idle")
+    stages_html = ""
+    if JOB.get("stages"):
+        items = "".join(f"<li>{esc(x)}</li>" for x in JOB["stages"])
+        stages_html = f"<ol class='stages'>{items}</ol>"
+    save_name = (current_file[:-5] if current_file.endswith('.json') and '/' not in current_file else 'mystory')
+    analyzed = "hidden" if step < 2 else ""
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -302,14 +371,17 @@ def page_html(story=None, current_file="", message=""):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>استوديو الشخصيات العامة</title>
 <style>
+  *{{box-sizing:border-box}}
   body{{font-family:system-ui,sans-serif;background:#16121f;color:#f3efe6;margin:0;padding:14px}}
-  h1{{font-size:20px}} h2{{font-size:16px;margin-top:22px}}
+  h1{{font-size:21px}} h2{{font-size:16px;margin-top:22px}}
   label{{display:block;margin:8px 0;font-size:14px}}
-  input,select,textarea{{width:100%;box-sizing:border-box;margin-top:4px;padding:10px;border-radius:8px;border:1px solid #4a4066;background:#241d38;color:#fff;font-size:15px}}
-  button{{padding:9px 14px;border-radius:8px;border:0;background:#6c4fd8;color:#fff;font-size:14px;margin:4px 2px;cursor:pointer}}
-  button.danger{{background:#a33}} button.primary{{background:#1d9e75;font-size:16px;padding:12px 20px}}
+  input,select,textarea{{width:100%;margin-top:4px;padding:10px;border-radius:8px;border:1px solid #4a4066;background:#241d38;color:#fff;font-size:15px}}
+  button{{padding:11px 16px;border-radius:10px;border:0;background:#6c4fd8;color:#fff;font-size:15px;margin:4px 2px;cursor:pointer;min-height:44px}}
+  button.danger{{background:#a33}} button.primary{{background:#1d9e75;font-size:17px;padding:13px 20px;width:100%}}
+  button.analyze{{background:#2f6fd8;font-size:17px;padding:13px 20px;width:100%}}
   .scene{{background:#201a33;border:1px solid #3d3358;border-radius:12px;padding:12px;margin:14px 0}}
-  .scenehead{{display:flex;justify-content:space-between;align-items:center}}
+  .scenehead{{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}}
+  .dur{{color:#b9aed6;font-size:13px}}
   .char{{display:flex;gap:10px;background:#191327;border-radius:10px;padding:10px;margin:10px 0}}
   .charprev{{width:92px;height:166px;object-fit:contain;background:#282040;border-radius:8px}}
   .charfields{{flex:1}} .chk{{display:inline-block;margin-left:12px}}
@@ -318,14 +390,55 @@ def page_html(story=None, current_file="", message=""):
   .row{{display:flex;gap:8px;flex-wrap:wrap;align-items:end}} .row>div{{flex:1;min-width:140px}}
   pre.log{{background:#0d0a16;padding:10px;border-radius:8px;overflow:auto;font-size:12px;direction:ltr;text-align:left}}
   .hint{{color:#b9aed6;font-size:13px}}
+  .steps{{display:flex;gap:6px;margin:12px 0}}
+  .step{{flex:1;text-align:center;padding:8px 4px;border-radius:8px;background:#241d38;color:#b9aed6;font-size:13px}}
+  .step.on{{background:#6c4fd8;color:#fff;font-weight:bold}}
+  .castwrap{{display:flex;gap:10px;overflow-x:auto;padding:6px 0}}
+  .castcard{{display:flex;gap:8px;background:#201a33;border:1px solid #3d3358;border-radius:10px;padding:8px;min-width:210px;align-items:center}}
+  .castprev{{width:56px;height:100px;object-fit:contain;background:#282040;border-radius:8px}}
+  details{{background:#1d1830;border:1px solid #3d3358;border-radius:10px;padding:10px;margin:12px 0}}
+  summary{{cursor:pointer;font-weight:bold;padding:4px}}
+  ol.stages{{margin:8px 0;padding-right:22px}}
+  .hidden{{display:none}}
 </style>
 </head>
 <body>
 <h1>🎬 استوديو الشخصيات العامة</h1>
-<p class="hint">اكتب قصتك وعدّل المشاهد والشخصيات هنا، احفظها، ثم أنتج الفيديو بضغطة واحدة.</p>
+<div class="steps">
+  <div class="step {'on' if step>=1 else ''}">١ السكربت</div>
+  <div class="step {'on' if step>=2 else ''}">٢ تحليل المشاهد</div>
+  <div class="step {'on' if step>=3 else ''}">٣ مراجعة الشخصيات والمشاهد</div>
+  <div class="step {'on' if step>=4 else ''}">٤ إنتاج الفيديو</div>
+</div>
+<p class="hint">الصق السكربت كاملًا واضغط زر التحليل: سيقسّمه النظام تلقائيًا إلى مشاهد ويستخرج الشخصيات، ثم تراجع وتضغط «أنشئ الفيديو كاملًا».</p>
 {f'<div class="msg">{message}</div>' if message else ''}
 
-<h2>فتح قصة محفوظة أو مثال</h2>
+<h2>١) السكربت</h2>
+<form method="post" action="/analyze" id="analyzeForm">
+  <label>عنوان الفيديو
+    <input name="title" value="{esc(story.get('title') or '')}"></label>
+  <label>السكربت الكامل (الصق القصة هنا)
+    <textarea name="script" rows="10" placeholder="الصق قصتك كاملة هنا…">{esc(script_text or SAMPLE_SCRIPT)}</textarea></label>
+  <details>
+    <summary>إعدادات اختيارية</summary>
+    <label>نسبة الفيديو
+      <select name="aspect"><option value="9:16" selected>عمودي 9:16 (شورت)</option><option value="16:9">أفقي 16:9</option></select></label>
+    <label>أسلوب الرسم
+      <select name="style"><option value="flat" selected>مسطّح (المحرك الحالي)</option></select></label>
+    <label>لغة السكربت
+      <select name="lang"><option value="ar" selected>العربية</option></select></label>
+    <label>المدة المستهدفة بالثواني (تؤثر في تقسيم المشاهد تقريبًا)
+      <input name="target_seconds" type="number" min="10" max="600" value="45"></label>
+    <p class="hint">ملاحظة: محرك الإنتاج الحالي يرندر عموديًا 9:16 فقط وبأسلوب مسطّح؛ بقية الخيارات محفوظة للواجهة ولا تغيّر المحرك حاليًا.</p>
+  </details>
+  <button type="submit" class="analyze">🔍 حلّل السكربت وأنشئ المشاهد</button>
+</form>
+
+<div id="reviewBlock" class="{analyzed}">
+<h2>٢ + ٣) الشخصيات المستخرجة والمشاهد (راجع وعدّل)</h2>
+<div class="castwrap">{cast_html or '<span class="hint">لا توجد شخصيات مستخرجة بعد — حلّل السكربت أولًا.</span>'}</div>
+
+<h2>فتح قصة محفوظة أو مثال (الوضع المتقدم اليدوي)</h2>
 <form method="get" action="/">
   <div class="row">
     <div><select name="open">{stories_opts}</select></div>
@@ -336,31 +449,33 @@ def page_html(story=None, current_file="", message=""):
 <form method="post" action="/save" id="storyForm">
   <h2>بيانات القصة</h2>
   <label>اسم ملف الحفظ (بدون .json)
-    <input name="savename" value="{(current_file[:-5] if current_file.endswith('.json') and '/' not in current_file else 'mystory')}"></label>
+    <input name="savename" value="{esc(save_name)}"></label>
   <label>عنوان الفيديو
-    <input name="title" value="{title}"></label>
+    <input name="title2" value="{esc(story.get('title') or '')}"></label>
   <label>سطر فرعي تحت العنوان
-    <input name="subtitle" value="{subtitle}"></label>
+    <input name="subtitle" value="{esc(story.get('subtitle') or '')}"></label>
 
   <h2>المشاهد</h2>
   <div id="scenes">{scenes_html}</div>
   <button type="button" onclick="addScene()">+ إضافة مشهد جديد</button>
 
-  <h2>حفظ وإنتاج</h2>
+  <h2>٤) إنتاج الفيديو</h2>
   <label class="chk"><input type="checkbox" name="tts" checked> توليد تعليق صوتي عربي تلقائيًا (Edge-TTS)</label>
   <label>الصوت
     <select name="voice">{voices_opts}</select></label>
   <p>
     <button type="submit" name="action" value="save">حفظ القصة فقط</button>
-    <button type="submit" name="action" value="render" class="primary">حفظ + إنتاج الفيديو الآن</button>
+    <button type="submit" name="action" value="render" class="primary">🎬 أنشئ الفيديو كاملًا</button>
   </p>
 </form>
+</div>
 
 <h2>حالة الإنتاج</h2>
 <div>
-  <p>الحالة: <strong>{job_state}</strong> — {JOB.get('msg','')}</p>
+  <p>الحالة: <strong>{esc(job_state)}</strong> — {esc(JOB.get('msg',''))}</p>
+  {stages_html}
   {f'<p><a href="/download" style="color:#8affc1;font-size:17px">⬇ تنزيل الفيديو short.mp4</a></p>' if JOB.get('file') else ''}
-  {f'<pre class="log">{JOB.get("log","")}</pre>' if JOB.get('log') else ''}
+  {f'<pre class="log">{esc(JOB.get("log",""))}</pre>' if JOB.get('log') else ''}
   <form method="get" action="/"><button type="submit">تحديث الصفحة</button></form>
 </div>
 
@@ -414,6 +529,7 @@ function sceneHTML(){{ return `
         <button type="button" class="danger" onclick="removeScene(this)">حذف المشهد</button>
       </span>
     </div>
+    <label>وصف الحدث <textarea data-f="description" rows="2"></textarea></label>
     <label>نص الشاشة (الترجمة) <textarea data-f="text" rows="2"></textarea></label>
     <label>نص التعليق الصوتي <textarea data-f="narration" rows="2"></textarea></label>
     <div class="chars">${{charHTML()}}</div>
@@ -427,10 +543,10 @@ function addChar(btn){{
 }}
 function removeScene(btn){{ btn.closest('[data-scene]').remove(); renumber(); }}
 function removeChar(btn){{ btn.closest('[data-char]').remove(); }}
-function moveScene(btn, dir){{
+function moveScene(btn){{
   const s = btn.closest('[data-scene]');
-  if (dir < 0 && s.previousElementSibling) s.parentElement.insertBefore(s, s.previousElementSibling);
-  if (dir > 0 && s.nextElementSibling) s.parentElement.insertBefore(s.nextElementSibling, s);
+  if (btn.textContent.includes('فوق') && s.previousElementSibling) s.parentElement.insertBefore(s, s.previousElementSibling);
+  if (btn.textContent.includes('تحت') && s.nextElementSibling) s.parentElement.insertBefore(s.nextElementSibling, s);
   renumber();
 }}
 function renumber(){{
@@ -462,14 +578,16 @@ document.getElementById('storyForm').addEventListener('submit', e=>{{
   document.querySelectorAll('[data-scene]').forEach(s=>{{
     const sc = {{}};
     s.querySelectorAll(':scope > label textarea').forEach(t=>{{ sc[t.dataset.f] = t.value; }});
+    const durEl = s.querySelector('[data-dur]');
+    if (durEl && durEl.textContent.trim()) sc.duration_sec = parseFloat(durEl.textContent);
     sc.characters = [];
     s.querySelectorAll('[data-char]').forEach(c=> sc.characters.push(collectChar(c)));
     scenes.push(sc);
   }});
   const data = {{
-    title: document.querySelector('[name="title"]').value,
+    title: document.querySelector('[name="title2"]').value,
     subtitle: document.querySelector('[name="subtitle"]').value,
-    palette: [[[30,34,66],[84,52,96]],[[24,44,52],[46,96,88]]],
+    palette: {json.dumps(DEFAULT_PALETTE)},
     scenes: scenes
   }};
   const hidden = document.createElement('input');
@@ -498,6 +616,11 @@ class Handler(BaseHTTPRequestHandler):
     def send_html(self, html: str, code=200):
         self.send_bytes(html.encode("utf-8"), "text/html; charset=utf-8", code)
 
+    def _form(self):
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length).decode("utf-8", "ignore")
+        return {k: v[0] for k, v in parse_qs(raw).items()}
+
     def do_GET(self):
         u = urlparse(self.path)
         qs = {}
@@ -505,17 +628,13 @@ class Handler(BaseHTTPRequestHandler):
             for part in u.query.split("&"):
                 if "=" in part:
                     k, v = part.split("=", 1)
-                    from urllib.parse import unquote_plus
                     qs[k] = unquote_plus(v)
         try:
             if u.path == "/charpreview":
-                from urllib.parse import unquote_plus
                 cfg = json.loads(unquote_plus(qs.get("cfg", "{}")))
                 self.send_bytes(char_preview_png(cfg), "image/png")
                 return
             if u.path == "/preview":
-                # preview from the currently saved/opened story file is complex;
-                # serve the man default preview so layout never breaks.
                 self.send_bytes(char_preview_png({"base": "man"}), "image/png")
                 return
             if u.path == "/download":
@@ -531,7 +650,6 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.send_html(page_html(message="لا يوجد فيديو جاهز بعد. أنتج الفيديو أولًا."), 404)
                 return
-            # main page
             open_file = qs.get("open", "")
             story, cur = None, ""
             if open_file:
@@ -541,16 +659,30 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     self.send_html(page_html(message=f"تعذّر فتح الملف: {e}"))
                     return
-            self.send_html(page_html(story, cur))
+            self.send_html(page_html(story, cur, step=2 if story else 1))
         except Exception as e:
             self.send_html(f"<div class='err'>خطأ: {e}</div>", 500)
 
     def do_POST(self):
         u = urlparse(self.path)
-        length = int(self.headers.get("Content-Length", 0))
-        raw = self.rfile.read(length).decode("utf-8", "ignore")
-        from urllib.parse import parse_qs
-        form = {k: v[0] for k, v in parse_qs(raw).items()}
+        form = self._form()
+        if u.path == "/analyze":
+            script = form.get("script", "")
+            try:
+                target = float(form.get("target_seconds") or 45)
+            except Exception:
+                target = 45.0
+            try:
+                story = analyze(script, target)
+                if form.get("title"):
+                    story["title"] = form["title"]
+                # keep the analyzed cast/scenes as the current draft for review
+                self.send_html(page_html(
+                    story, "", f"تم تحليل السكربت: {len(story['scenes'])} مشهدًا و{len(story['characters'])} شخصية. راجع البطاقات بالأسفل ثم اضغط «أنشئ الفيديو كاملًا».",
+                    script_text=script, step=3))
+            except Exception as e:
+                self.send_html(page_html(message=f"تعذّر تحليل السكربت: {e}", script_text=script, step=1), 400)
+            return
         if u.path != "/save":
             self.send_html(page_html(message="مسار غير معروف"), 404)
             return
@@ -560,7 +692,7 @@ class Handler(BaseHTTPRequestHandler):
             fname = save_story(name, data)
             if form.get("action") == "render":
                 if JOB.get("state") == "running":
-                    self.send_html(page_html(data, fname, "يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة."))
+                    self.send_html(page_html(data, fname, "يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.", step=4))
                     return
                 t = threading.Thread(
                     target=run_render,
@@ -569,16 +701,16 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 t.start()
                 self.send_html(page_html(data, fname,
-                    "تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو."))
+                    "تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.", step=4))
             else:
-                self.send_html(page_html(data, fname, f"تم حفظ القصة في stories/{fname} بنجاح."))
+                self.send_html(page_html(data, fname, f"تم حفظ القصة في stories/{fname} بنجاح.", step=3))
         except Exception as e:
             self.send_html(f"<div class='err'>تعذّر الحفظ: {e}</div><p><a href='/'>رجوع</a></p>", 400)
 
 
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Generic Characters UI running at http://127.0.0.1:{PORT}")
+    print(f"Generic Characters Studio running at http://127.0.0.1:{PORT}")
     print("Open that address in your phone browser. Press Ctrl+C to stop.")
     try:
         server.serve_forever()

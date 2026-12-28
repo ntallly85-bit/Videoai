@@ -3,9 +3,16 @@
  *
  * Mounted by the main Videoai app at:  /generic-characters
  *
+ * Studio flow (4 steps):
+ *   1. Paste the full script
+ *   2. "حلّل السكربت وأنشئ المشاهد" — offline Arabic analyzer (script_analyzer.py)
+ *   3. Review/edit cast + scene cards (advanced manual editor stays available)
+ *   4. "أنشئ الفيديو كاملاً" — existing FFmpeg engine (make_video.py)
+ *
  * This module is intentionally self-contained:
  *  - it only reads/writes inside services/generic-characters-service/
- *  - it shells out to the existing Python renderer (make_video.py)
+ *  - it shells out to the existing Python renderer (make_video.py) and the
+ *    offline analyzer (script_analyzer.py); no external AI API is assumed
  *  - it never imports or modifies the main app's pipeline, jobs or data
  *
  * Delete the mount line in src/app.ts and this whole feature disappears
@@ -22,6 +29,7 @@ const STORIES_DIR = path.join(SERVICE_DIR, 'stories');
 const OUT_DIR = path.join(SERVICE_DIR, 'output');
 const EXAMPLES_DIR = path.join(SERVICE_DIR, 'examples');
 const MAKE_VIDEO = path.join(SERVICE_DIR, 'make_video.py');
+const ANALYZER = path.join(SERVICE_DIR, 'script_analyzer.py');
 
 fs.mkdirSync(STORIES_DIR, { recursive: true });
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -54,26 +62,46 @@ const HAIR_STYLES: Record<string, string> = { short: 'قصير', long: 'طويل
 const HAIR_COLORS = ['black', 'brown', 'blond', 'red', 'grey', 'white'];
 const SKINS = ['light', 'medium', 'tan', 'brown', 'deep'];
 const VOICES = ['ar-EG-SalmaNeural', 'ar-EG-ShakirNeural', 'ar-SA-ZariyahNeural', 'ar-SA-HamedNeural'];
+const DEFAULT_PALETTE: unknown = [[[30, 34, 66], [84, 52, 96]], [[24, 44, 52], [46, 96, 88]], [[52, 38, 28], [96, 64, 40]]];
 
+type CastMember = {
+    id?: string; name?: string; base?: string; role?: string; outfit?: string;
+    headwear?: string; hair_style?: string; hair_color?: string; skin?: string;
+    beard?: boolean; beard_color?: string; age_hint?: string; notes?: string;
+};
+type Scene = {
+    text?: string; narration?: string; description?: string; duration_sec?: number;
+    characters?: Array<Record<string, unknown>>;
+};
 type Story = {
-    title?: string;
-    subtitle?: string;
-    palette?: unknown;
-    scenes: Array<{ text?: string; narration?: string; characters?: Array<Record<string, unknown>> }>;
+    title?: string; subtitle?: string; palette?: unknown;
+    characters?: CastMember[]; scenes: Scene[];
 };
 
 const DEFAULT_STORY: Story = {
     title: 'قصتي الجديدة',
     subtitle: '',
-    palette: [[[30, 34, 66], [84, 52, 96]], [[24, 44, 52], [46, 96, 88]]],
+    palette: DEFAULT_PALETTE,
+    characters: [],
     scenes: [
         {
             text: 'كان يا ما كان في قديم الزمان',
             narration: 'كان يا ما كان في قديم الزمان',
+            description: 'المشهد الافتتاحي',
+            duration_sec: 4,
             characters: [{ base: 'man', expression: 'happy' }],
         },
     ],
 };
+
+const SAMPLE_SCRIPT = `حكاية الملك الشجاع
+كان في قديم الزمان ملك عادل يحكم قرية صغيرة. أحب الملك رعيته وكان يمشي بينهم كل يوم.
+
+وفي يوم من الأيام جاءت مريم إلى القصر وهي حزينة، فقد ضاع خروفها الصغير. سأل الملك مريم عن الخبر فتفاجأ بحزنها.
+
+فكّر الملك قليلًا ثم أشار إلى الحراس ولوّح بيده. فرحت مريم وابتسمت ابتسامة كبيرة.
+
+وفي النهاية وجد الحراس الخروف وعاد إلى القرية، فعمّ الفرح الجميع.`;
 
 // ---------------------------------------------------------------- helpers
 function esc(s: unknown): string {
@@ -144,16 +172,51 @@ function saveStory(name: string, data: Story): string {
     return file;
 }
 
-// ---------------------------------------------------------------- render job
-type Job = { state: 'idle' | 'running' | 'done' | 'error'; msg: string; file: string; log: string };
-const job: Job = { state: 'idle', msg: '', file: '', log: '' };
-
+// ---------------------------------------------------------------- analyzer
 function pythonBin(): string {
     return process.env.GENERIC_CHARACTERS_PYTHON || 'python3';
 }
 
+function runAnalyzer(script: string): Promise<Story> {
+    return new Promise((resolve, reject) => {
+        const child = spawn(pythonBin(), [ANALYZER], { cwd: SERVICE_DIR });
+        let out = '';
+        let err = '';
+        const killer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('انتهت مهلة تحليل السكربت')); }, 60_000);
+        child.stdout.on('data', (d) => { out += String(d); });
+        child.stderr.on('data', (d) => { err += String(d); });
+        child.stdin.write(script);
+        child.stdin.end();
+        child.on('error', (e) => { clearTimeout(killer); reject(new Error(`تعذّر تشغيل محلل السكربت: ${e.message}`)); });
+        child.on('close', (code) => {
+            clearTimeout(killer);
+            if (code !== 0) {
+                reject(new Error(`فشل محلل السكربت: ${err.slice(-400) || `exit ${code}`}`));
+                return;
+            }
+            try {
+                resolve(JSON.parse(out) as Story);
+            } catch {
+                reject(new Error('ناتج محلل السكربت غير صالح'));
+            }
+        });
+    });
+}
+
+// ---------------------------------------------------------------- render job
+type Job = {
+    state: 'idle' | 'running' | 'done' | 'error'; msg: string; file: string; log: string;
+    stages: string[]; durationSec: number;
+};
+const job: Job = { state: 'idle', msg: '', file: '', log: '', stages: [], durationSec: 0 };
+
 function runRender(storyFile: string, useTts: boolean, voice: string): void {
-    job.state = 'running'; job.msg = 'جارٍ إنتاج الفيديو...'; job.file = ''; job.log = '';
+    job.state = 'running'; job.msg = 'جارٍ إنتاج الفيديو...'; job.file = ''; job.log = ''; job.durationSec = 0;
+    job.stages = [
+        'تجهيز الشخصيات والمراجع البصرية', 'رسم المشاهد',
+        useTts ? 'توليد التعليق الصوتي' : 'تخطي الصوت (صامت)',
+        'تركيب المشاهد والترجمة', 'التحقق من ملف الفيديو',
+    ];
     const out = path.join(OUT_DIR, 'short.mp4');
     const args = [MAKE_VIDEO, '--story', path.join(STORIES_DIR, storyFile), '--out', out];
     if (useTts) args.push('--tts', '--voice', voice || VOICES[0]);
@@ -169,11 +232,30 @@ function runRender(storyFile: string, useTts: boolean, voice: string): void {
     child.on('close', (code) => {
         clearTimeout(killer);
         job.log = log.slice(-4000);
-        if (code === 0 && fs.existsSync(out)) {
-            job.state = 'done'; job.msg = 'اكتمل الفيديو بنجاح'; job.file = 'short.mp4';
-        } else {
-            job.state = 'error'; job.msg = 'حدث خطأ أثناء الإنتاج، راجع السجل';
+        let ok = false;
+        try { ok = code === 0 && fs.existsSync(out) && fs.statSync(out).size > 10000; } catch { ok = false; }
+        if (!ok) {
+            job.state = 'error'; job.msg = 'حدث خطأ أثناء الإنتاج، راجع السجل أسفل الصفحة';
+            return;
         }
+        // verify the file is playable before calling it done
+        const probe = spawn('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out]);
+        let pout = '';
+        probe.stdout.on('data', (d) => { pout += String(d); });
+        probe.on('error', () => {
+            job.state = 'error'; job.msg = 'تعذّر التحقق من ملف الفيديو (ffprobe غير متاح)';
+        });
+        probe.on('close', (pcode) => {
+            const dur = parseFloat(pout.trim());
+            if (pcode === 0 && Number.isFinite(dur) && dur > 0) {
+                job.state = 'done';
+                job.durationSec = dur;
+                job.msg = `اكتمل الفيديو بنجاح (المدة ${dur.toFixed(1)} ثانية) — الملف صالح وقابل للتشغيل`;
+                job.file = 'short.mp4';
+            } else {
+                job.state = 'error'; job.msg = 'أُنتج ملف لكن مدته غير صالحة، راجع السجل';
+            }
+        });
     });
 }
 
@@ -210,18 +292,21 @@ function charEditor(ch: Record<string, unknown>): string {
     </div>`;
 }
 
-function sceneEditor(si: number, sc: Story['scenes'][number]): string {
+function sceneEditor(si: number, sc: Scene): string {
     const chars = Array.isArray(sc.characters) && sc.characters.length ? sc.characters : [{ base: 'man' }];
+    const dur = sc.duration_sec ? `${sc.duration_sec} ث` : '';
     return `
     <section class="scene" data-scene>
       <div class="scenehead">
         <strong>المشهد ${si + 1}</strong>
+        <span class="dur">⏱ <span data-dur="${esc(sc.duration_sec ?? '')}">${esc(dur)}</span></span>
         <span>
           <button type="button" onclick="moveScene(this,-1)">↑ فوق</button>
           <button type="button" onclick="moveScene(this,1)">↓ تحت</button>
           <button type="button" class="danger" onclick="removeScene(this)">حذف المشهد</button>
         </span>
       </div>
+      <label>وصف الحدث <textarea data-f="description" rows="2">${esc(sc.description ?? '')}</textarea></label>
       <label>نص الشاشة (الترجمة) <textarea data-f="text" rows="2">${esc(sc.text ?? '')}</textarea></label>
       <label>نص التعليق الصوتي <textarea data-f="narration" rows="2">${esc(sc.narration ?? '')}</textarea></label>
       <div class="chars">${chars.map((c) => charEditor(c as Record<string, unknown>)).join('')}</div>
@@ -229,14 +314,37 @@ function sceneEditor(si: number, sc: Story['scenes'][number]): string {
     </section>`;
 }
 
-function pageHtml(story: Story = DEFAULT_STORY, currentFile = '', message = ''): string {
+function castCard(m: CastMember): string {
+    const cfg: Record<string, unknown> = { base: m.base || 'man' };
+    for (const k of ['role', 'outfit', 'headwear', 'hair_style', 'hair_color', 'skin', 'beard', 'beard_color']) {
+        const v = (m as Record<string, unknown>)[k];
+        if (v !== undefined && v !== '' && v !== false) cfg[k] = v;
+    }
+    const meta = [BASES[m.base || 'man'] || '', ROLES[m.role || ''] || '', m.age_hint || ''].filter(Boolean).join(' · ');
+    return `
+    <div class="castcard" data-cast="${esc(m.id || '')}">
+      <img class="castprev" src="/generic-characters/charpreview?cfg=${esc(JSON.stringify(cfg))}" alt="مرجع ${esc(m.name || '')}" loading="lazy">
+      <div class="castinfo">
+        <strong>${esc(m.name || '')}</strong>
+        <div class="hint">${esc(meta)}</div>
+        ${m.notes ? `<div class="hint">${esc(m.notes)}</div>` : ''}
+      </div>
+    </div>`;
+}
+
+function pageHtml(story: Story = DEFAULT_STORY, currentFile = '', message = '', scriptText = SAMPLE_SCRIPT, step = 1): string {
+    const cast = Array.isArray(story.characters) ? story.characters : [];
     const scenesHtml = (story.scenes ?? []).map((sc, i) => sceneEditor(i, sc)).join('');
+    const castHtml = cast.map(castCard).join('');
     const storiesOpts = listStories()
         .map((s) => `<option value="${esc(s.file)}"${s.file === currentFile ? ' selected' : ''}>${esc(s.title)} (${esc(s.file)})</option>`)
         .join('');
     const voicesOpts = VOICES.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
     const saveName = currentFile && !currentFile.includes('/') ? currentFile.replace(/\.json$/, '') : 'mystory';
     const dataJson = JSON.stringify({ BASES, ROLES, EXPRESSIONS, POSES, HEADWEARS, HAIR_STYLES, OUTFITS, HAIR_COLORS, SKINS });
+    const stagesHtml = job.stages.length
+        ? `<ol class="stages">${job.stages.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : '';
+    const stepCls = (n: number) => (step >= n ? ' on' : '');
     return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -244,14 +352,17 @@ function pageHtml(story: Story = DEFAULT_STORY, currentFile = '', message = ''):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>استوديو الشخصيات العامة — لوحة التحكم</title>
 <style>
+  *{box-sizing:border-box}
   body{font-family:system-ui,sans-serif;background:#16121f;color:#f3efe6;margin:0;padding:14px}
-  h1{font-size:20px} h2{font-size:16px;margin-top:22px}
+  h1{font-size:21px} h2{font-size:16px;margin-top:22px}
   label{display:block;margin:8px 0;font-size:14px}
-  input,select,textarea{width:100%;box-sizing:border-box;margin-top:4px;padding:10px;border-radius:8px;border:1px solid #4a4066;background:#241d38;color:#fff;font-size:15px}
-  button{padding:9px 14px;border-radius:8px;border:0;background:#6c4fd8;color:#fff;font-size:14px;margin:4px 2px;cursor:pointer}
-  button.danger{background:#a33} button.primary{background:#1d9e75;font-size:16px;padding:12px 20px}
+  input,select,textarea{width:100%;margin-top:4px;padding:10px;border-radius:8px;border:1px solid #4a4066;background:#241d38;color:#fff;font-size:15px}
+  button{padding:11px 16px;border-radius:10px;border:0;background:#6c4fd8;color:#fff;font-size:15px;margin:4px 2px;cursor:pointer;min-height:44px}
+  button.danger{background:#a33} button.primary{background:#1d9e75;font-size:17px;padding:13px 20px;width:100%}
+  button.analyze{background:#2f6fd8;font-size:17px;padding:13px 20px;width:100%}
   .scene{background:#201a33;border:1px solid #3d3358;border-radius:12px;padding:12px;margin:14px 0}
-  .scenehead{display:flex;justify-content:space-between;align-items:center}
+  .scenehead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+  .dur{color:#b9aed6;font-size:13px}
   .char{display:flex;gap:10px;background:#191327;border-radius:10px;padding:10px;margin:10px 0}
   .charprev{width:92px;height:166px;object-fit:contain;background:#282040;border-radius:8px}
   .charfields{flex:1} .chk{display:inline-block;margin-left:12px}
@@ -260,15 +371,56 @@ function pageHtml(story: Story = DEFAULT_STORY, currentFile = '', message = ''):
   .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end} .row>div{flex:1;min-width:140px}
   pre.log{background:#0d0a16;padding:10px;border-radius:8px;overflow:auto;font-size:12px;direction:ltr;text-align:left}
   .hint{color:#b9aed6;font-size:13px} a.back{color:#8affc1}
+  .steps{display:flex;gap:6px;margin:12px 0}
+  .step{flex:1;text-align:center;padding:8px 4px;border-radius:8px;background:#241d38;color:#b9aed6;font-size:13px}
+  .step.on{background:#6c4fd8;color:#fff;font-weight:bold}
+  .castwrap{display:flex;gap:10px;overflow-x:auto;padding:6px 0}
+  .castcard{display:flex;gap:8px;background:#201a33;border:1px solid #3d3358;border-radius:10px;padding:8px;min-width:210px;align-items:center}
+  .castprev{width:56px;height:100px;object-fit:contain;background:#282040;border-radius:8px}
+  details{background:#1d1830;border:1px solid #3d3358;border-radius:10px;padding:10px;margin:12px 0}
+  summary{cursor:pointer;font-weight:bold;padding:4px}
+  ol.stages{margin:8px 0;padding-right:22px}
+  .hidden{display:none}
 </style>
 </head>
 <body>
 <p><a class="back" href="/dashboard">← العودة إلى لوحة تحكم VideoAI</a></p>
 <h1>🎬 استوديو الشخصيات العامة</h1>
-<p class="hint">مسار مستقل داخل لوحة التحكم: اكتب قصتك وعدّل المشاهد والشخصيات، احفظها، ثم أنتج الفيديو بضغطة واحدة. لا يؤثر هذا القسم على بقية المشروع.</p>
+<div class="steps">
+  <div class="step${stepCls(1)}">١ السكربت</div>
+  <div class="step${stepCls(2)}">٢ تحليل المشاهد</div>
+  <div class="step${stepCls(3)}">٣ مراجعة الشخصيات والمشاهد</div>
+  <div class="step${stepCls(4)}">٤ إنتاج الفيديو</div>
+</div>
+<p class="hint">مسار مستقل داخل لوحة التحكم: الصق السكربت كاملًا واضغط زر التحليل: سيقسّمه النظام تلقائيًا إلى مشاهد ويستخرج الشخصيات، ثم تراجع وتضغط «أنشئ الفيديو كاملًا». لا يؤثر هذا القسم على بقية المشروع.</p>
 ${message ? `<div class="msg">${esc(message)}</div>` : ''}
 
-<h2>فتح قصة محفوظة أو مثال</h2>
+<h2>١) السكربت</h2>
+<form method="post" action="/generic-characters/analyze" id="analyzeForm">
+  <label>عنوان الفيديو
+    <input name="title" value="${esc(story.title ?? '')}"></label>
+  <label>السكربت الكامل (الصق القصة هنا)
+    <textarea name="script" rows="10" placeholder="الصق قصتك كاملة هنا…">${esc(scriptText)}</textarea></label>
+  <details>
+    <summary>إعدادات اختيارية</summary>
+    <label>نسبة الفيديو
+      <select name="aspect"><option value="9:16" selected>عمودي 9:16 (شورت)</option><option value="16:9">أفقي 16:9</option></select></label>
+    <label>أسلوب الرسم
+      <select name="style"><option value="flat" selected>مسطّح (المحرك الحالي)</option></select></label>
+    <label>لغة السكربت
+      <select name="lang"><option value="ar" selected>العربية</option></select></label>
+    <label>المدة المستهدفة بالثواني (تؤثر في تقسيم المشاهد تقريبًا)
+      <input name="target_seconds" type="number" min="10" max="600" value="45"></label>
+    <p class="hint">ملاحظة: محرك الإنتاج الحالي يرندر عموديًا 9:16 فقط وبأسلوب مسطّح؛ بقية الخيارات محفوظة للواجهة ولا تغيّر المحرك حاليًا.</p>
+  </details>
+  <button type="submit" class="analyze">🔍 حلّل السكربت وأنشئ المشاهد</button>
+</form>
+
+<div id="reviewBlock" class="${step < 2 ? 'hidden' : ''}">
+<h2>٢ + ٣) الشخصيات المستخرجة والمشاهد (راجع وعدّل)</h2>
+<div class="castwrap">${castHtml || '<span class="hint">لا توجد شخصيات مستخرجة بعد — حلّل السكربت أولًا.</span>'}</div>
+
+<h2>فتح قصة محفوظة أو مثال (الوضع المتقدم اليدوي)</h2>
 <form method="get" action="/generic-characters">
   <div class="row">
     <div><select name="open">${storiesOpts}</select></div>
@@ -281,7 +433,7 @@ ${message ? `<div class="msg">${esc(message)}</div>` : ''}
   <label>اسم ملف الحفظ (بدون .json)
     <input name="savename" value="${esc(saveName)}"></label>
   <label>عنوان الفيديو
-    <input name="title" value="${esc(story.title ?? '')}"></label>
+    <input name="title2" value="${esc(story.title ?? '')}"></label>
   <label>سطر فرعي تحت العنوان
     <input name="subtitle" value="${esc(story.subtitle ?? '')}"></label>
 
@@ -289,18 +441,20 @@ ${message ? `<div class="msg">${esc(message)}</div>` : ''}
   <div id="scenes">${scenesHtml}</div>
   <button type="button" onclick="addScene()">+ إضافة مشهد جديد</button>
 
-  <h2>حفظ وإنتاج</h2>
+  <h2>٤) إنتاج الفيديو</h2>
   <label class="chk"><input type="checkbox" name="tts" checked> توليد تعليق صوتي عربي تلقائيًا (Edge-TTS)</label>
   <label>الصوت <select name="voice">${voicesOpts}</select></label>
   <p>
     <button type="submit" name="action" value="save">حفظ القصة فقط</button>
-    <button type="submit" name="action" value="render" class="primary">حفظ + إنتاج الفيديو الآن</button>
+    <button type="submit" name="action" value="render" class="primary">🎬 أنشئ الفيديو كاملًا</button>
   </p>
 </form>
+</div>
 
 <h2>حالة الإنتاج</h2>
 <div>
   <p>الحالة: <strong>${esc(job.state)}</strong> — ${esc(job.msg)}</p>
+  ${stagesHtml}
   ${job.file ? '<p><a href="/generic-characters/download" style="color:#8affc1;font-size:17px">⬇ تنزيل الفيديو short.mp4</a></p>' : ''}
   ${job.log ? `<pre class="log">${esc(job.log)}</pre>` : ''}
   <form method="get" action="/generic-characters"><button type="submit">تحديث الصفحة</button></form>
@@ -350,6 +504,7 @@ function sceneHTML(){ return '
         <button type="button" class="danger" onclick="removeScene(this)">حذف المشهد</button>
       </span>
     </div>
+    <label>وصف الحدث <textarea data-f="description" rows="2"></textarea></label>
     <label>نص الشاشة (الترجمة) <textarea data-f="text" rows="2"></textarea></label>
     <label>نص التعليق الصوتي <textarea data-f="narration" rows="2"></textarea></label>
     <div class="chars">' + charHTML() + '</div>
@@ -399,14 +554,16 @@ document.getElementById('storyForm').addEventListener('submit', e=>{
   document.querySelectorAll('[data-scene]').forEach(s=>{
     const sc = {};
     s.querySelectorAll(':scope > label textarea').forEach(t=>{ sc[t.dataset.f] = t.value; });
+    const durEl = s.querySelector('[data-dur]');
+    if (durEl && durEl.dataset.dur) sc.duration_sec = parseFloat(durEl.dataset.dur);
     sc.characters = [];
     s.querySelectorAll('[data-char]').forEach(c=> sc.characters.push(collectChar(c)));
     scenes.push(sc);
   });
   const data = {
-    title: document.querySelector('[name="title"]').value,
+    title: document.querySelector('[name="title2"]').value,
     subtitle: document.querySelector('[name="subtitle"]').value,
-    palette: [[[30,34,66],[84,52,96]],[[24,44,52],[46,96,88]]],
+    palette: ${JSON.stringify(DEFAULT_PALETTE)},
     scenes: scenes
   };
   const hidden = document.createElement('input');
@@ -429,7 +586,7 @@ router.get('/', (req: Request, res: Response) => {
     if (open) {
         try {
             const story = JSON.parse(fs.readFileSync(resolveStoryPath(open), 'utf8')) as Story;
-            res.type('html').send(pageHtml(story, open));
+            res.type('html').send(pageHtml(story, open, '', SAMPLE_SCRIPT, 2));
             return;
         } catch (e) {
             res.type('html').send(pageHtml(DEFAULT_STORY, '', `تعذّر فتح الملف: ${(e as Error).message}`));
@@ -437,6 +594,28 @@ router.get('/', (req: Request, res: Response) => {
         }
     }
     res.type('html').send(pageHtml());
+});
+
+router.post('/analyze', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const script = String(body.script ?? '');
+    if (!script.trim()) {
+        res.status(400).type('html').send(pageHtml(DEFAULT_STORY, '', 'السكربت فارغ: الصق نص القصة أولًا.', script, 1));
+        return;
+    }
+    try {
+        const story = await runAnalyzer(script);
+        if (String(body.title ?? '').trim()) story.title = String(body.title);
+        res.type('html').send(pageHtml(
+            story, '',
+            `تم تحليل السكربت: ${(story.scenes ?? []).length} مشهدًا و${(story.characters ?? []).length} شخصية. راجع البطاقات بالأسفل ثم اضغط «أنشئ الفيديو كاملًا».`,
+            script, 3,
+        ));
+    } catch (e) {
+        res.status(400).type('html').send(pageHtml(
+            DEFAULT_STORY, '', `تعذّر تحليل السكربت: ${(e as Error).message}`, script, 1,
+        ));
+    }
 });
 
 router.get('/charpreview', (req: Request, res: Response) => {
@@ -478,14 +657,14 @@ router.post('/save', (req: Request, res: Response) => {
         const fname = saveStory(String(body.savename ?? 'mystory'), data);
         if (body.action === 'render') {
             if (job.state === 'running') {
-                res.type('html').send(pageHtml(data, fname, 'يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.'));
+                res.type('html').send(pageHtml(data, fname, 'يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.', SAMPLE_SCRIPT, 4));
                 return;
             }
             runRender(fname, body.tts === 'on' || body.tts === 'true', String(body.voice ?? ''));
-            res.type('html').send(pageHtml(data, fname, 'تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.'));
+            res.type('html').send(pageHtml(data, fname, 'تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.', SAMPLE_SCRIPT, 4));
             return;
         }
-        res.type('html').send(pageHtml(data, fname, `تم حفظ القصة في stories/${fname} بنجاح.`));
+        res.type('html').send(pageHtml(data, fname, `تم حفظ القصة في stories/${fname} بنجاح.`, SAMPLE_SCRIPT, 3));
     } catch (e) {
         res.status(400).type('html').send(
             `<div class="err">تعذّر الحفظ: ${esc((e as Error).message)}</div><p><a href="/generic-characters">رجوع</a></p>`,
@@ -509,7 +688,7 @@ for k in ("outfit","hair_style","hair_color","skin","expression","headwear","bea
         base[k] = cfg[k]
 kind = base.pop("kind", cfg.get("base", "man"))
 img = draw_character(kind=kind, size=(420,760), flip=bool(cfg.get("flip")), **base)
-bg = Image.new("RGBA", img.size, (40,36,64,255))
+bg = Image.new("RGBA", img.size, (40, 36, 64, 255))
 bg.alpha_composite(img)
 buf = BytesIO()
 bg.convert("RGB").save(buf, format="PNG")

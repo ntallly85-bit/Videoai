@@ -149,6 +149,9 @@ app.use('/api/jobs/:jobId/scenes/:sceneIndex/asset', express.json({ limit: '25mb
 // gets a larger body limit scoped to its own path only.
 app.use('/generic-characters/save', express.json({ limit: '2mb', strict: true }));
 app.use('/generic-characters/save', express.urlencoded({ extended: true, limit: '2mb' }));
+// The studio analyzer accepts a full pasted script on its own path only.
+app.use('/generic-characters/analyze', express.json({ limit: '2mb', strict: true }));
+app.use('/generic-characters/analyze', express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(express.json({ limit: '32kb', strict: true }));
 
 app.use((req: Request, res: Response, next: NextFunction) => {

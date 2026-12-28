@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Generic Characters Service — script analyzer.
+
+Turns a pasted Arabic script (plain text) into the same story JSON that
+make_video.py already consumes. This is a deterministic, offline analyzer
+(no external AI/API is assumed): it understands story flow by sentence
+and paragraph boundaries, extracts recurring character names, maps common
+Arabic role words to the existing role costumes, and picks expressions /
+poses from simple Arabic cues in each scene.
+
+Output contract (consumed by web_ui.py and dashboard-route.ts):
+{
+  "title": str, "subtitle": str,
+  "characters": [ {id, name, base, role, outfit, headwear, hair_style,
+                   hair_color, skin, beard, beard_color, age_hint, notes} ],
+  "scenes": [ {text, narration, description, duration_sec,
+               characters: [{ref_id, base, role, outfit, headwear,
+                             hair_style, hair_color, skin, beard,
+                             beard_color, expression, pose, flip}] } ]
+}
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter, OrderedDict
+
+# ------------------------------------------------------------------- lexicon
+# Arabic cue -> existing character option (must match characters.py exactly)
+ROLE_CUES = [
+    # (keywords, role, base_hint)
+    (("الملك", "ملكاً", "ملكًا"), "king", "man"),
+    (("الوزير", "وزيره", "الوزير"), "vizier", "man"),
+    (("القاضي", "قاضٍ", "قاضياً"), "judge", "man"),
+    (("الشيخ", "شيخ القرية", "الشيخ الحكيم"), "elder", "man"),
+    (("الطبيب", "الطبيبة"), "doctor", None),
+    (("المعلم", "المعلّم", "المعلمة", "معلم", "مدرس"), "teacher", None),
+    (("الفلاح", "الفلاحة"), "farmer", None),
+    (("الطالب", "الطالبة", "تلميذ"), "student", None),
+    (("الأم", "امه", "أمه"), "mother", "woman"),
+]
+FEMALE_WORDS = ("امرأة", "فتاة", "بنت", "أم", "ملكة", "أميرة", "زوجة", "سيدة", "جدّة", "جدة")
+MALE_WORDS = ("رجل", "ولد", "شاب", "ملك", "شيخ", "أب", "جد", "صبي", "فتى")
+CHILD_WORDS = ("ولد", "بنت", "طفل", "طفلة", "صبي", "صغيرة", "صغير")
+EXPRESSION_CUES = [
+    (("فرح", "سعيد", "ضحك", "ابتسم", "مسرور", "بهجة"), "happy"),
+    (("حزين", "حزن", "بكى", "دموع", "يأس"), "sad"),
+    (("غضب", "غاضب", "صرخ", "ثائر"), "angry"),
+    (("تفاجأ", "دهش", "مندهش", "مفاجأة", "عجب"), "surprised"),
+    (("فكّر", "يفكر", "تأمل", "حيرة", "احتار"), "thinking"),
+    (("فخور", "اعتز", "نصر", "انتصار", "مجيد"), "proud"),
+]
+POSE_CUES = [
+    (("مشى", "يمشي", "سار", "ركض", "جرى", "رحل", "ذهب"), "walk"),
+    (("أشار", "يشير", "أومأ", "دلّ"), "point"),
+    (("لوّح", "يلوح", "رحّب"), "wave"),
+    (("جلس", "يجلس", "قعد", "استقر"), "sit"),
+]
+OUTFIT_CUES = [
+    (("جلابية", "جلابه"), ["galabeya_white", "galabeya_teal", "galabeya_maroon"]),
+    (("عباية",), ["abaya_black", "abaya_plum"]),
+    (("بدلة", "بدله"), ["suit_navy", "suit_grey"]),
+    (("بالطو أبيض", "روب أبيض", "معطف الطبيب"), ["doctor_white"]),
+    (("رياضي", "ملابس رياضية"), ["sport_blue", "sport_pink", "sport_green"]),
+    (("فستان",), ["dress_blue", "dress_rose", "dress_green"]),
+]
+HEADWEAR_CUES = [
+    (("عمامة", "عمامه"), "turban"),
+    (("تاج", "تاجه"), "crown"),
+    (("قبعة رياضية", "كاب"), "cap"),
+    (("برنيطة", "قبعة"), "hat"),
+    (("حجاب", "محجبة"), "hijab"),
+    (("كوفية", "شماغ", "غترة"), "keffiyeh"),
+    (("نظارة", "نظاره"), "glasses"),
+]
+# Name-like words that are not character names
+NAME_STOP = {
+    "كان", "كانت", "في", "من", "إلى", "على", "أن", "إن", "ما", "لا", "لم", "لن",
+    "هذا", "هذه", "ذلك", "التي", "الذي", "مع", "بعد", "قبل", "عند", "لدى",
+    "يوم", "يوماً", "ذات", "مرة", "زمان", "قرية", "مدينة", "المدينة", "القرية",
+    "الله", "رب", "الناس", "الجميع", "كل", "بعض", "آخر", "أخرى", "الأخرى",
+    "أحد", "إحدى", "رجل", "امرأة", "ولد", "بنت", "فتاة", "شاب", "شيخ",
+    "ملك", "وزير", "قاض", "قاضي", "طبيب", "معلم", "فلاح", "طالب",
+    "قال", "قالت", "سأل", "سألت", "أجاب", "أجابت", "رد", "ردت",
+    "وفي", "وفى", "ثم", "حتى", "إذا", "لما", "عندما", "حين", "بينما",
+    "أحب", "جاءت", "جاء", "ذهب", "ذهبت", "كانت", "كانوا", "أصبح", "أصبحت",
+    "عم", "وجد", "عاد", "عادت", "فرحت", "فرح", "ابتسمت", "حزينة", "حزين",
+    "صغيرة", "صغير", "كبيرة", "كبير", "جديدة", "جديد", "أول", "أخير",
+    "قليلًا", "قليلاً", "قليل", "كثير", "كل", "النهاية", "البداية", "الأيام",
+}
+DIALOGUE_VERBS = ("قال", "قالت", "سأل", "سألت", "أجاب", "أجابت", "ردّ", "ردت", "صرخ", "همس", "نطق", "تحدث", "حدّث")
+
+
+def _norm(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text or "")
+    return text
+
+
+def _contains_any(text: str, words) -> bool:
+    return any(w in text for w in words)
+
+
+def _pick(seq, i=0):
+    return seq[i % len(seq)] if seq else None
+
+
+# ------------------------------------------------------------------- splitting
+def split_script(script: str, target_seconds: float = 45.0):
+    """Split pasted text into logical scenes.
+
+    Paragraph breaks are scene breaks. Inside a paragraph, sentences are
+    grouped so each scene lasts roughly 4-10 seconds of narration
+    (Arabic narration ~13 chars/sec in the renderer timing model).
+    """
+    text = _norm(script).replace("\r\n", "\n").replace("\r", "\n")
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    if not paragraphs:
+        paragraphs = [p.strip() for p in text.splitlines() if p.strip()]
+    scenes_text = []
+    for para in paragraphs:
+        # sentences: keep Arabic/English terminators attached
+        sentences = [s.strip() for s in re.findall(r"[^.!؟?؛;\n]+[.!؟?؛;]?", para) if s.strip()]
+        if not sentences:
+            sentences = [para]
+        buf, buf_len = "", 0
+        for s in sentences:
+            slen = len(s)
+            if buf and (buf_len + slen > 130 or buf_len >= 55):
+                scenes_text.append(buf.strip())
+                buf, buf_len = s, slen
+            else:
+                buf = f"{buf} {s}".strip() if buf else s
+                buf_len += slen
+        if buf.strip():
+            scenes_text.append(buf.strip())
+    if not scenes_text and text.strip():
+        scenes_text = [text.strip()]
+    return scenes_text
+
+
+def extract_title(script: str, fallback="قصتي الجديدة"):
+    lines = [l.strip() for l in _norm(script).splitlines() if l.strip()]
+    if not lines:
+        return fallback, ""
+    first = lines[0]
+    # A short first line (<= 60 chars) followed by a blank-ish break reads as a title.
+    if len(first) <= 60 and len(lines) > 1:
+        return first.strip("# ").strip(), ""
+    return fallback, ""
+
+
+# ------------------------------------------------------------------- characters
+def _detect_base(name: str, context: str, role: str | None):
+    if role:
+        for words, r, base_hint in ROLE_CUES:
+            if r == role and base_hint:
+                return base_hint
+    low = f"{name} {context}"
+    female_names = {"مريم", "فاطمة", "عائشة", "خديجة", "زينب", "هند", "ليلى", "نور", "سارة", "ريم", "منى", "هدى", "أسماء", "رنا", "دينا", "شيماء", "إيمان", "حنان", "سعاد", "جميلة", "كريمة", "لطيفة", "نادية", "سلوى", "وفاء", "ابتسام", "أمل", "فرح", "ياسمين", "لينا", "رشا"}
+    if name.split()[0] in female_names:
+        return "girl" if _contains_any(low, CHILD_WORDS) else "woman"
+    if _contains_any(low, ("هي", "لها", "ابنتها", "أمها")) and not _contains_any(low, ("هو", "له")):
+        return "girl" if _contains_any(low, CHILD_WORDS) else "woman"
+    if _contains_any(low, CHILD_WORDS):
+        return "girl" if _contains_any(low, FEMALE_WORDS) else "boy"
+    if _contains_any(low, FEMALE_WORDS):
+        return "woman"
+    if _contains_any(low, MALE_WORDS):
+        return "man"
+    return "man"
+
+
+def _role_near_name(name: str, scenes_text, scene_ids):
+    """Role of a named character from role words in the SAME sentence/clause
+    as the name (within ~6 words), so another character's role never leaks."""
+    for si in scene_ids:
+        st = scenes_text[si]
+        for sentence in re.split(r"[.!؟?؛;\n]", st):
+            toks = sentence.split()
+            for i, tok in enumerate(toks):
+                if tok.strip("،,") == name:
+                    window = " ".join(toks[max(0, i - 6): i + 7])
+                    for words, role, _b in ROLE_CUES:
+                        if _contains_any(window, words):
+                            return role
+                    if _contains_any(window, ("أميرة", "الأميرة")):
+                        return "mother"
+                    return ""
+    return ""
+
+
+def extract_characters(scenes_text):
+    """Find recurring proper names and role mentions; build a unified cast."""
+    full = "\n".join(scenes_text)
+    # candidate names: capitalised-ish Arabic tokens followed/preceded by verbs or vocatives
+    token_re = re.compile(r"[\u0600-\u06FF]{2,18}")
+    freq = Counter()
+    contexts = {}
+    for idx, st in enumerate(scenes_text):
+        for tok in token_re.findall(st):
+            if tok in NAME_STOP or tok.startswith("ال"):
+                continue
+            freq[tok] += 1
+            contexts.setdefault(tok, []).append(idx)
+    # vocative / speech patterns give strong name signals
+    strong = Counter()
+    for st in scenes_text:
+        for m in re.findall(r"(?:يا|أيها|أيتها)\s+([\u0600-\u06FF]{2,18})", st):
+            if m not in NAME_STOP:
+                strong[m] += 1
+        for m in re.findall(r"([\u0600-\u06FF]{2,18})\s+(?:قال|قالت|سأل|سألت|أجاب|أجابت|ردّ|صرخ|همس)", st):
+            if m not in NAME_STOP:
+                strong[m] += 1
+    names = [n for n, c in freq.items() if c >= 2 or strong.get(n, 0) >= 1]
+    names = [n for n in names if not _contains_any(n, ("يوم", "ليلة", "صباح", "مساء"))]
+    # keep the most frequent, cap the cast at 6 for the short format
+    names.sort(key=lambda n: (-(freq[n] + 3 * strong.get(n, 0)), n))
+    names = names[:6]
+
+    # role-only characters (e.g. "الملك" with no personal name) still deserve a cast entry
+    cast = []
+    used_roles = set()
+    for name in names:
+        ids = contexts.get(name, [])
+        ctx = " ".join(scenes_text[i] for i in ids)
+        role = _role_near_name(name, scenes_text, ids)
+        base = _detect_base(name, ctx, role or None)
+        cast.append({
+            "id": f"c{len(cast)+1}", "name": name, "base": base, "role": role,
+            "outfit": "", "headwear": "", "hair_style": "", "hair_color": "",
+            "skin": "", "beard": False, "beard_color": "",
+            "age_hint": ("طفل" if base in ("boy", "girl") else "بالغ"),
+            "notes": "",
+            "_scenes": set(contexts.get(name, [])),
+        })
+        if role:
+            used_roles.add(role)
+    # add generic role figures mentioned but never named
+    for words, role, base_hint in ROLE_CUES:
+        if role in used_roles:
+            continue
+        if _contains_any(full, words):
+            base = base_hint or _detect_base(role, full, role)
+            label = words[0].replace("ال", "", 1) if words else role
+            cast.append({
+                "id": f"c{len(cast)+1}", "name": label, "base": base, "role": role,
+                "outfit": "", "headwear": "", "hair_style": "", "hair_color": "",
+                "skin": "", "beard": False, "beard_color": "",
+                "age_hint": "بالغ", "notes": "شخصية مذكورة بدورها فقط",
+                "_scenes": set(i for i, st in enumerate(scenes_text) if _contains_any(st, words)),
+            })
+            used_roles.add(role)
+        if len(cast) >= 6:
+            break
+    if not cast:
+        cast = [{
+            "id": "c1", "name": "الراوي البصري", "base": "man", "role": "",
+            "outfit": "", "headwear": "", "hair_style": "", "hair_color": "",
+            "skin": "", "beard": False, "beard_color": "",
+            "age_hint": "بالغ", "notes": "شخصية افتراضية عند غياب أسماء صريحة",
+            "_scenes": set(range(len(scenes_text))),
+        }]
+    # apply outfit/headwear cues from the whole script to each cast member
+    for member in cast:
+        ctx = " ".join(scenes_text[i] for i in sorted(member["_scenes"])) or full
+        if member["name"] in ctx or _contains_any(ctx, (member["role"],)):
+            for words, outfits in OUTFIT_CUES:
+                if _contains_any(ctx, words):
+                    member["outfit"] = _pick(outfits, int(member["id"][1:]) - 1)
+                    break
+            for words, hw in HEADWEAR_CUES:
+                if _contains_any(ctx, words):
+                    member["headwear"] = hw
+                    break
+        if member["role"] == "mother" and not member["headwear"]:
+            member["headwear"] = "hijab"
+        if member["role"] == "elder":
+            member["beard"] = True
+            member["beard_color"] = "grey"
+            member["hair_color"] = "white"
+    return cast
+
+
+# ------------------------------------------------------------------- scenes
+def _scene_expression(text: str, default="neutral"):
+    for words, expr in EXPRESSION_CUES:
+        if _contains_any(text, words):
+            return expr
+    return default
+
+
+def _scene_pose(text: str, default="stand"):
+    for words, pose in POSE_CUES:
+        if _contains_any(text, words):
+            return pose
+    return default
+
+
+def _short_caption(text: str, limit=90):
+    t = " ".join(text.split())
+    if len(t) <= limit:
+        return t
+    cut = t[:limit]
+    # prefer a clause boundary
+    for sep in ("،", "؛", ":", " "):
+        pos = cut.rfind(sep)
+        if pos > 40:
+            return cut[:pos].strip() + "…"
+    return cut.strip() + "…"
+
+
+def _description(text: str, members):
+    who = "، ".join(m["name"] for m in members) if members else "بدون شخصية ظاهرة"
+    return f"يظهر في المشهد: {who}. الحدث: {' '.join(text.split())[:110]}"
+
+
+def analyze_script(script: str, target_seconds: float = 45.0):
+    script = _norm(script or "")
+    if not script.strip():
+        raise ValueError("السكربت فارغ: الصق نص القصة أولًا")
+    title, subtitle = extract_title(script)
+    body = script
+    first_lines = [l.strip() for l in script.splitlines() if l.strip()]
+    if first_lines and first_lines[0].strip("# ").strip() == title and title != "قصتي الجديدة":
+        body = "\n".join(script.splitlines()[1:])
+    scenes_text = split_script(body, target_seconds)
+    if not scenes_text:
+        raise ValueError("تعذّر تقسيم السكربت إلى مشاهد")
+    cast = extract_characters(scenes_text)
+
+    scenes = []
+    for si, st in enumerate(scenes_text):
+        present = []
+        for member in cast:
+            appears = member["name"] in st or (member["role"] and _contains_any(st, (member["role"],)))
+            if member["name"] in st:
+                appears = True
+            if si in member["_scenes"] or appears:
+                present.append(member)
+        present = present[:4]
+        if not present:
+            present = [cast[0]]
+        expr = _scene_expression(st)
+        pose = _scene_pose(st)
+        chars = []
+        for ci, member in enumerate(present):
+            cfg = {
+                "ref_id": member["id"],
+                "base": member["base"],
+                "expression": expr,
+                "pose": pose if ci == 0 else "stand",
+            }
+            for k in ("role", "outfit", "headwear", "hair_style", "hair_color", "skin", "beard_color"):
+                if member.get(k):
+                    cfg[k] = member[k]
+            if member.get("beard"):
+                cfg["beard"] = True
+            if ci >= 2:
+                cfg["flip"] = True
+            chars.append(cfg)
+        duration = max(2.2, len(st) / 13.0)
+        scenes.append(OrderedDict([
+            ("text", _short_caption(st)),
+            ("narration", st),
+            ("description", _description(st, present)),
+            ("duration_sec", round(duration, 1)),
+            ("characters", chars),
+        ]))
+
+    public_cast = []
+    for member in cast:
+        m = dict(member)
+        m.pop("_scenes", None)
+        public_cast.append(m)
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "palette": [[[30, 34, 66], [84, 52, 96]], [[24, 44, 52], [46, 96, 88]], [[52, 38, 28], [96, 64, 40]]],
+        "characters": public_cast,
+        "scenes": scenes,
+        "meta": {
+            "engine": "offline-arabic-analyzer",
+            "scenes": len(scenes),
+            "characters": len(public_cast),
+            "target_seconds": target_seconds,
+        },
+    }
+
+
+if __name__ == "__main__":
+    import json, sys
+    text = sys.stdin.read() if len(sys.argv) < 2 else open(sys.argv[1], encoding="utf-8").read()
+    print(json.dumps(analyze_script(text), ensure_ascii=False, indent=2))

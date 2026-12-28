@@ -189,3 +189,7 @@ workspace/remotion-generation/
 !assets/bundled/videos/
 !assets/bundled/videos/*.mp4
 *.orig
+
+# Generic Characters runtime output (local stories/videos, never committed)
+services/generic-characters-service/stories/
+services/generic-characters-service/output/
