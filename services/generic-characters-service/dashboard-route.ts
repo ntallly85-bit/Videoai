@@ -287,7 +287,7 @@ function charEditor(ch: Record<string, unknown>): string {
         <label>البشرة <select data-f="skin">${optsList(SKINS, g('skin'), 'افتراضي')}</select></label>
         <label class="chk"><input type="checkbox" data-f="beard"${ch.beard ? ' checked' : ''}> لحية</label>
         <label class="chk"><input type="checkbox" data-f="flip"${ch.flip ? ' checked' : ''}> عكس أفقي</label>
-        <button type="button" class="danger" onclick="removeChar(this)">حذف الشخصية</button>
+        <button type="button" class="danger" data-remove-char="1">حذف الشخصية</button>
       </div>
     </div>`;
 }
@@ -301,16 +301,16 @@ function sceneEditor(si: number, sc: Scene): string {
         <strong>المشهد ${si + 1}</strong>
         <span class="dur">⏱ <span data-dur="${esc(sc.duration_sec ?? '')}">${esc(dur)}</span></span>
         <span>
-          <button type="button" onclick="moveScene(this,-1)">↑ فوق</button>
-          <button type="button" onclick="moveScene(this,1)">↓ تحت</button>
-          <button type="button" class="danger" onclick="removeScene(this)">حذف المشهد</button>
+          <button type="button" data-move="-1">↑ فوق</button>
+          <button type="button" data-move="1">↓ تحت</button>
+          <button type="button" class="danger" data-remove-scene="1">حذف المشهد</button>
         </span>
       </div>
       <label>وصف الحدث <textarea data-f="description" rows="2">${esc(sc.description ?? '')}</textarea></label>
       <label>نص الشاشة (الترجمة) <textarea data-f="text" rows="2">${esc(sc.text ?? '')}</textarea></label>
       <label>نص التعليق الصوتي <textarea data-f="narration" rows="2">${esc(sc.narration ?? '')}</textarea></label>
       <div class="chars">${chars.map((c) => charEditor(c as Record<string, unknown>)).join('')}</div>
-      <button type="button" onclick="addChar(this)">+ إضافة شخصية لهذا المشهد</button>
+      <button type="button" data-add-char="1">+ إضافة شخصية لهذا المشهد</button>
     </section>`;
 }
 
@@ -332,7 +332,7 @@ function castCard(m: CastMember): string {
     </div>`;
 }
 
-function pageHtml(story: Story = DEFAULT_STORY, currentFile = '', message = '', scriptText = SAMPLE_SCRIPT, step = 1): string {
+function pageHtml(story: Story = DEFAULT_STORY, currentFile = '', message = '', scriptText = SAMPLE_SCRIPT, step = 1, cspNonce = ''): string {
     const cast = Array.isArray(story.characters) ? story.characters : [];
     const scenesHtml = (story.scenes ?? []).map((sc, i) => sceneEditor(i, sc)).join('');
     const castHtml = cast.map(castCard).join('');
@@ -429,6 +429,7 @@ ${message ? `<div class="msg">${esc(message)}</div>` : ''}
 </form>
 
 <form method="post" action="/generic-characters/save" id="storyForm">
+  <input type="hidden" name="storyjson" id="storyjsonField" value="">
   <h2>بيانات القصة</h2>
   <label>اسم ملف الحفظ (بدون .json)
     <input name="savename" value="${esc(saveName)}"></label>
@@ -439,7 +440,7 @@ ${message ? `<div class="msg">${esc(message)}</div>` : ''}
 
   <h2>المشاهد</h2>
   <div id="scenes">${scenesHtml}</div>
-  <button type="button" onclick="addScene()">+ إضافة مشهد جديد</button>
+  <button type="button" id="addSceneBtn">+ إضافة مشهد جديد</button>
 
   <h2>٤) إنتاج الفيديو</h2>
   <label class="chk"><input type="checkbox" name="tts" checked> توليد تعليق صوتي عربي تلقائيًا (Edge-TTS)</label>
@@ -460,7 +461,7 @@ ${message ? `<div class="msg">${esc(message)}</div>` : ''}
   <form method="get" action="/generic-characters"><button type="submit">تحديث الصفحة</button></form>
 </div>
 
-<script>
+<script nonce="${esc(cspNonce)}">
 const OPTS = ${dataJson};
 const BASES = OPTS.BASES, ROLES = OPTS.ROLES, EXPRESSIONS = OPTS.EXPRESSIONS,
       POSES = OPTS.POSES, HEADWEARS = OPTS.HEADWEARS, HAIR_STYLES = OPTS.HAIR_STYLES,
@@ -492,23 +493,23 @@ function charHTML(){ return \`
       <label>البشرة <select data-f="skin">\${optsList(SKINS,'','افتراضي')}</select></label>
       <label class="chk"><input type="checkbox" data-f="beard"> لحية</label>
       <label class="chk"><input type="checkbox" data-f="flip"> عكس أفقي</label>
-      <button type="button" class="danger" onclick="removeChar(this)">حذف الشخصية</button>
+      <button type="button" class="danger" data-remove-char="1">حذف الشخصية</button>
     </div>
   </div>\`; }
 function sceneHTML(){ return \`
   <section class="scene" data-scene>
     <div class="scenehead"><strong>مشهد جديد</strong>
       <span>
-        <button type="button" onclick="moveScene(this,-1)">↑ فوق</button>
-        <button type="button" onclick="moveScene(this,1)">↓ تحت</button>
-        <button type="button" class="danger" onclick="removeScene(this)">حذف المشهد</button>
+        <button type="button" data-move="-1">↑ فوق</button>
+        <button type="button" data-move="1">↓ تحت</button>
+        <button type="button" class="danger" data-remove-scene="1">حذف المشهد</button>
       </span>
     </div>
     <label>وصف الحدث <textarea data-f="description" rows="2"></textarea></label>
     <label>نص الشاشة (الترجمة) <textarea data-f="text" rows="2"></textarea></label>
     <label>نص التعليق الصوتي <textarea data-f="narration" rows="2"></textarea></label>
     <div class="chars">\${charHTML()}</div>
-    <button type="button" onclick="addChar(this)">+ إضافة شخصية لهذا المشهد</button>
+    <button type="button" data-add-char="1">+ إضافة شخصية لهذا المشهد</button>
   </section>\`; }
 function addScene(){ document.getElementById('scenes').insertAdjacentHTML('beforeend', sceneHTML()); renumber(); refreshAllPreviews(); }
 function addChar(btn){
@@ -560,17 +561,30 @@ document.getElementById('storyForm').addEventListener('submit', e=>{
     s.querySelectorAll('[data-char]').forEach(c=> sc.characters.push(collectChar(c)));
     scenes.push(sc);
   });
+  if (!scenes.length) {
+    e.preventDefault();
+    alert('لا توجد مشاهد لحفظها: حلّل السكربت أولًا أو أضف مشهدًا، ثم حاول مرة أخرى.');
+    return;
+  }
   const data = {
     title: document.querySelector('[name="title2"]').value,
     subtitle: document.querySelector('[name="subtitle"]').value,
     palette: ${JSON.stringify(DEFAULT_PALETTE)},
     scenes: scenes
   };
-  const hidden = document.createElement('input');
-  hidden.type = 'hidden'; hidden.name = 'storyjson';
-  hidden.value = JSON.stringify(data);
-  e.target.appendChild(hidden);
+  const field = document.getElementById('storyjsonField');
+  if (field) field.value = JSON.stringify(data);
 });
+document.getElementById('storyForm').addEventListener('click', e=>{
+  const mv = e.target.closest('[data-move]');
+  if (mv) { moveScene(mv, parseInt(mv.dataset.move, 10)); return; }
+  if (e.target.closest('[data-remove-scene]')) { removeScene(e.target.closest('[data-remove-scene]')); return; }
+  if (e.target.closest('[data-remove-char]')) { removeChar(e.target.closest('[data-remove-char]')); return; }
+  const ac = e.target.closest('[data-add-char]');
+  if (ac) { addChar(ac); return; }
+});
+const addSceneBtn = document.getElementById('addSceneBtn');
+if (addSceneBtn) addSceneBtn.addEventListener('click', ()=>{ addScene(); });
 renumber();
 refreshAllPreviews();
 </script>
@@ -585,22 +599,23 @@ router.get('/', (req: Request, res: Response) => {
     const open = typeof req.query.open === 'string' ? req.query.open : '';
     if (open) {
         try {
-            const story = JSON.parse(fs.readFileSync(resolveStoryPath(open), 'utf8')) as Story;
-            res.type('html').send(pageHtml(story, open, '', SAMPLE_SCRIPT, 2));
+            const rel = open.includes('/') ? open : `stories/${open}`;
+            const story = JSON.parse(fs.readFileSync(resolveStoryPath(rel), 'utf8')) as Story;
+            res.type('html').send(pageHtml(story, open, '', SAMPLE_SCRIPT, 2, String(res.locals.cspNonce ?? '')));
             return;
         } catch (e) {
-            res.type('html').send(pageHtml(DEFAULT_STORY, '', `تعذّر فتح الملف: ${(e as Error).message}`));
+            res.type('html').send(pageHtml(DEFAULT_STORY, '', `تعذّر فتح الملف: ${(e as Error).message}`, SAMPLE_SCRIPT, 1, String(res.locals.cspNonce ?? '')));
             return;
         }
     }
-    res.type('html').send(pageHtml());
+    res.type('html').send(pageHtml(DEFAULT_STORY, '', '', SAMPLE_SCRIPT, 1, String(res.locals.cspNonce ?? '')));
 });
 
 router.post('/analyze', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const script = String(body.script ?? '');
     if (!script.trim()) {
-        res.status(400).type('html').send(pageHtml(DEFAULT_STORY, '', 'السكربت فارغ: الصق نص القصة أولًا.', script, 1));
+        res.status(400).type('html').send(pageHtml(DEFAULT_STORY, '', 'السكربت فارغ: الصق نص القصة أولًا.', script, 1, String(res.locals.cspNonce ?? '')));
         return;
     }
     try {
@@ -609,11 +624,11 @@ router.post('/analyze', async (req: Request, res: Response) => {
         res.type('html').send(pageHtml(
             story, '',
             `تم تحليل السكربت: ${(story.scenes ?? []).length} مشهدًا و${(story.characters ?? []).length} شخصية. راجع البطاقات بالأسفل ثم اضغط «أنشئ الفيديو كاملًا».`,
-            script, 3,
+            script, 3, String(res.locals.cspNonce ?? ''),
         ));
     } catch (e) {
         res.status(400).type('html').send(pageHtml(
-            DEFAULT_STORY, '', `تعذّر تحليل السكربت: ${(e as Error).message}`, script, 1,
+            DEFAULT_STORY, '', `تعذّر تحليل السكربت: ${(e as Error).message}`, script, 1, String(res.locals.cspNonce ?? ''),
         ));
     }
 });
@@ -646,29 +661,46 @@ router.get('/download', (_req: Request, res: Response) => {
     if (fs.existsSync(p)) {
         res.download(p, 'short.mp4');
     } else {
-        res.status(404).type('html').send(pageHtml(DEFAULT_STORY, '', 'لا يوجد فيديو جاهز بعد. أنتج الفيديو أولًا.'));
+        res.status(404).type('html').send(pageHtml(DEFAULT_STORY, '', 'لا يوجد فيديو جاهز بعد. أنتج الفيديو أولًا.', SAMPLE_SCRIPT, 1, String(res.locals.cspNonce ?? '')));
     }
 });
 
 router.post('/save', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const nonce = String(res.locals.cspNonce ?? '');
+    const raw = String(body.storyjson ?? '').trim();
+    const fail = (msg: string) => {
+        res.status(400).type('html').send(pageHtml(
+            DEFAULT_STORY, '',
+            `تعذّر الحفظ: ${msg} لم تُفقد بياناتك: أعد تحليل السكربت ثم اضغط الحفظ مرة أخرى، أو حدّث الصفحة وجرّب من جديد.`,
+            SAMPLE_SCRIPT, 3, nonce,
+        ));
+    };
+    if (!raw) {
+        fail('لم تصل بيانات القصة من المتصفح (الحقل المخفي فارغ). حدّث الصفحة ثم جرّب الحفظ مرة أخرى.');
+        return;
+    }
+    let data: Story;
     try {
-        const body = (req.body ?? {}) as Record<string, unknown>;
-        const data = JSON.parse(String(body.storyjson ?? '{}')) as Story;
+        data = JSON.parse(raw) as Story;
+    } catch {
+        fail('بيانات القصة المرسلة غير صالحة (JSON تالف). حدّث الصفحة وجرّب مرة أخرى.');
+        return;
+    }
+    try {
         const fname = saveStory(String(body.savename ?? 'mystory'), data);
         if (body.action === 'render') {
             if (job.state === 'running') {
-                res.type('html').send(pageHtml(data, fname, 'يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.', SAMPLE_SCRIPT, 4));
+                res.type('html').send(pageHtml(data, fname, 'يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.', SAMPLE_SCRIPT, 4, nonce));
                 return;
             }
             runRender(fname, body.tts === 'on' || body.tts === 'true', String(body.voice ?? ''));
-            res.type('html').send(pageHtml(data, fname, 'تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.', SAMPLE_SCRIPT, 4));
+            res.type('html').send(pageHtml(data, fname, 'تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.', SAMPLE_SCRIPT, 4, nonce));
             return;
         }
-        res.type('html').send(pageHtml(data, fname, `تم حفظ القصة في stories/${fname} بنجاح.`, SAMPLE_SCRIPT, 3));
+        res.type('html').send(pageHtml(data, fname, `تم حفظ القصة في stories/${fname} بنجاح.`, SAMPLE_SCRIPT, 3, nonce));
     } catch (e) {
-        res.status(400).type('html').send(
-            `<div class="err">تعذّر الحفظ: ${esc((e as Error).message)}</div><p><a href="/generic-characters">رجوع</a></p>`,
-        );
+        fail((e as Error).message);
     }
 });
 

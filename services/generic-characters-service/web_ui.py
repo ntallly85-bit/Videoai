@@ -122,6 +122,8 @@ def list_stories():
 
 
 def read_story(rel: str):
+    if "/" not in rel:
+        rel = f"stories/{rel}"
     p = (HERE / rel).resolve()
     if HERE not in p.parents and p.parent != HERE:
         raise ValueError("invalid path")
