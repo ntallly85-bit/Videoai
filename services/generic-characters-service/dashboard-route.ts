@@ -19,7 +19,7 @@
  * without affecting the main project.
  */
 import { Router, type Request, type Response } from 'express';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { resolveProjectPath } from '../../src/shared/runtime/paths';
@@ -47,6 +47,7 @@ const BASES: Record<string, string> = {
 };
 const ROLES: Record<string, string> = {
     '': 'بدون دور جاهز', king: 'ملك', vizier: 'وزير', judge: 'قاضٍ', elder: 'شيخ',
+    guard: 'حارس',
     doctor: 'طبيب', teacher: 'معلّم', farmer: 'فلّاح', student: 'طالب', mother: 'أم',
     haj_ibrahim: 'الحاج إبراهيم', umm_khalid: 'أم خالد', youssef: 'يوسف الشاب',
     abed: 'الأخ عابد (عامل النظافة)', sara: 'سارة', salem: 'سالم الأرنب',
@@ -205,6 +206,35 @@ function saveStory(name: string, data: Story): string {
     return file;
 }
 
+// Upgrade an old story (no shots/env, or missing cast) to a cinematic plan
+// before saving, using the same director rules as the analyzer. Runs the
+// Python director synchronously so the saved file is always the upgraded one.
+const DIRECT_SCRIPT = `
+import sys, json
+sys.path.insert(0, ".")
+story = json.loads(sys.stdin.read() or "{}")
+try:
+    from director import direct_story
+    direct_story(story)
+    story.setdefault("meta", {})["director"] = "shots-v1"
+except Exception:
+    pass
+sys.stdout.write(json.dumps(story, ensure_ascii=False))
+`;
+
+function directStory(data: Story): Story {
+    try {
+        const r = spawnSync(pythonBin(), ['-c', DIRECT_SCRIPT], {
+            cwd: SERVICE_DIR, input: JSON.stringify(data), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+        });
+        if (r.status === 0 && r.stdout) {
+            const upgraded = JSON.parse(r.stdout) as Story;
+            if (Array.isArray(upgraded.scenes) && upgraded.scenes.length) return upgraded;
+        }
+    } catch { /* keep original story on any failure */ }
+    return data;
+}
+
 // ---------------------------------------------------------------- analyzer
 function pythonBin(): string {
     return process.env.GENERIC_CHARACTERS_PYTHON || 'python3';
@@ -251,7 +281,9 @@ function runRender(storyFile: string, useTts: boolean, voice: string): void {
         'تركيب المشاهد والترجمة', 'التحقق من ملف الفيديو',
     ];
     const out = path.join(OUT_DIR, 'short.mp4');
-    const args = [MAKE_VIDEO, '--story', path.join(STORIES_DIR, storyFile), '--out', out];
+    // enforce the motion QA gate so a "cinematic" render that stayed frozen
+    // fails loudly instead of silently shipping a static video
+    const args = [MAKE_VIDEO, '--story', path.join(STORIES_DIR, storyFile), '--out', out, '--min-motion', '0.35'];
     if (useTts) args.push('--tts', '--voice', voice || VOICES[0]);
     const child = spawn(pythonBin(), args, { cwd: SERVICE_DIR });
     let log = '';
@@ -470,6 +502,7 @@ ${message ? `<div class="msg">${esc(message)}</div>` : ''}
 
 <form method="post" action="/generic-characters/save" id="storyForm">
   <input type="hidden" name="storyjson" id="storyjsonField" value="">
+  <input type="hidden" name="castjson" id="castField" value="${esc(JSON.stringify(story.characters ?? []))}">
   <h2>بيانات القصة</h2>
   <label>اسم ملف الحفظ (بدون .json)
     <input name="savename" value="${esc(saveName)}"></label>
@@ -624,8 +657,10 @@ function previewScene(btn){
     title: document.querySelector('[name="title2"]').value,
     subtitle: document.querySelector('[name="subtitle"]').value,
     palette: ${JSON.stringify(DEFAULT_PALETTE)},
-    characters: [], scenes: [sc]
+    characters: [], scenes: [sc], meta: {}
   }};
+  try { payload.story.characters = JSON.parse((document.getElementById('castField')||{}).value || '[]'); } catch (err) {}
+  try { payload.story.meta = { director: sc.shots && sc.shots.length ? 'shots-v1' : '' }; } catch (err) {}
   fetch('/generic-characters/scenepreview', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
@@ -687,8 +722,10 @@ document.getElementById('storyForm').addEventListener('submit', e=>{
     title: document.querySelector('[name="title2"]').value,
     subtitle: document.querySelector('[name="subtitle"]').value,
     palette: ${JSON.stringify(DEFAULT_PALETTE)},
+    characters: [],
     scenes: scenes
   };
+  try { data.characters = JSON.parse((document.getElementById('castField')||{}).value || '[]'); } catch (err) {}
   const field = document.getElementById('storyjsonField');
   if (field) field.value = JSON.stringify(data);
 });
@@ -852,6 +889,9 @@ router.post('/save', (req: Request, res: Response) => {
         return;
     }
     try {
+        // upgrade legacy stories (no shots/env or missing cast) with the
+        // same director the analyzer uses, so the saved file is cinematic
+        data = directStory(data);
         const fname = saveStory(String(body.savename ?? 'mystory'), data);
         if (body.action === 'render') {
             if (job.state === 'running') {

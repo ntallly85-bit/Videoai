@@ -38,12 +38,13 @@ ENV_LABELS = {
 # prop catalogue drawn inside environments / held by characters
 PROPS = [
     "none", "ball", "book", "paper", "pencil", "bag", "lamp", "flower",
-    "stick", "key", "cup", "umbrella",
+    "stick", "key", "cup", "umbrella", "sheep",
 ]
 PROP_LABELS = {
     "none": "بدون غرض", "ball": "كرة", "book": "كتاب", "paper": "ورقة",
     "pencil": "قلم", "bag": "حقيبة", "lamp": "مصباح", "flower": "زهرة",
     "stick": "عصا", "key": "مفتاح", "cup": "كوب", "umbrella": "مظلة",
+    "sheep": "خروف",
 }
 # character motion verbs (one per shot segment)
 ACTIONS = [
@@ -137,6 +138,22 @@ def draw_prop(d, kind, cx, cy, s=1.0, flip=False):
     elif kind == "umbrella":
         d.pieslice([cx - int(44 * s), cy - int(48 * s), cx + int(44 * s), cy + int(28 * s)], 180, 360, fill=(52, 130, 200), outline=(40, 30, 30), width=3)
         d.line([cx, cy - int(10 * s), cx, cy + int(34 * s)], fill=(70, 60, 50), width=max(2, int(4 * s)))
+    elif kind == "sheep":
+        # small fluffy sheep: woolly body, head with ears, four legs
+        d.ellipse([cx - int(42 * s), cy - int(18 * s), cx + int(30 * s), cy + int(14 * s)],
+                  fill=(245, 240, 230), outline=(120, 110, 100), width=3)
+        for dx, dy in ((-30, -14), (-8, -22), (16, -12), (-18, 2), (4, -4)):
+            d.ellipse([cx + int(dx * s) - int(14 * s), cy + int(dy * s) - int(12 * s),
+                       cx + int(dx * s) + int(14 * s), cy + int(dy * s) + int(12 * s)],
+                      fill=(250, 246, 238))
+        hx, hy = cx + int(34 * s) * f, cy - int(10 * s)
+        d.ellipse([hx - int(16 * s), hy - int(13 * s), hx + int(16 * s), hy + int(13 * s)],
+                  fill=(232, 222, 208), outline=(120, 110, 100), width=3)
+        d.ellipse([hx - int(10 * s) * f, hy - int(14 * s), hx - int(2 * s) * f, hy - int(4 * s)], fill=(200, 190, 175))
+        d.ellipse([hx + int(2 * s) * f, hy - int(14 * s), hx + int(10 * s) * f, hy - int(4 * s)], fill=(200, 190, 175))
+        d.ellipse([hx + int(4 * s) * f, hy - int(4 * s), hx + int(8 * s) * f, hy], fill=(40, 36, 36))
+        for lx in (-30, -12, 8, 24):
+            d.line([cx + int(lx * s), cy + int(12 * s), cx + int(lx * s), cy + int(26 * s)], fill=(120, 110, 100), width=max(2, int(4 * s)))
 
 
 # ------------------------------------------------------------------- scenery

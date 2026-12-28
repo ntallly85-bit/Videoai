@@ -50,6 +50,7 @@ PROP_CUES = [
     (("مفتاح"), "key"),
     (("كوب", "فنجان"), "cup"),
     (("مظلة"), "umbrella"),
+    (("خروف", "الخروف", "كبش"), "sheep"),
 ]
 # beat separators: a new visual beat starts after these connectors
 BEAT_SPLIT = re.compile(r"(?<=[.!؟?؛])\s+|،\s*(?:ثم|بعد ذلك|بعدها|وبعدها|عندها|حينها|فجأة)\s+|،\s*ف(?=[\u0600-\u06FF])|؛\s*|\s+ثم\s+")
@@ -57,22 +58,25 @@ BEAT_SPLIT = re.compile(r"(?<=[.!؟?؛])\s+|،\s*(?:ثم|بعد ذلك|بعده�
 ACTION_CUES = [
     # Ordered most-specific first. "شاهد/رأى" (spotting someone) beats the
     # walk that follows in the same beat; explicit running beats walking;
-    # approach beats walk; drawing beats sitting.
-    (("شاهد", "رأى", "لاحظ", "لمح"), "wave"),
+    # approach beats walking; drawing beats sitting.
+    (("وجد", "وجدوا", "عثر"), "search"),
+    (("أشار إلى الحراس", "أشار للحراس", "أمر الحراس", "أمرهم"), "point"),
+    (("بحث الحراس", "بحثوا", "يبحث الحراس", "فتش", "فتشوا"), "search"),
+    (("شاهد", "رأى", "لاحظ", "لمح", "نظرت", "نظر"), "wave"),
     (("لوّح", "يلوّح", "لوح", "رحّب"), "wave"),
     (("رسم", "يرسم", "يرسمان", "كتب", "يكتب", "رسمت"), "draw"),
     (("خرج", "خرجت", "غادر", "انطلق من الباب"), "exit_door"),
-    (("بحث", "يبحث", "فتّش", "ينظر حوله", "تلفت"), "search"),
+    (("بحث", "يبحث", "فتّش", "ينظر حوله", "ينظرون حولهم", "تلفت"), "search"),
     (("اقترب", "اقتربت", "دنا", "قرب منه", "قربت منه", "لحق به"), "approach"),
     (("ركض", "جرى", "أسرع", "هرع"), "run"),
     (("لعب", "يلعب", "يلعبان", "ركلوا"), "play"),
     (("أمسك", "حمل", "حملت", "أخذ", "أخذت"), "hold"),
     (("دخل", "دخلت", "عاد إلى المنزل", "عادا"), "enter_door"),
-    (("مشى", "يمشي", "سار", "توجه", "ذهب إلى", "انطلق"), "walk"),
+    (("مشى", "يمشي", "سار", "توجه", "ذهب إلى", "انطلق", "جاءت", "جاء", "وصلت", "وصل"), "walk"),
     (("جلس", "جلست", "قعد", "جلسا"), "sit"),
     (("وقف", "وقفت", "نهض", "قام"), "stand_up"),
     (("أشار", "يشير", "دلّ", "أومأ"), "point"),
-    (("نطق", "قال", "قالت", "سأل", "سألت", "أجاب", "أجابت"), "talk"),
+    (("نطق", "قال", "قالت", "سأل", "سألت", "أجاب", "أجابت", "حوار", "تحدث", "تحدثت"), "talk"),
 ]
 EXPR_CUES = [
     (("فرح", "سعيد", "ضحك", "ابتسم", "مسرور", "بهجة"), "happy"),
@@ -146,15 +150,28 @@ def split_beats(text):
 
 
 def _subject_ref(beat, members):
-    """Which cast member (index) the beat is mainly about."""
+    """Which cast member (index) the beat is mainly about.
+    Arabic verb-initial sentences put the actor first ("سأل الملكُ مريمَ"),
+    so the member whose name/role token appears EARLIEST in the beat is the
+    subject; later mentions are objects. A mention governed by a
+    preposition right before it ("أشار إلى الحراسِ") is an object, never
+    the subject — skip it. When the beat names nobody as subject
+    (implicit pronoun "أشار... ولوّح بيده"), fall back to the previous
+    beat's subject for continuity."""
+    best = None
+    best_pos = None
     for i, m in enumerate(members):
-        name = m.get("name") or ""
-        role = m.get("role") or ""
-        if name and name in beat:
-            return i
-        if role and role in beat:
-            return i
-    return 0
+        for token in (m.get("name") or "", m.get("role") or ""):
+            if token and token in beat:
+                pos = beat.index(token)
+                window = beat[max(0, pos - 6):pos]
+                if any(p in window for p in ("إلى", "لـ", "عن ", "مع ", "على ")):
+                    continue  # object of a preposition, not the actor
+                if best_pos is None or pos < best_pos:
+                    best, best_pos = i, pos
+    if best is not None:
+        return best
+    return None
 
 
 def _slot(i, n):
@@ -195,19 +212,32 @@ def direct_scene(scene, cast_by_id, prev_env=None):
     for i in range(n):
         partner[i] = 1 if n > 1 and i == 0 else 0
     # plural/group actions apply to every present character at once
-    group_actions = ("draw", "play", "sit", "wave", "enter_door", "exit_door", "walk")
+    group_actions = ("draw", "play", "sit", "wave", "enter_door", "exit_door", "walk", "search")
 
     shots = []
     total_dur = float(scene.get("duration_sec") or max(2.2, len(text) / 13.0))
     weights = [max(1.0, len(b)) for b in beats]
     wsum = sum(weights) or 1.0
+    prev_subj = None
     for bi, beat in enumerate(beats):
-        is_group = any(g in beat for g in ("جلسا", "يلعبان", "يرسمان", "معًا", "معا", "وهما", "عادا", "رجعا"))
         dur = total_dur * weights[bi] / wsum
         action = detect_action(beat)
         subj = _subject_ref(beat, members)
+        if subj is None:
+            subj = prev_subj if prev_subj is not None else 0
+        prev_subj = subj
+        is_group = any(g in beat for g in ("جلسا", "يلعبان", "يرسمان", "معًا", "معا", "وهما", "عادا", "رجعا", "بحثوا", "وجدوا")) or (action in ("search", "walk", "run") and any(g in beat for g in ("الحراس", "الحرس")))
         prop = detect_prop(beat)
         expr = detect_expression(beat, None)
+        # dialogue beats take the LISTENER's emotion, not the speaker's
+        # gesture: "سأل الملك مريمَ فتفاجأ بحزنها" -> king surprised,
+        # Mary sad. Keep the speaker neutral/proud, listener keeps expr.
+        talk_expr = expr
+        if action == "talk" and n > 1:
+            talk_expr = None
+            listener_expr = expr
+        else:
+            listener_expr = None
         actors = []
         for i, m in enumerate(members):
             ref = m["ref_id"] or f"a{i}"
@@ -240,9 +270,11 @@ def direct_scene(scene, cast_by_id, prev_env=None):
                 track = {"ref_id": ref, "action": "walk", "x0": max(0.10, home - 0.22),
                          "x1": min(0.90, home + 0.22), "pose": "walk",
                          "prop": prop, "expression": expr}
-            elif action == "search" and i == subj:
+            elif action == "search" and (i == subj or (is_group and action in group_actions)):
+                # only carry the sheep prop once it is found in this beat
+                found_prop = prop if any(w in beat for w in ("وجد", "وجدوا", "عثر")) else "none"
                 track = {"ref_id": ref, "action": "search", "x0": home, "x1": min(0.9, home + 0.16),
-                         "pose": "walk", "prop": prop, "expression": expr}
+                         "pose": "walk", "prop": found_prop, "expression": expr}
             elif action == "approach" and i == subj and n > 1:
                 target = homes[partner[i]]
                 track = {"ref_id": ref, "action": "approach", "x0": home,
@@ -275,7 +307,7 @@ def direct_scene(scene, cast_by_id, prev_env=None):
                          "pose": "wave", "prop": prop, "expression": expr}
             elif action == "talk" and i == subj:
                 track = {"ref_id": ref, "action": "point", "x0": home, "x1": home,
-                         "pose": "point", "prop": "none", "expression": expr}
+                         "pose": "point", "prop": "none", "expression": talk_expr}
             elif action in ("exit_door", "search") and i != subj and not is_group:
                 # the partner is elsewhere while the subject leaves/searches:
                 # keep them off-stage instead of standing in frame idly
@@ -286,7 +318,8 @@ def direct_scene(scene, cast_by_id, prev_env=None):
                 # is drawing/playing nearby, face the action
                 act = "idle"
                 track = {"ref_id": ref, "action": act, "x0": home, "x1": home,
-                         "pose": "stand", "prop": "none", "expression": None}
+                         "pose": "stand", "prop": "none",
+                         "expression": listener_expr if action == "talk" else None}
             if track.get("expression") is None:
                 track.pop("expression", None)
             actors.append(track)
@@ -301,8 +334,10 @@ def direct_scene(scene, cast_by_id, prev_env=None):
             shot_kind = "medium"
         else:
             shot_kind = "medium" if action else "wide"
-        # reorder actors so the subject is the camera focus (first = lead)
-        if actors:
+        # reorder actors so the subject is the camera focus ONLY when the
+        # beat is a group action or the subject actually acts on someone;
+        # for a solo beat the original stage order (stable homes) is kept
+        if actors and (is_group or action in ("talk", "approach", "point", "wave", "search", "run")):
             lead = actors[subj]
             actors = [lead] + [a for j, a in enumerate(actors) if j != subj]
         # per-beat environment: a beat that names a new place moves the
@@ -319,6 +354,21 @@ def direct_scene(scene, cast_by_id, prev_env=None):
 def direct_story(story):
     """Add scene['shots'] + scene['env'] to every scene of an analyzed
     story. Additive only: existing fields are untouched."""
+    # Legacy stories saved by the old forms lost their top-level cast
+    # (characters: []). Rebuild it from the per-scene ref_ids so the
+    # renderer and editors see the cast again — additive, never destructive.
+    if not story.get("characters"):
+        cast, seen = [], set()
+        for sc in story.get("scenes") or []:
+            for ch in sc.get("characters") or []:
+                ref = ch.get("ref_id")
+                if ref and ref not in seen:
+                    seen.add(ref)
+                    cast.append({"id": ref, "name": ch.get("name") or "",
+                                 "base": ch.get("base") or "man",
+                                 "role": ch.get("role") or ""})
+        if cast:
+            story["characters"] = cast
     cast_by_id = {}
     for m in story.get("characters") or []:
         if m.get("id"):

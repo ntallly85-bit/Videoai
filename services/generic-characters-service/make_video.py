@@ -331,6 +331,15 @@ def main():
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         sys.exit("ffmpeg/ffprobe not found on PATH")
     story = json.loads(Path(a.story).read_text(encoding="utf-8"))
+    # Auto-upgrade legacy stories (no shots/env) with the same director the
+    # analyzer uses, so old saved files render cinematically too. --legacy
+    # keeps the old static path untouched.
+    if not a.legacy:
+        try:
+            from director import direct_story
+            direct_story(story)
+        except Exception:
+            pass
     scenes = story["scenes"]
     title = story.get("title", "قصة جديدة")
     subtitle = story.get("subtitle", "")

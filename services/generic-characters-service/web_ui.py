@@ -52,6 +52,7 @@ BASES = {
 ROLES = {
     "": "بدون دور جاهز",
     "king": "ملك", "vizier": "وزير", "judge": "قاضٍ", "elder": "شيخ",
+    "guard": "حارس",
     "doctor": "طبيب", "teacher": "معلّم", "farmer": "فلّاح",
     "student": "طالب", "mother": "أم",
     "haj_ibrahim": "الحاج إبراهيم", "umm_khalid": "أم خالد",
@@ -167,6 +168,14 @@ def read_story(rel: str):
 
 def save_story(name: str, data: dict):
     validate_story(data)
+    # upgrade legacy stories (no shots/env) with the analyzer's director
+    # so the saved file is always the cinematic plan, never a downgrade
+    try:
+        from director import direct_story
+        direct_story(data)
+        data.setdefault("meta", {})["director"] = "shots-v1"
+    except Exception:
+        pass
     p = STORIES_DIR / f"{safe_name(name)}.json"
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return p.name
@@ -240,7 +249,7 @@ def run_render(story_file: str, use_tts: bool, voice: str):
                            "تركيب المشاهد والترجمة", "التحقق من ملف الفيديو"]})
     out = OUT_DIR / "short.mp4"
     cmd = [sys.executable, str(HERE / "make_video.py"), "--story", str(HERE / "stories" / story_file),
-           "--out", str(out)]
+           "--out", str(out), "--min-motion", "0.35"]
     if use_tts:
         cmd += ["--tts", "--voice", voice or VOICES[0]]
     try:
@@ -361,6 +370,7 @@ def scene_editor_html(si, sc):
         <textarea data-f="text" rows="2">{esc(sc.get('text') or '')}</textarea></label>
       <label>نص التعليق الصوتي
         <textarea data-f="narration" rows="2">{esc(sc.get('narration') or '')}</textarea></label>
+      <input type="hidden" data-keep value="{esc(json.dumps({'env': sc.get('env') or '', 'shots': sc.get('shots') or [], 'characters': [{'ref_id': c.get('ref_id') or ''} for c in (sc.get('characters') or [])]}, ensure_ascii=False))}">
       <div class="chars">{chars_html}</div>
       <button type="button" onclick="addChar(this)">+ إضافة شخصية لهذا المشهد</button>
     </section>"""
@@ -484,6 +494,7 @@ def page_html(story=None, current_file="", message="", script_text="", step=1):
 </form>
 
 <form method="post" action="/save" id="storyForm">
+  <input type="hidden" id="castField" value="{esc(json.dumps(story.get('characters') or [], ensure_ascii=False))}">
   <h2>بيانات القصة</h2>
   <label>اسم ملف الحفظ (بدون .json)
     <input name="savename" value="{esc(save_name)}"></label>
@@ -617,16 +628,37 @@ document.getElementById('storyForm').addEventListener('submit', e=>{{
     s.querySelectorAll(':scope > label textarea').forEach(t=>{{ sc[t.dataset.f] = t.value; }});
     const durEl = s.querySelector('[data-dur]');
     if (durEl && durEl.textContent.trim()) sc.duration_sec = parseFloat(durEl.textContent);
+    // preserve director shots/env + character ref_ids exactly as analyzed
+    const keep = s.querySelector('[data-keep]');
+    if (keep && keep.value) {{
+      try {{
+        const kept = JSON.parse(keep.value);
+        if (kept.env) sc.env = kept.env;
+        if (Array.isArray(kept.shots) && kept.shots.length) sc.shots = kept.shots;
+        if (Array.isArray(kept.characters)) {{
+          s.querySelectorAll('[data-char]').forEach((cEl, ci)=>{{
+            const orig = kept.characters[ci];
+            if (orig && orig.ref_id) cEl.dataset.refId = orig.ref_id;
+          }});
+        }}
+      }} catch (err) {{}}
+    }}
     sc.characters = [];
-    s.querySelectorAll('[data-char]').forEach(c=> sc.characters.push(collectChar(c)));
+    s.querySelectorAll('[data-char]').forEach(c=>{{
+      const cc = collectChar(c);
+      if (c.dataset.refId) cc.ref_id = c.dataset.refId;
+      sc.characters.push(cc);
+    }});
     scenes.push(sc);
   }});
   const data = {{
     title: document.querySelector('[name="title2"]').value,
     subtitle: document.querySelector('[name="subtitle"]').value,
     palette: {json.dumps(DEFAULT_PALETTE)},
+    characters: [],
     scenes: scenes
   }};
+  try {{ data.characters = JSON.parse(document.getElementById('castField').value || '[]'); }} catch (err) {{}}
   const hidden = document.createElement('input');
   hidden.type = 'hidden'; hidden.name = 'storyjson';
   hidden.value = JSON.stringify(data);

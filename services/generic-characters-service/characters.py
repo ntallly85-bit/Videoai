@@ -791,6 +791,7 @@ ROLE_COSTUMES = {
     "judge":   dict(outfit="robe_green",    headwear="turban", beard=True,  hair_color="grey",  beard_color="grey", expression="proud"),
     "king":    dict(outfit="royal_purple",  headwear="crown",  beard=True,  expression="proud"),
     "vizier":  dict(outfit="galabeya_teal", headwear="turban", expression="thinking"),
+    "guard":   dict(outfit="suit_navy",     headwear="cap",    expression="neutral"),
     "elder":   dict(outfit="galabeya_white", beard=True, hair_color="white", expression="happy"),
     "doctor":  dict(outfit="doctor_white",  expression="happy"),
     "teacher": dict(outfit="teacher_red",   expression="happy", headwear="glasses"),
