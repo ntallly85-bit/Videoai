@@ -51,6 +51,17 @@ ROLE_CUES = [
     (("الراوي الحكيم", "الراوي"), "narrator", "man"),
     (("جعفر",), "jaafar", "jaafar"),
     (("ظليم",), "zulaim", "zulaim"),
+    # --- Spiritual channel world (عالم القناة الرسوحاني) — Haram-bound cast ---
+    (("عم نوّاف", "نوّاف", "المؤذن", "مؤذن الحرم"), "nawwaf", "nawwaf"),
+    (("عم ماجد", "ماجد", "سقّاء زمزم", "سقاء زمزم"), "majed", "majed"),
+    (("ريما",), "rima", "rima"),
+    (("أبو رامي", "رامي"), "abu_rami", "abu_rami"),
+    (("غسان", "غسان التائب"), "ghassan", "ghassan"),
+    (("الجدة سلوى", "سلوى"), "salwa", "salwa"),
+    (("هدّاي", "الهدهد"), "hadday", "hadday"),
+    (("ثريّا", "النملة"), "thurayya", "thurayya"),
+    (("رجاء التابعي", "رجاء"), "rajaa", "rajaa"),
+    (("الشبل أمين", "أمين"), "amin", "amin"),
 ]
 # Display labels for role-only cast members (no personal name found in script)
 ROLE_LABELS = {
@@ -58,6 +69,10 @@ ROLE_LABELS = {
     "abed": "الأخ عابد", "sara": "سارة", "salem": "سالم الأرنب",
     "noura": "الجدة نورة", "narrator": "الراوي الحكيم",
     "jaafar": "جعفر", "zulaim": "ظليم",
+    "nawwaf": "عم نوّاف", "majed": "عم ماجد", "rima": "ريما",
+    "abu_rami": "أبو رامي", "ghassan": "غسان التائب", "salwa": "الجدة سلوى",
+    "hadday": "الهدهد هدّاي", "thurayya": "النملة ثريّا",
+    "rajaa": "رجاء التابعي", "amin": "الشبل أمين",
 }
 # First-name token -> (base, role, signature note) for the channel cast
 NAME_ALIASES = {
@@ -70,6 +85,16 @@ NAME_ALIASES = {
     "نورة": ("noura", "noura", "راوية القناة: عباءة فوشيا ونظارة ذهبية"),
     "جعفر": ("jaafar", "jaafar", "الظالم الكبير: ثوب ذهبي وشماغ"),
     "ظليم": ("zulaim", "zulaim", "التابع الأعمى: لباس أسود كامل"),
+    "نوّاف": ("nawwaf", "nawwaf", "مؤذن الحرم: غترة بيضاء وعقال ولحية بيضاء"),
+    "ماجد": ("majed", "majed", "سقّاء زمزم: صينية أكواب لامعة ومنشفة على الحزام"),
+    "ريما": ("rima", "rima", "الطفلة الحافظة: جلباب وردي ومصحف ذهبي على الصدر"),
+    "رامي": ("abu_rami", "abu_rami", "المعتمر الذي يرى بالقلب: نظارة سوداء وعصا بيضاء حمراء"),
+    "غسان": ("ghassan", "ghassan", "الشاب التائب: قميص أبيض بسيط ولحية خفيفة"),
+    "سلوى": ("salwa", "salwa", "الجدة المعتمرة: عباءة سماوية وصورة زوجها الراحل"),
+    "هدّاي": ("hadday", "hadday", "هدهد الأنبياء: تاج برتقالي ورسالة ملفوفة في قدمه"),
+    "ثريّا": ("thurayya", "thurayya", "نملة الوادي: قرونا استشعار ومعطف ورقي ذهبي"),
+    "رجاء": ("rajaa", "rajaa", "راوي السيرة: عمامة بيضاء ومحفظة مخطوطات جلدية"),
+    "أمين": ("amin", "amin", "الشبل الرمضاني: طاقية وفانوس أخضر وسلة تمر"),
 }
 FEMALE_WORDS = ("امرأة", "فتاة", "بنت", "أم", "ملكة", "أميرة", "زوجة", "سيدة", "جدّة", "جدة")
 MALE_WORDS = ("رجل", "ولد", "شاب", "ملك", "شيخ", "أب", "جد", "صبي", "فتى")
@@ -119,6 +144,7 @@ NAME_STOP = {
     "عم", "وجد", "عاد", "عادت", "فرحت", "فرح", "ابتسمت", "حزينة", "حزين",
     "صغيرة", "صغير", "كبيرة", "كبير", "جديدة", "جديد", "أول", "أخير",
     "يا", "بني", "ابني", "يا", "أيها", "أيتها", "توقف", "اتق", "الله",
+    "حبيبتي", "حبيبي", "آية", "ايه", "رسالة", "رساله",
     "قليلًا", "قليلاً", "قليل", "كثير", "كل", "النهاية", "البداية", "الأيام",
 }
 DIALOGUE_VERBS = ("قال", "قالت", "سأل", "سألت", "أجاب", "أجابت", "ردّ", "ردت", "صرخ", "همس", "نطق", "تحدث", "حدّث")
@@ -249,7 +275,7 @@ def extract_characters(scenes_text):
                 strong[m] += 1
     names = [n for n, c in freq.items() if c >= 2 or strong.get(n, 0) >= 1]
     names = [n for n in names if not _contains_any(n, ("يوم", "ليلة", "صباح", "مساء"))]
-    # keep the most frequent; cap at 10 so the full channel cast fits
+    # keep the most frequent; cap at 20 so both channel casts fit together
     names.sort(key=lambda n: (-(freq[n] + 3 * strong.get(n, 0)), n))
     # drop a bare first name when a fuller form of the same channel character
     # is also present (e.g. "إبراهيم" next to "الحاج إبراهيم"), and never add
@@ -264,7 +290,7 @@ def extract_characters(scenes_text):
         if alias:
             seen_roles.add(alias[1])
     names = uniq_names
-    names = names[:10]
+    names = names[:20]
 
     # role-only characters (e.g. "الملك" with no personal name) still deserve a cast entry
     cast = []
@@ -304,7 +330,7 @@ def extract_characters(scenes_text):
                 "_scenes": set(i for i, st in enumerate(scenes_text) if _contains_any(st, words)),
             })
             used_roles.add(role)
-        if len(cast) >= 10:
+        if len(cast) >= 20:
             break
     if not cast:
         cast = [{
