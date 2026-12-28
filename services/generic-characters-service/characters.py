@@ -56,8 +56,18 @@ OUTFITS = {
     "royal_purple":    ("robe",     (122, 62, 152),   (232, 192, 84)),
     "robe_green":      ("robe",     (32, 112, 82),    (232, 192, 84)),
     "robe_blue":       ("robe",     (48, 84, 150),    (232, 192, 84)),
+    # --- "Habbit Aqolak" channel cast (حبيت أقولك) — signature outfits ---
+    "ihram_white":     ("galabeya", (250, 248, 240), (214, 196, 160)),
+    "abaya_white_trim": ("abaya",   (40, 38, 48),    (250, 248, 240)),
+    "uniform_grey":    ("casual",   (168, 172, 176), (212, 172, 84)),
+    "dress_sky":       ("dress",    (120, 196, 232), (250, 248, 240)),
+    "abaya_fuchsia":   ("abaya",    (208, 48, 128),  (232, 192, 84)),
+    "thobe_gold":      ("galabeya", (250, 248, 240), (200, 162, 60)),
+    "suit_black":      ("casual",   (28, 26, 32),    (28, 26, 32)),
 }
-HEADWEAR = [None, "turban", "crown", "cap", "hat", "hijab", "keffiyeh", "glasses"]
+HEADWEAR = [None, "turban", "crown", "cap", "hat", "hijab", "keffiyeh", "glasses",
+            "shemagh", "round_glasses", "cane", "mustache", "ponytail", "rabbit_ears",
+            "gold_narrator"]
 EXPRESSIONS = ["neutral", "happy", "sad", "angry", "surprised", "thinking", "proud"]
 POSES = ["stand", "walk", "point", "wave", "sit"]
 
@@ -255,6 +265,106 @@ def _headwear(d, cx, cy, hr, kind):
         # black agal band
         d.arc([cx - int(hr * 0.95), cy - int(hr * 1.30), cx + int(hr * 0.95), cy + int(hr * 0.55)], 180, 360, fill=(30, 30, 30), width=12)
 
+    elif kind == "shemagh":
+        # white ghutra with black agal, framing the face (Jaafar's arrogant look)
+        d.pieslice([cx - int(hr * 1.22), cy - int(hr * 1.30), cx + int(hr * 1.22), cy + int(hr * 1.60)], 180, 360, fill=(250, 248, 240), outline=OUTLINE, width=5)
+        d.rounded_rectangle([cx - int(hr * 1.22), cy - int(hr * 0.10), cx + int(hr * 1.22), cy + int(hr * 1.60)], radius=int(hr * 0.4), fill=(250, 248, 240), outline=OUTLINE, width=5)
+        d.ellipse([cx - int(hr * 0.80), cy - int(hr * 0.88), cx + int(hr * 0.80), cy + int(hr * 0.88)], fill=skin_global, outline=OUTLINE, width=4)
+        d.arc([cx - int(hr * 0.98), cy - int(hr * 1.32), cx + int(hr * 0.98), cy + int(hr * 0.58)], 180, 360, fill=(24, 22, 26), width=14)
+        _face(d, cx, cy, int(hr * 0.80), "proud", False, (0, 0, 0))
+        # upturned thick mustache (signature)
+        mw = int(hr * 0.62)
+        my = cy + int(hr * 0.40)
+        d.line([cx - mw, my - int(hr * 0.16), cx - int(hr * 0.10), my], fill=(24, 22, 26), width=13)
+        d.line([cx + mw, my - int(hr * 0.16), cx + int(hr * 0.10), my], fill=(24, 22, 26), width=13)
+        d.ellipse([cx - mw - 9, my - int(hr * 0.22), cx - mw + 9, my - int(hr * 0.10)], fill=(24, 22, 26))
+        d.ellipse([cx + mw - 9, my - int(hr * 0.22), cx + mw + 9, my - int(hr * 0.10)], fill=(24, 22, 26))
+    elif kind == "round_glasses":
+        eye_y = cy - int(hr * 0.08)
+        ex = int(hr * 0.44)
+        for sx in (-1, 1):
+            d.ellipse([cx + sx * ex - int(hr * 0.38), eye_y - int(hr * 0.38), cx + sx * ex + int(hr * 0.38), eye_y + int(hr * 0.38)], outline=(196, 154, 52), width=7)
+        d.line([cx - ex + int(hr * 0.38), eye_y - int(hr * 0.10), cx + ex - int(hr * 0.38), eye_y - int(hr * 0.10)], fill=(196, 154, 52), width=6)
+        for sx in (-1, 1):
+            d.line([cx + sx * ex + sx * int(hr * 0.38), eye_y - int(hr * 0.12), cx + sx * (ex + int(hr * 0.62)), eye_y - int(hr * 0.30)], fill=(196, 154, 52), width=6)
+    elif kind == "mustache":
+        mw = int(hr * 0.48)
+        my = cy + int(hr * 0.40)
+        d.line([cx - mw, my - int(hr * 0.08), cx - int(hr * 0.08), my], fill=(40, 30, 26), width=11)
+        d.line([cx + mw, my - int(hr * 0.08), cx + int(hr * 0.08), my], fill=(40, 30, 26), width=11)
+    elif kind == "ponytail":
+        # side ponytail with white band + tiny flower (Sara) — offset outward
+        # so the silhouette reads against the long hair behind it
+        tx = cx - int(hr * 1.18)
+        ty = cy - int(hr * 0.62)
+        d.line([tx, ty, tx - int(hr * 0.42), ty + int(hr * 1.30)], fill=HAIR_COLORS["black"], width=int(hr * 0.40))
+        d.ellipse([tx - 13, ty - 13, tx + 13, ty + 13], fill=(250, 250, 250), outline=OUTLINE, width=4)
+        for ang in range(0, 360, 72):
+            import math as _m
+            px = tx + int(17 * _m.cos(_m.radians(ang)))
+            py = ty - 20 + int(17 * _m.sin(_m.radians(ang)))
+            d.ellipse([px - 8, py - 8, px + 8, py + 8], fill=(244, 140, 180), outline=OUTLINE, width=2)
+        d.ellipse([tx - 5, ty - 25, tx + 5, ty - 15], fill=(250, 214, 90), outline=OUTLINE, width=2)
+    elif kind == "rabbit_ears":
+        # Salem the rabbit: tall ears + rosy cheeks; kept inside the canvas
+        # (cy - 2.05hr would clip at the top for the default 420x760 size)
+        for sx in (-1, 1):
+            ex0 = cx + sx * int(hr * 0.48)
+            d.rounded_rectangle([ex0 - int(hr * 0.26), cy - int(hr * 1.78), ex0 + int(hr * 0.26), cy - int(hr * 0.55)], radius=int(hr * 0.24), fill=(250, 246, 236), outline=OUTLINE, width=5)
+            d.rounded_rectangle([ex0 - int(hr * 0.13), cy - int(hr * 1.62), ex0 + int(hr * 0.13), cy - int(hr * 0.72)], radius=int(hr * 0.12), fill=(240, 178, 186))
+        for sx in (-1, 1):
+            d.ellipse([cx + sx * int(hr * 0.70) - 16, cy + int(hr * 0.28), cx + sx * int(hr * 0.70) + 16, cy + int(hr * 0.52)], fill=(248, 170, 176))
+    elif kind == "cane":
+        # olive-brown walking cane resting by the character's right side (Ibrahim)
+        x0 = cx + int(hr * 1.55)
+        y_top = cy + int(hr * 1.15)
+        y_bot = cy + int(hr * 4.55)
+        d.arc([x0 - 26, y_top - 40, x0 + 30, y_top + 40], 180, 360, fill=(112, 76, 42), width=12)
+        d.line([x0 + 28, y_top, x0 + 28, y_bot], fill=(112, 76, 42), width=12)
+        # brown prayer-bead loop hanging from the right hand side
+        bx = cx + int(hr * 1.28)
+        by = cy + int(hr * 2.55)
+        for i in range(10):
+            import math as _m2
+            a = _m2.radians(i * 36)
+            px = bx + int(30 * _m2.cos(a))
+            py = by + int(42 * _m2.sin(a))
+            d.ellipse([px - 9, py - 9, px + 9, py + 9], fill=(128, 84, 48), outline=OUTLINE, width=3)
+
+
+def _gold_narrator(d, cx, cy, hr):
+    """Wise Narrator (الراوي الحكيم): glowing golden book + quill, no figure."""
+    import math as _m
+    # book floats at chest height so the face stays visible above it;
+    # kept compact so it does not swallow the torso in scene composites
+    cx0, cy0 = cx, cy + int(hr * 2.20)
+    # soft glow halo
+    for rr, al in ((int(hr * 1.05), 26), (int(hr * 0.85), 40)):
+        d.ellipse([cx0 - rr, cy0 - rr, cx0 + rr, cy0 + rr], fill=(250, 214, 110, al))
+    # swirling light particles
+    for i in range(14):
+        a = _m.radians(i * 25.7)
+        rr = hr * (0.70 + 0.30 * ((i * 7) % 3) / 2)
+        px = cx0 + int(rr * _m.cos(a))
+        py = cy0 + int(rr * 0.72 * _m.sin(a))
+        s = 5 + (i % 3) * 3
+        d.ellipse([px - s, py - s, px + s, py + s], fill=(255, 230, 150, 235))
+    # open ancient book (brown cover, cream pages, golden edges)
+    bw, bh = int(hr * 1.00), int(hr * 0.60)
+    d.rounded_rectangle([cx0 - bw - 10, cy0 - bh - 8, cx0 + bw + 10, cy0 + bh + 8], radius=18, fill=(122, 82, 42), outline=OUTLINE, width=6)
+    d.polygon([(cx0, cy0 - bh), (cx0 - bw, cy0 - bh + 16), (cx0 - bw, cy0 + bh), (cx0, cy0 + bh + 14)], fill=(250, 242, 214), outline=OUTLINE, width=5)
+    d.polygon([(cx0, cy0 - bh), (cx0 + bw, cy0 - bh + 16), (cx0 + bw, cy0 + bh), (cx0, cy0 + bh + 14)], fill=(250, 242, 214), outline=OUTLINE, width=5)
+    for k in range(4):
+        yy = cy0 - bh + 34 + k * 30
+        d.line([cx0 - bw + 22, yy, cx0 - 26, yy + 10], fill=(196, 166, 96), width=5)
+        d.line([cx0 + 26, yy + 10, cx0 + bw - 22, yy], fill=(196, 166, 96), width=5)
+    d.line([(cx0, cy0 - bh), (cx0, cy0 + bh + 14)], fill=(200, 162, 60), width=7)
+    # golden quill writing above the book
+    qx, qy = cx0 + int(hr * 0.95), cy0 - int(hr * 0.95)
+    d.polygon([(qx - 16, qy + 66), (qx + 52, qy - 64), (qx + 66, qy - 40), (qx + 6, qy + 52)], fill=(255, 228, 130), outline=OUTLINE, width=4)
+    d.line([qx, qy + 58, qx + 54, qy - 44], fill=(180, 140, 44), width=5)
+    d.ellipse([qx - 8, qy + 56, qx + 8, qy + 72], fill=(180, 140, 44))
+
 
 def draw_character(kind="man", outfit="casual_jeans", hair_style="short",
                    hair_color="black", skin="medium", expression="neutral",
@@ -271,6 +381,8 @@ def draw_character(kind="man", outfit="casual_jeans", hair_style="short",
         hair_style = "long"
     if headwear in ("hijab", "keffiyeh"):
         hair_style = "covered"  # no loose hair shapes under headwear
+    if headwear in ("shemagh", "rabbit_ears"):
+        hair_style = "covered"  # cloth / ears replace the hair cap
     img = Image.new("RGBA", size, (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     W, H = size
@@ -298,6 +410,9 @@ def draw_character(kind="man", outfit="casual_jeans", hair_style="short",
         _face(d, cx, cy, int(hr * 0.82), expression, False, beard_rgb)
         # shoulder drape line
         d.line([cx - int(hr * 1.24), cy + int(hr * 1.45), cx + int(hr * 1.24), cy + int(hr * 1.45)], fill=OUTLINE, width=4)
+    elif headwear == "shemagh":
+        d.ellipse([cx - hr, cy - hr, cx + hr, cy + hr], fill=skin_rgb, outline=OUTLINE, width=5)
+        _headwear(d, cx, cy, hr, "shemagh")
     elif headwear == "keffiyeh":
         d.ellipse([cx - hr, cy - hr, cx + hr, cy + hr], fill=skin_rgb, outline=OUTLINE, width=5)
         _headwear(d, cx, cy, hr, "keffiyeh")
@@ -325,7 +440,9 @@ def draw_character(kind="man", outfit="casual_jeans", hair_style="short",
         # face features + beard
         _face(d, cx, cy, hr, expression, beard, beard_rgb)
         # headwear above hair
-        if headwear == "glasses":
+        if headwear == "gold_narrator":
+            _gold_narrator(d, cx, cy, hr)
+        elif headwear == "glasses":
             eye_y = cy - int(hr * 0.08)
             ex = int(hr * 0.44)
             for sx in (-1, 1):
@@ -333,6 +450,12 @@ def draw_character(kind="man", outfit="casual_jeans", hair_style="short",
             d.line([cx - ex + int(hr * 0.36), eye_y, cx + ex - int(hr * 0.36), eye_y], fill=OUTLINE, width=5)
         elif headwear:
             _headwear(d, cx, cy, hr, headwear)
+
+    # signature accessories drawn over the finished figure (cane, ponytail…)
+    if headwear == "cane":
+        _headwear(d, cx, cy, hr, "cane")
+    elif headwear == "ponytail":
+        _headwear(d, cx, cy, hr, "ponytail")
 
     if flip:
         img = img.transpose(Image.FLIP_LEFT_RIGHT)
@@ -344,6 +467,16 @@ BASE_CHARACTERS = {
     "woman": dict(kind="woman", outfit="dress_blue",     hair_style="long",  hair_color="brown", skin="light",  expression="neutral", headwear=None, beard=False),
     "boy":   dict(kind="boy",   outfit="sport_blue",     hair_style="short", hair_color="black", skin="medium", expression="happy",   headwear="cap",  beard=False),
     "girl":  dict(kind="girl",  outfit="sport_pink",     hair_style="long",  hair_color="brown", skin="light",  expression="happy",   headwear=None,   beard=False),
+    # "حبيت أقولك" cast bases — signature looks from the character sheets
+    "haj_ibrahim":  dict(kind="man",   outfit="ihram_white",    hair_style="short", hair_color="white", skin="tan",    expression="happy",   headwear="cane",     beard=True,  beard_color="white"),
+    "umm_khalid":   dict(kind="woman", outfit="abaya_white_trim", hair_style="covered", hair_color="grey", skin="light", expression="happy",  headwear="hijab",    beard=False),
+    "youssef":      dict(kind="man",   outfit="galabeya_white", hair_style="short", hair_color="black", skin="tan",    expression="neutral", headwear=None,       beard=True,  beard_color="black"),
+    "abed":         dict(kind="man",   outfit="uniform_grey",   hair_style="short", hair_color="black", skin="brown",  expression="happy",   headwear="cap",      beard=False),
+    "sara":         dict(kind="girl",  outfit="dress_sky",      hair_style="long",  hair_color="black", skin="tan",    expression="happy",   headwear="ponytail", beard=False),
+    "salem":        dict(kind="girl",  outfit="casual_green",   hair_style="covered", hair_color="white", skin="light", expression="happy",  headwear="rabbit_ears", beard=False),
+    "noura":        dict(kind="woman", outfit="abaya_fuchsia",  hair_style="long",  hair_color="white", skin="light", expression="happy",  headwear="round_glasses", beard=False),
+    "jaafar":       dict(kind="man",   outfit="thobe_gold",     hair_style="short", hair_color="black", skin="light",  expression="proud",   headwear="shemagh",  beard=False),
+    "zulaim":       dict(kind="man",   outfit="suit_black",     hair_style="short", hair_color="black", skin="tan",    expression="angry",   headwear="mustache", beard=True,  beard_color="black"),
 }
 
 ROLE_COSTUMES = {
@@ -356,6 +489,17 @@ ROLE_COSTUMES = {
     "farmer":  dict(outfit="farmer_brown",  headwear="hat", expression="neutral"),
     "student": dict(outfit="uniform_school", expression="happy"),
     "mother":  dict(outfit="abaya_plum",    headwear="hijab", expression="happy"),
+    # "حبيت أقولك" cast roles — selecting the role reproduces the signature look
+    "haj_ibrahim": dict(outfit="ihram_white", headwear="cane", beard=True, beard_color="white", hair_color="white", skin="tan", expression="happy"),
+    "umm_khalid":  dict(outfit="abaya_white_trim", headwear="hijab", skin="light", expression="happy"),
+    "youssef":     dict(outfit="galabeya_white", beard=True, beard_color="black", skin="tan", expression="neutral"),
+    "abed":        dict(outfit="uniform_grey", headwear="cap", skin="brown", expression="happy"),
+    "sara":        dict(outfit="dress_sky", headwear="ponytail", skin="tan", expression="happy"),
+    "salem":       dict(outfit="casual_green", headwear="rabbit_ears", hair_color="white", skin="light", expression="happy"),
+    "noura":       dict(outfit="abaya_fuchsia", headwear="round_glasses", hair_style="long", hair_color="white", skin="light", expression="happy"),
+    "narrator":    dict(outfit="robe_blue", headwear="gold_narrator", expression="neutral"),
+    "jaafar":      dict(outfit="thobe_gold", headwear="shemagh", skin="light", expression="proud"),
+    "zulaim":      dict(outfit="suit_black", headwear="mustache", beard=True, beard_color="black", skin="tan", expression="angry"),
 }
 
 skin_global = SKIN_TONES["medium"]

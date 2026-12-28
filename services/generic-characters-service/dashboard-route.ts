@@ -35,10 +35,19 @@ fs.mkdirSync(STORIES_DIR, { recursive: true });
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 // ---------------------------------------------------------------- options
-const BASES: Record<string, string> = { man: 'رجل', woman: 'امرأة', boy: 'ولد', girl: 'بنت' };
+const BASES: Record<string, string> = {
+    man: 'رجل', woman: 'امرأة', boy: 'ولد', girl: 'بنت',
+    haj_ibrahim: 'الحاج إبراهيم', umm_khalid: 'أم خالد', youssef: 'يوسف الشاب',
+    abed: 'الأخ عابد', sara: 'سارة', salem: 'سالم الأرنب', noura: 'الجدة نورة',
+    jaafar: 'جعفر', zulaim: 'ظليم',
+};
 const ROLES: Record<string, string> = {
     '': 'بدون دور جاهز', king: 'ملك', vizier: 'وزير', judge: 'قاضٍ', elder: 'شيخ',
     doctor: 'طبيب', teacher: 'معلّم', farmer: 'فلّاح', student: 'طالب', mother: 'أم',
+    haj_ibrahim: 'الحاج إبراهيم', umm_khalid: 'أم خالد', youssef: 'يوسف الشاب',
+    abed: 'الأخ عابد (عامل النظافة)', sara: 'سارة', salem: 'سالم الأرنب',
+    noura: 'الجدة نورة (الراوية)', narrator: 'الراوي الحكيم',
+    jaafar: 'جعفر (الشرير)', zulaim: 'ظليم (التابع)',
 };
 const EXPRESSIONS: Record<string, string> = {
     neutral: 'عادي', happy: 'سعيد', sad: 'حزين', angry: 'غاضب',
@@ -50,6 +59,9 @@ const POSES: Record<string, string> = {
 const HEADWEARS: Record<string, string> = {
     '': 'شعر طبيعي', turban: 'عمامة', crown: 'تاج', cap: 'قبعة رياضية',
     hat: 'برنيطة', hijab: 'حجاب', keffiyeh: 'كوفية', glasses: 'نظارة',
+    shemagh: 'شماغ أبيض وعقال', round_glasses: 'نظارة ذهبية دائرية',
+    cane: 'عصا وسبحة الحاج', mustache: 'شارب مرفوع', ponytail: 'ذيل حصان ووردة',
+    rabbit_ears: 'أذنا أرنب (سالم)', gold_narrator: 'كتاب وريشة الراوي الذهبي',
 };
 const OUTFITS = [
     'galabeya_white', 'galabeya_teal', 'galabeya_maroon', 'abaya_black', 'abaya_plum',
@@ -57,6 +69,8 @@ const OUTFITS = [
     'casual_mustard', 'suit_navy', 'suit_grey', 'doctor_white', 'teacher_red',
     'sport_blue', 'sport_pink', 'sport_green', 'farmer_brown', 'uniform_school',
     'royal_purple', 'robe_green', 'robe_blue',
+    'ihram_white', 'abaya_white_trim', 'uniform_grey', 'dress_sky',
+    'abaya_fuchsia', 'thobe_gold', 'suit_black',
 ];
 const HAIR_STYLES: Record<string, string> = { short: 'قصير', long: 'طويل', bun: 'كعكة' };
 const HAIR_COLORS = ['black', 'brown', 'blond', 'red', 'grey', 'white'];

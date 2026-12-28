@@ -37,12 +37,23 @@ OUT_DIR.mkdir(exist_ok=True)
 PORT = 8765
 
 # ----------------------------- options data -----------------------------
-BASES = {"man": "رجل", "woman": "امرأة", "boy": "ولد", "girl": "بنت"}
+BASES = {
+    "man": "رجل", "woman": "امرأة", "boy": "ولد", "girl": "بنت",
+    "haj_ibrahim": "الحاج إبراهيم", "umm_khalid": "أم خالد",
+    "youssef": "يوسف الشاب", "abed": "الأخ عابد", "sara": "سارة",
+    "salem": "سالم الأرنب", "noura": "الجدة نورة",
+    "jaafar": "جعفر", "zulaim": "ظليم",
+}
 ROLES = {
     "": "بدون دور جاهز",
     "king": "ملك", "vizier": "وزير", "judge": "قاضٍ", "elder": "شيخ",
     "doctor": "طبيب", "teacher": "معلّم", "farmer": "فلّاح",
     "student": "طالب", "mother": "أم",
+    "haj_ibrahim": "الحاج إبراهيم", "umm_khalid": "أم خالد",
+    "youssef": "يوسف الشاب", "abed": "الأخ عابد (عامل النظافة)",
+    "sara": "سارة", "salem": "سالم الأرنب",
+    "noura": "الجدة نورة (الراوية)", "narrator": "الراوي الحكيم",
+    "jaafar": "جعفر (الشرير)", "zulaim": "ظليم (التابع)",
 }
 EXPRESSIONS = {
     "neutral": "عادي", "happy": "سعيد", "sad": "حزين", "angry": "غاضب",
@@ -55,6 +66,10 @@ POSES = {
 HEADWEARS = {
     "": "شعر طبيعي", "turban": "عمامة", "crown": "تاج", "cap": "قبعة رياضية",
     "hat": "برنيطة", "hijab": "حجاب", "keffiyeh": "كوفية", "glasses": "نظارة",
+    "shemagh": "شماغ أبيض وعقال", "round_glasses": "نظارة ذهبية دائرية",
+    "cane": "عصا وسبحة الحاج", "mustache": "شارب مرفوع",
+    "ponytail": "ذيل حصان ووردة", "rabbit_ears": "أذنا أرنب (سالم)",
+    "gold_narrator": "كتاب وريشة الراوي الذهبي",
 }
 OUTFITS = [
     "galabeya_white", "galabeya_teal", "galabeya_maroon",
@@ -65,6 +80,8 @@ OUTFITS = [
     "sport_blue", "sport_pink", "sport_green",
     "farmer_brown", "uniform_school",
     "royal_purple", "robe_green", "robe_blue",
+    "ihram_white", "abaya_white_trim", "uniform_grey", "dress_sky",
+    "abaya_fuchsia", "thobe_gold", "suit_black",
 ]
 HAIR_STYLES = {"short": "قصير", "long": "طويل", "bun": "كعكة"}
 HAIR_COLORS = ["black", "brown", "blond", "red", "grey", "white"]
