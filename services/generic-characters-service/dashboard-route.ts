@@ -477,25 +477,25 @@ function optsList(list, sel, emptyLabel){
   for (const v of list) h += '<option value="' + v + '"' + (v===sel?' selected':'') + '>' + v + '</option>';
   return h;
 }
-function charHTML(){ return '
+function charHTML(){ return \`
   <div class="char" data-char>
     <img class="charprev" alt="معاينة الشخصية">
     <div class="charfields">
-      <label>الشخصية <select data-f="base">' + opts(BASES,'man') + '</select></label>
-      <label>الدور الجاهز <select data-f="role">' + opts(ROLES,'') + '</select></label>
-      <label>الملابس <select data-f="outfit">' + optsList(OUTFITS,'','افتراضي حسب الشخصية/الدور') + '</select></label>
-      <label>غطاء الرأس <select data-f="headwear">' + opts(HEADWEARS,'') + '</select></label>
-      <label>التعبير <select data-f="expression">' + opts(EXPRESSIONS,'neutral') + '</select></label>
-      <label>الوضعية <select data-f="pose">' + opts(POSES,'stand') + '</select></label>
-      <label>الشعر <select data-f="hair_style">' + optsList(Object.keys(HAIR_STYLES),'','افتراضي') + '</select></label>
-      <label>لون الشعر <select data-f="hair_color">' + optsList(HAIR_COLORS,'','افتراضي') + '</select></label>
-      <label>البشرة <select data-f="skin">' + optsList(SKINS,'','افتراضي') + '</select></label>
+      <label>الشخصية <select data-f="base">\${opts(BASES,'man')}</select></label>
+      <label>الدور الجاهز <select data-f="role">\${opts(ROLES,'')}</select></label>
+      <label>الملابس <select data-f="outfit">\${optsList(OUTFITS,'','افتراضي حسب الشخصية/الدور')}</select></label>
+      <label>غطاء الرأس <select data-f="headwear">\${opts(HEADWEARS,'')}</select></label>
+      <label>التعبير <select data-f="expression">\${opts(EXPRESSIONS,'neutral')}</select></label>
+      <label>الوضعية <select data-f="pose">\${opts(POSES,'stand')}</select></label>
+      <label>الشعر <select data-f="hair_style">\${optsList(Object.keys(HAIR_STYLES),'','افتراضي')}</select></label>
+      <label>لون الشعر <select data-f="hair_color">\${optsList(HAIR_COLORS,'','افتراضي')}</select></label>
+      <label>البشرة <select data-f="skin">\${optsList(SKINS,'','افتراضي')}</select></label>
       <label class="chk"><input type="checkbox" data-f="beard"> لحية</label>
       <label class="chk"><input type="checkbox" data-f="flip"> عكس أفقي</label>
       <button type="button" class="danger" onclick="removeChar(this)">حذف الشخصية</button>
     </div>
-  </div>'; }
-function sceneHTML(){ return '
+  </div>\`; }
+function sceneHTML(){ return \`
   <section class="scene" data-scene>
     <div class="scenehead"><strong>مشهد جديد</strong>
       <span>
@@ -507,9 +507,9 @@ function sceneHTML(){ return '
     <label>وصف الحدث <textarea data-f="description" rows="2"></textarea></label>
     <label>نص الشاشة (الترجمة) <textarea data-f="text" rows="2"></textarea></label>
     <label>نص التعليق الصوتي <textarea data-f="narration" rows="2"></textarea></label>
-    <div class="chars">' + charHTML() + '</div>
+    <div class="chars">\${charHTML()}</div>
     <button type="button" onclick="addChar(this)">+ إضافة شخصية لهذا المشهد</button>
-  </section>'; }
+  </section>\`; }
 function addScene(){ document.getElementById('scenes').insertAdjacentHTML('beforeend', sceneHTML()); renumber(); refreshAllPreviews(); }
 function addChar(btn){
   const wrap = btn.parentElement.querySelector('.chars');
