@@ -28,6 +28,64 @@
 أدوار جاهزة للنسخ: `judge, king, vizier, elder, doctor, teacher, farmer, student`
 (في `ROLE_COSTUMES` داخل `characters.py`) — يمكنك تعديلها أو إضافة أدوارك.
 
+## صيغة ملف القصة JSON — كيف تكتب قصتك الخاصة
+
+القصة الافتراضية `examples/story-sample.json` ليست إجبارية إطلاقًا.
+لاستبدالها انسخ ملف القالب الجاهز `examples/my-story-template.json`
+إلى اسم جديد مثل `mystory.json` داخل مجلد الخدمة، ثم عدّل النصوص فيه.
+أو ببساطة مرّر أي ملف JSON آخر بخيار `--story` عند التشغيل.
+
+البنية كاملة:
+
+| المفتاح | معناه | إجباري؟ |
+|---|---|---|
+| `title` | العنوان الكبير في بطاقة الافتتاح | لا، الافتراضي «قصة جديدة» |
+| `subtitle` | سطر صغير تحت العنوان | لا، يمكن حذفه |
+| `palette` | قائمة ألوان خلفية، كل عنصر `[لون علوي, لون سفلي]` بأرقام RGB من 0 إلى 255، وتتكرر بالتناوب على المشاهد | لا، يوجد افتراضي |
+| `scenes` | قائمة المشاهد بالترتيب، وهي قلب القصة | **نعم، لا يوجد فيديو بدونها** |
+
+كل مشهد داخل `scenes` يحتوي:
+
+| المفتاح | معناه |
+|---|---|
+| `text` | النص الظاهر على الشاشة كترجمة أسفل المشهد |
+| `narration` | نص التعليق الصوتي عند استخدام `--tts`، وإن غاب يُستخدم `text` بدلًا منه |
+| `characters` | قائمة الشخصيات الظاهرة في المشهد، من شخصية واحدة إلى أربع، وتُوزّع أفقيًا تلقائيًا |
+
+كل شخصية داخل `characters` تقبل هذه المفاتيح، وكلها اختيارية عدا `base`:
+
+| المفتاح | القيم المتاحة |
+|---|---|
+| `base` | `man` رجل، `woman` امرأة، `boy` ولد، `girl` بنت |
+| `role` | `king` ملك، `vizier` وزير، `judge` قاضٍ، `elder` شيخ، `doctor` طبيب، `teacher` معلم، `farmer` فلاح، `student` طالب، `mother` أم |
+| `outfit` | `galabeya_white/teal/maroon`، `abaya_black/plum`، `dress_blue/rose/green`، `casual_jeans/green/mustard`، `suit_navy/grey`، `doctor_white`، `teacher_red`، `sport_blue/pink/green`، `farmer_brown`، `uniform_school`، `royal_purple`، `robe_green/blue` |
+| `headwear` | `turban` عمامة، `crown` تاج، `cap` قبعة رياضية، `hat` برنيطة، `hijab` حجاب، `keffiyeh` كوفية، `glasses` نظارة، أو احذفه للشعر الطبيعي |
+| `expression` | `neutral` عادي، `happy` سعيد، `sad` حزين، `angry` غاضب، `surprised` متفاجئ، `thinking` مفكّر، `proud` فخور |
+| `pose` | `stand` واقف، `walk` يمشي، `point` يشير، `wave` يلوّح، `sit` جالس |
+| `hair_style` | `short` قصير، `long` طويل، `bun` كعكة |
+| `hair_color` / `skin` | الشعر: `black/brown/blond/red/grey/white` — البشرة: `light/medium/tan/brown/deep` |
+| `beard` | `true` لحية أو `false` بدون، و`beard_color` للون مستقل مثل `grey` |
+| `flip` | `true` لعكس اتجاه الشخصية أفقيًا |
+
+قواعد JSON الذهبية حتى لا يتعطّل الملف:
+
+1. النصوص دائمًا بين علامتي تنصيص مزدوجة `"..."`، والفاصلة `,` بعد كل سطر عدا الأخير داخل كل قائمة وكائن.
+2. الأقواس: `{ }` للكائنات و`[ ]` للقوائم، ولا تضع فاصلة بعد آخر عنصر قبل إغلاق القائمة.
+3. لا تكتب تعليقات داخل JSON، فهي غير مدعومة وتكسر الملف.
+4. حروف القيم الإنجليزية كما هي تمامًا (`happy` لا `سعيد`)، أما النصوص العربية فتبقى داخل التنصيص.
+5. اختصر `text` قدر الإمكان لأنه ترجمة على الشاشة، وضع الجملة الكاملة في `narration` للصوت.
+
+أمثلة التشغيل بعد كتابة قصتك:
+
+```bash
+# بصوت مولّد تلقائيًا (يحتاج إنترنت):
+python3 make_video.py --story mystory.json --tts --out short.mp4
+# بصوت جاهز مسجل عندك، تُوزّع مدده على المشاهد حسب طول النص:
+python3 make_video.py --story mystory.json --audio narration.mp3 --out short.mp4
+# مدة ثابتة لكل مشهد، مثلًا 4 ثوانٍ:
+python3 make_video.py --story mystory.json --tts --seconds-per-scene 4 --out short.mp4
+```
+
 ## التشغيل المحلي
 
 ```bash

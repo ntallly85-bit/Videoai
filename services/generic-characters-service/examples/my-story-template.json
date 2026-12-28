@@ -1,0 +1,26 @@
+{
+  "title": "اكتب عنوان قصتك هنا",
+  "subtitle": "اكتب سطرًا فرعيًا قصيرًا هنا أو احذف هذا السطر كاملًا",
+  "palette": [
+    [[30, 34, 66], [84, 52, 96]],
+    [[24, 44, 52], [46, 96, 88]]
+  ],
+  "scenes": [
+    {
+      "text": "اكتب هنا النص الذي يظهر على الشاشة في المشهد الأول",
+      "narration": "اكتب هنا نفس النص بصيغة واضحة للنطق الصوتي",
+      "characters": [
+        {"base": "man", "role": "king", "expression": "proud", "pose": "stand"},
+        {"base": "woman", "outfit": "dress_blue", "expression": "happy", "pose": "wave"}
+      ]
+    },
+    {
+      "text": "اكتب هنا النص الذي يظهر على الشاشة في المشهد الثاني",
+      "narration": "اكتب هنا نص التعليق الصوتي للمشهد الثاني",
+      "characters": [
+        {"base": "boy", "outfit": "sport_blue", "headwear": "cap", "expression": "happy", "pose": "point"},
+        {"base": "girl", "outfit": "sport_pink", "expression": "surprised", "pose": "stand"}
+      ]
+    }
+  ]
+}
