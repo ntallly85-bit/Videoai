@@ -13,6 +13,9 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { requestContextMiddleware } from './middleware/request-context';
 import { createMemoryRateLimiter } from './middleware/rate-limit';
 import { startJobBodySchema } from './schemas/api.schemas';
+// Independent Generic Characters dashboard route (own folder, own path).
+// Remove these two lines and the feature disappears without touching the app.
+import genericCharactersRoutes from '../services/generic-characters-service/dashboard-route';
 
 function parseAllowedOrigins(): Set<string> {
     const configured = process.env.ALLOWED_ORIGINS || '';
@@ -142,6 +145,10 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // A scene image attachment travels as base64 JSON, so that one route opts out
 // of the small default body limit; every other route stays capped at 32kb.
 app.use('/api/jobs/:jobId/scenes/:sceneIndex/asset', express.json({ limit: '25mb', strict: true }));
+// Independent Generic Characters form carries the whole story JSON, so it
+// gets a larger body limit scoped to its own path only.
+app.use('/generic-characters/save', express.json({ limit: '2mb', strict: true }));
+app.use('/generic-characters/save', express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(express.json({ limit: '32kb', strict: true }));
 
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -172,6 +179,9 @@ app.post(
 app.use('/api', apiRoutes);
 app.use(fileRoutes);
 app.use(viewRoutes);
+// Independent service: /generic-characters (story editor + renderer).
+// Mounted after the main routes, guarded to local access only.
+app.use('/generic-characters', requireLocalAccess, genericCharactersRoutes);
 // PHASE 9.1: agentic pipeline REST endpoints (additive; legacy /api untouched).
 // Guarded by requireLocalAccess so only loopback clients (the local app, a
 // local agent, CI on this host) can drive generation — never remote callers.
