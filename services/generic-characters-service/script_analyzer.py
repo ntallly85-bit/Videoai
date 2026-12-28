@@ -40,7 +40,62 @@ ROLE_CUES = [
     (("الفلاح", "الفلاحة"), "farmer", None),
     (("الطالب", "الطالبة", "تلميذ"), "student", None),
     (("الأم", "امه", "أمه"), "mother", "woman"),
+    # --- "حبيت أقولك" channel cast (must match characters.py BASE_CHARACTERS) ---
+    (("الحاج إبراهيم", "إبراهيم", "الحاج"), "haj_ibrahim", "haj_ibrahim"),
+    (("أم خالد", "فاطمة"), "umm_khalid", "umm_khalid"),
+    (("يوسف", "الشاب يوسف"), "youssef", "youssef"),
+    (("عابد", "الأخ عابد", "عامل النظافة"), "abed", "abed"),
+    (("سارة",), "sara", "sara"),
+    (("سالم", "الأرنب سالم"), "salem", "salem"),
+    (("الجدة نورة", "نورة", "الجدّة"), "noura", "noura"),
+    (("الراوي الحكيم", "الراوي"), "narrator", "man"),
+    (("جعفر",), "jaafar", "jaafar"),
+    (("ظليم",), "zulaim", "zulaim"),
+    # --- Spiritual channel world (عالم القناة الرسوحاني) — Haram-bound cast ---
+    (("عم نوّاف", "نوّاف", "المؤذن", "مؤذن الحرم"), "nawwaf", "nawwaf"),
+    (("عم ماجد", "ماجد", "سقّاء زمزم", "سقاء زمزم"), "majed", "majed"),
+    (("ريما",), "rima", "rima"),
+    (("أبو رامي", "رامي"), "abu_rami", "abu_rami"),
+    (("غسان", "غسان التائب"), "ghassan", "ghassan"),
+    (("الجدة سلوى", "سلوى"), "salwa", "salwa"),
+    (("هدّاي", "الهدهد"), "hadday", "hadday"),
+    (("ثريّا", "النملة"), "thurayya", "thurayya"),
+    (("رجاء التابعي", "رجاء"), "rajaa", "rajaa"),
+    (("الشبل أمين", "أمين"), "amin", "amin"),
 ]
+# Display labels for role-only cast members (no personal name found in script)
+ROLE_LABELS = {
+    "haj_ibrahim": "الحاج إبراهيم", "umm_khalid": "أم خالد", "youssef": "يوسف",
+    "abed": "الأخ عابد", "sara": "سارة", "salem": "سالم الأرنب",
+    "noura": "الجدة نورة", "narrator": "الراوي الحكيم",
+    "jaafar": "جعفر", "zulaim": "ظليم",
+    "nawwaf": "عم نوّاف", "majed": "عم ماجد", "rima": "ريما",
+    "abu_rami": "أبو رامي", "ghassan": "غسان التائب", "salwa": "الجدة سلوى",
+    "hadday": "الهدهد هدّاي", "thurayya": "النملة ثريّا",
+    "rajaa": "رجاء التابعي", "amin": "الشبل أمين",
+}
+# First-name token -> (base, role, signature note) for the channel cast
+NAME_ALIASES = {
+    "إبراهيم": ("haj_ibrahim", "haj_ibrahim", "شيخ الحرم: إحرام أبيض وعصا وسبحة"),
+    "خالد": ("umm_khalid", "umm_khalid", "جدة الحرم: عباية سوداء وطرحة بيضاء"),
+    "يوسف": ("youssef", "youssef", "الشاب الحالم: ثوب أبيض بسيط"),
+    "عابد": ("abed", "abed", "عامل نظافة الحرم: زي رمادي وقبعة بيضاء"),
+    "سارة": ("sara", "sara", "بطلة قصص العدالة: فستان سماوي وذيل حصان"),
+    "سالم": ("salem", "salem", "الأرنب الكرتوني: معطف أخضر ووشاح أحمر"),
+    "نورة": ("noura", "noura", "راوية القناة: عباءة فوشيا ونظارة ذهبية"),
+    "جعفر": ("jaafar", "jaafar", "الظالم الكبير: ثوب ذهبي وشماغ"),
+    "ظليم": ("zulaim", "zulaim", "التابع الأعمى: لباس أسود كامل"),
+    "نوّاف": ("nawwaf", "nawwaf", "مؤذن الحرم: غترة بيضاء وعقال ولحية بيضاء"),
+    "ماجد": ("majed", "majed", "سقّاء زمزم: صينية أكواب لامعة ومنشفة على الحزام"),
+    "ريما": ("rima", "rima", "الطفلة الحافظة: جلباب وردي ومصحف ذهبي على الصدر"),
+    "رامي": ("abu_rami", "abu_rami", "المعتمر الذي يرى بالقلب: نظارة سوداء وعصا بيضاء حمراء"),
+    "غسان": ("ghassan", "ghassan", "الشاب التائب: قميص أبيض بسيط ولحية خفيفة"),
+    "سلوى": ("salwa", "salwa", "الجدة المعتمرة: عباءة سماوية وصورة زوجها الراحل"),
+    "هدّاي": ("hadday", "hadday", "هدهد الأنبياء: تاج برتقالي ورسالة ملفوفة في قدمه"),
+    "ثريّا": ("thurayya", "thurayya", "نملة الوادي: قرونا استشعار ومعطف ورقي ذهبي"),
+    "رجاء": ("rajaa", "rajaa", "راوي السيرة: عمامة بيضاء ومحفظة مخطوطات جلدية"),
+    "أمين": ("amin", "amin", "الشبل الرمضاني: طاقية وفانوس أخضر وسلة تمر"),
+}
 FEMALE_WORDS = ("امرأة", "فتاة", "بنت", "أم", "ملكة", "أميرة", "زوجة", "سيدة", "جدّة", "جدة")
 MALE_WORDS = ("رجل", "ولد", "شاب", "ملك", "شيخ", "أب", "جد", "صبي", "فتى")
 CHILD_WORDS = ("ولد", "بنت", "طفل", "طفلة", "صبي", "صغيرة", "صغير")
@@ -88,6 +143,8 @@ NAME_STOP = {
     "أحب", "جاءت", "جاء", "ذهب", "ذهبت", "كانت", "كانوا", "أصبح", "أصبحت",
     "عم", "وجد", "عاد", "عادت", "فرحت", "فرح", "ابتسمت", "حزينة", "حزين",
     "صغيرة", "صغير", "كبيرة", "كبير", "جديدة", "جديد", "أول", "أخير",
+    "يا", "بني", "ابني", "يا", "أيها", "أيتها", "توقف", "اتق", "الله",
+    "حبيبتي", "حبيبي", "آية", "ايه", "رسالة", "رساله",
     "قليلًا", "قليلاً", "قليل", "كثير", "كل", "النهاية", "البداية", "الأيام",
     # common verbs / pronouns / adverbs that recur but are never names
     "خرج", "خرجت", "دخل", "دخلت", "مشى", "يمشي", "ركض", "جرى", "ذهب", "عاد", "عادت",
@@ -169,6 +226,9 @@ def extract_title(script: str, fallback="قصتي الجديدة"):
 
 # ------------------------------------------------------------------- characters
 def _detect_base(name: str, context: str, role: str | None):
+    first = name.split()[0] if name.split() else name
+    if first in NAME_ALIASES:
+        return NAME_ALIASES[first][0]
     if role:
         for words, r, base_hint in ROLE_CUES:
             if r == role and base_hint:
@@ -234,9 +294,22 @@ def extract_characters(scenes_text):
                 strong[m] += 1
     names = [n for n, c in freq.items() if c >= 2 or strong.get(n, 0) >= 1]
     names = [n for n in names if not _contains_any(n, ("يوم", "ليلة", "صباح", "مساء"))]
-    # keep the most frequent, cap the cast at 6 for the short format
+    # keep the most frequent; cap at 20 so both channel casts fit together
     names.sort(key=lambda n: (-(freq[n] + 3 * strong.get(n, 0)), n))
-    names = names[:6]
+    # drop a bare first name when a fuller form of the same channel character
+    # is also present (e.g. "إبراهيم" next to "الحاج إبراهيم"), and never add
+    # two cast members with the same channel role
+    seen_roles = set()
+    uniq_names = []
+    for n in sorted(names, key=lambda x: -len(x)):
+        alias = NAME_ALIASES.get(n.split()[0]) if n.split() else None
+        if alias and alias[1] in seen_roles:
+            continue
+        uniq_names.append(n)
+        if alias:
+            seen_roles.add(alias[1])
+    names = uniq_names
+    names = names[:20]
 
     # role-only characters (e.g. "الملك" with no personal name) still deserve a cast entry
     cast = []
@@ -246,12 +319,15 @@ def extract_characters(scenes_text):
         ctx = " ".join(scenes_text[i] for i in ids)
         role = _role_near_name(name, scenes_text, ids)
         base = _detect_base(name, ctx, role or None)
+        notes = ""
+        if name.split()[0] in NAME_ALIASES:
+            base, role, notes = NAME_ALIASES[name.split()[0]]
         cast.append({
             "id": f"c{len(cast)+1}", "name": name, "base": base, "role": role,
             "outfit": "", "headwear": "", "hair_style": "", "hair_color": "",
             "skin": "", "beard": False, "beard_color": "",
             "age_hint": ("طفل" if base in ("boy", "girl") else "بالغ"),
-            "notes": "",
+            "notes": notes,
             "_scenes": set(contexts.get(name, [])),
         })
         if role:
@@ -262,16 +338,18 @@ def extract_characters(scenes_text):
             continue
         if _contains_any(full, words):
             base = base_hint or _detect_base(role, full, role)
-            label = words[0].replace("ال", "", 1) if words else role
+            label = ROLE_LABELS.get(role) or (words[0].replace("ال", "", 1) if words else role)
             cast.append({
                 "id": f"c{len(cast)+1}", "name": label, "base": base, "role": role,
                 "outfit": "", "headwear": "", "hair_style": "", "hair_color": "",
                 "skin": "", "beard": False, "beard_color": "",
-                "age_hint": "بالغ", "notes": "شخصية مذكورة بدورها فقط",
+                "age_hint": "بالغ",
+                "notes": ("شخصية مذكورة بدورها فقط"
+                          + (" — " + ROLE_LABELS[role] if role in ROLE_LABELS else "")),
                 "_scenes": set(i for i, st in enumerate(scenes_text) if _contains_any(st, words)),
             })
             used_roles.add(role)
-        if len(cast) >= 6:
+        if len(cast) >= 20:
             break
     if not cast:
         cast = [{

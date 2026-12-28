@@ -37,12 +37,33 @@ OUT_DIR.mkdir(exist_ok=True)
 PORT = 8765
 
 # ----------------------------- options data -----------------------------
-BASES = {"man": "رجل", "woman": "امرأة", "boy": "ولد", "girl": "بنت"}
+BASES = {
+    "man": "رجل", "woman": "امرأة", "boy": "ولد", "girl": "بنت",
+    "haj_ibrahim": "الحاج إبراهيم", "umm_khalid": "أم خالد",
+    "youssef": "يوسف الشاب", "abed": "الأخ عابد", "sara": "سارة",
+    "salem": "سالم الأرنب", "noura": "الجدة نورة",
+    "jaafar": "جعفر", "zulaim": "ظليم",
+    "nawwaf": "عم نوّاف (المؤذن)", "majed": "عم ماجد (سقّاء زمزم)",
+    "rima": "ريما (الحافظة)", "abu_rami": "أبو رامي (المعتمر)",
+    "ghassan": "غسان التائب", "salwa": "الجدة سلوى",
+    "hadday": "الهدهد هدّاي", "thurayya": "النملة ثريّا",
+    "rajaa": "رجاء التابعي", "amin": "الشبل أمين (رمضان)",
+}
 ROLES = {
     "": "بدون دور جاهز",
     "king": "ملك", "vizier": "وزير", "judge": "قاضٍ", "elder": "شيخ",
     "doctor": "طبيب", "teacher": "معلّم", "farmer": "فلّاح",
     "student": "طالب", "mother": "أم",
+    "haj_ibrahim": "الحاج إبراهيم", "umm_khalid": "أم خالد",
+    "youssef": "يوسف الشاب", "abed": "الأخ عابد (عامل النظافة)",
+    "sara": "سارة", "salem": "سالم الأرنب",
+    "noura": "الجدة نورة (الراوية)", "narrator": "الراوي الحكيم",
+    "jaafar": "جعفر (الشرير)", "zulaim": "ظليم (التابع)",
+    "nawwaf": "عم نوّاف (مؤذن الحرم)", "majed": "عم ماجد (سقّاء زمزم)",
+    "rima": "ريما (حافظة القرآن)", "abu_rami": "أبو رامي (المعتمر الذي يرى بالقلب)",
+    "ghassan": "غسان التائب", "salwa": "الجدة سلوى (المعتمرة)",
+    "hadday": "الهدهد هدّاي (طائر الأنبياء)", "thurayya": "النملة ثريّا (نملة الوادي)",
+    "rajaa": "رجاء التابعي (راوي السيرة)", "amin": "الشبل أمين (الصبي الرمضاني)",
 }
 EXPRESSIONS = {
     "neutral": "عادي", "happy": "سعيد", "sad": "حزين", "angry": "غاضب",
@@ -55,6 +76,16 @@ POSES = {
 HEADWEARS = {
     "": "شعر طبيعي", "turban": "عمامة", "crown": "تاج", "cap": "قبعة رياضية",
     "hat": "برنيطة", "hijab": "حجاب", "keffiyeh": "كوفية", "glasses": "نظارة",
+    "shemagh": "شماغ أبيض وعقال", "round_glasses": "نظارة ذهبية دائرية",
+    "cane": "عصا وسبحة الحاج", "mustache": "شارب مرفوع",
+    "ponytail": "ذيل حصان ووردة", "rabbit_ears": "أذنا أرنب (سالم)",
+    "gold_narrator": "كتاب وريشة الراوي الذهبي",
+    "ghutra_agal": "غترة بيضاء وعقال (نوّاف)", "zamzam_tray": "صينية زمزم (ماجد)",
+    "quran_necklace": "طرحة بيضاء ومصحف ذهبي (ريما)", "sunglasses": "نظارة سوداء (أبو رامي)",
+    "white_cane": "عصا بيضاء حمراء", "photo_frame": "طرحة سماوية وصورة الزوج (سلوى)",
+    "hoopoe_crest": "تاج هدهد برتقالي (هدّاي)", "ant_antennae": "قرونا استشعار (ثريّا)",
+    "scroll_wallet": "عمامة ومحفظة المخطوطات (رجاء)", "ramadan_lantern": "طاقية وفانوس رمضان (أمين)",
+    "tassel_cap": "طاقية بيضاء بشرابة",
 }
 OUTFITS = [
     "galabeya_white", "galabeya_teal", "galabeya_maroon",
@@ -65,6 +96,10 @@ OUTFITS = [
     "sport_blue", "sport_pink", "sport_green",
     "farmer_brown", "uniform_school",
     "royal_purple", "robe_green", "robe_blue",
+    "ihram_white", "abaya_white_trim", "uniform_grey", "dress_sky",
+    "abaya_fuchsia", "thobe_gold", "suit_black",
+    "muezzin_white", "zamzam_white", "galabeya_pink", "pilgrim_white",
+    "ghassan_shirt", "abaya_sky", "linen_beige", "thobe_ramadan",
 ]
 HAIR_STYLES = {"short": "قصير", "long": "طويل", "bun": "كعكة"}
 HAIR_COLORS = ["black", "brown", "blond", "red", "grey", "white"]
