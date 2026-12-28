@@ -12,6 +12,8 @@
 | `make_video.py` | يحوّل ملف قصة JSON إلى MP4 عمودي 720×1280: بطاقة عنوان + مشاهد + ترجمة عربية + صوت |
 | `examples/story-sample.json` | مثال قصة جاهز للتجربة |
 | `../../.github/workflows/generic-characters-video.yml` | تشغيل سحابي من الهاتف عبر GitHub Actions |
+| `setup-termux.sh` | إعداد تلقائي لمرة واحدة داخل Termux على الهاتف |
+| `fonts/NotoSansArabic-Bold.ttf` | خط عربي احتياطي مدمج داخل الخدمة (يعمل على Termux والسحابة دون تثبيت خطوط نظام) |
 
 ## الشخصيات العامة
 
@@ -35,6 +37,43 @@ python3 make_video.py --story examples/story-sample.json --tts --out short.mp4
 python3 make_video.py --story examples/story-sample.json --audio narration.mp3 --out short.mp4
 ```
 
+## التشغيل داخل Termux على الهاتف (الطريقة الأساسية لك)
+
+الخدمة تعمل داخل Termux مباشرة لأنها تحتاج فقط Python وPillow وFFmpeg،
+ولا تحتاج Remotion أو Chromium غير المتاحين على Android. الخط العربي مدمج
+داخل مجلد `fonts/` فلا حاجة لتثبيت خطوط نظام.
+
+**أول مرة فقط — الإعداد التلقائي:**
+
+```bash
+cd ~/Videoai/services/generic-characters-service
+bash setup-termux.sh
+```
+
+السكربت يثبّت `python` و`ffmpeg` عبر `pkg`، و`Pillow` و`edge-tts` عبر `pip`،
+ثم يتحقق من الأدوات ويرندر فيديو اختباريًا صامتًا اسمه `test-termux.mp4`.
+يحتاج إنترنت في هذه المرة فقط، ويستغرق عادة من 2 إلى 5 دقائق حسب الشبكة.
+
+**بعد ذلك، في كل مرة لصنع فيديو:**
+
+```bash
+cd ~/Videoai/services/generic-characters-service
+python3 make_video.py --story examples/story-sample.json --tts --out short.mp4
+```
+
+أو بصوت جاهز مسجل عندك:
+
+```bash
+python3 make_video.py --story examples/story-sample.json --audio narration.mp3 --out short.mp4
+```
+
+ملاحظات Termux المهمة:
+
+- أبقِ Termux مفتوحًا في المقدمة أثناء الرندر، ولا تحذف التطبيق من التطبيقات الأخيرة.
+- امنح Termux إذن التخزين مرة واحدة بأمر `termux-setup-storage` إن أردت حفظ المخرجات في مجلدات الهاتف، وإلا ستبقى الملفات داخل مجلد الخدمة.
+- زمن الرندر على الهاتف لم يُقس بعد على جهازك؛ يُقاس بأول تشغيل فعلي. الرندر الصامت لقصة قصيرة خفيف، وأكبر زمن سيأتي من تنزيل Edge-TTS لكل مشهد.
+- لإضافة قصة جديدة انسخ `examples/story-sample.json` إلى ملف جديد وعدّل النصوص والشخصيات فيه.
+
 ## التشغيل من الهاتف (سحابي)
 
 1. افتح المستودع على GitHub من المتصفح أو التطبيق.
@@ -47,4 +86,4 @@ python3 make_video.py --story examples/story-sample.json --audio narration.mp3 -
 - الرسوم مسطّحة برمجية (ليست أنيميشن ثلاثي الأبعاد)، والحركة الحالية اهتزاز بسيط ووضعيات ثابتة لكل مشهد.
 - الصوت: إما ملفك الجاهز `--audio` أو Edge-TTS عند تفعيل `--tts`؛ بدون أي منهما يخرج الفيديو صامتًا ومُعلَّمًا كذلك في سجل التشغيل (لا صوت وهمي أبدًا).
 - زمن الإنتاج الفعلي يُقاس بأول تشغيل؛ الهدف (≤10 دقائق للشورت) يُتحقق منه بالاختبار لا بالوعد.
-- الخط العربي الافتراضي Noto Kufi Arabic إن وُجد، وإلا بدائل نظامية.
+- الخط العربي: خط Noto Sans Arabic مدمج داخل الخدمة ويُفضَّل تلقائيًا، مع بدائل نظامية إن وُجدت.

@@ -40,6 +40,9 @@ W, H, FPS = 720, 1280, 30
 
 def find_arabic_font(bold=True):
     cands = [
+        str(HERE / "fonts" / "NotoSansArabic-Bold.ttf"),          # bundled fallback (Termux/cloud)
+        "/data/data/com.termux/files/usr/share/fonts/NotoSansArabic-Bold.ttf",
+        "/data/data/com.termux/files/usr/share/fonts/NotoKufiArabic-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoKufiArabic-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoKufiArabic-Black.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
