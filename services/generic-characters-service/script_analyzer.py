@@ -24,6 +24,7 @@ Output contract (consumed by web_ui.py and dashboard-route.ts):
 from __future__ import annotations
 
 import re
+import hashlib
 import unicodedata
 from collections import Counter, OrderedDict
 
@@ -155,8 +156,29 @@ NAME_STOP = {
     "يرسم", "يرسمان", "يلعب", "يلعبان", "ضحك", "ضحكا", "فرح", "فرحين", "سعيد", "سعيدة",
     "صديقه", "صديقته", "صديقيه", "أخيه", "أخته", "منزله", "منزلها", "بيده", "بيدها",
     "الآن", "اليوم", "أمس", "غدًا", "هناك", "هنا", "أين", "متى", "كيف", "لماذا",
+    # prepositions / place adverbs / common nouns: frequent but never names
+    # ("جلسا معًا تحت الشجرة" must not produce a character named «تحت»)
+    "تحت", "فوق", "أمام", "أمامه", "أمامها", "خلف", "خلفه", "خلفها", "بين", "بينهما",
+    "حول", "قرب", "قربه", "بجانب", "يمين", "يسار", "وسط", "داخل", "خارج",
+    "منذ", "خلال", "حتى", "لدى", "عند", "قبل", "بعد",
+    "جاء", "ذهبت", "خرجوا", "دخلوا", "ركضت", "ركضوا", "قرآ", "قرأ", "قرأت",
+    "وجدت", "وجدوا", "أطفال", "أخيها", "أخوها", "أخاها",
+    "قصة", "قصص", "حكاية", "حديقة", "شجرة", "مقعد", "كتاب", "كرة", "منزل",
+    # attached pronouns / plurals / collectives that must never become names:
+    # "يمشي معها" -> «معها» is not a person, "بينهم" likewise, and a bare
+    # plural role word ("حراس" without «ال») is a group cue, not a name.
+    "معها", "معه", "بينهم", "بينها", "بينهما", "حولهم", "حواليها", "حوليه",
+    "حراس", "حرس", "جنود", "نساء", "رجال", "طلاب", "فلاحون", "معلمون",
+    "خروفها", "خروفهم", "خروف", "بقرتها", "بقرة", "دجاجتها", "كلبها", "قطتها",
+    "رعيته", "رعيتها", "مملكته", "مملكتها", "قريته", "قريتها", "بيته", "بيتها",
+    "قصته", "قصتها", "يدها", "يده", "عينيها", "عينيه", "قلبها", "قلبه",
+    "صديقتها", "صديقها", "أمها", "أمه", "أباها", "أباه", "أخوها", "أخاها",
+    "أختها", "أختاه", "ابنتها", "ابنها", "زوجتها", "زوجها", "جارتها", "جارها",
 }
 DIALOGUE_VERBS = ("قال", "قالت", "سأل", "سألت", "أجاب", "أجابت", "ردّ", "ردت", "صرخ", "همس", "نطق", "تحدث", "حدّث")
+# Leading roles that stay in the cast even when personal names also exist
+# (a story told about "الملك" and "مريم" needs both, not مريم alone).
+LEAD_ROLES = {"king", "mother", "elder"}
 
 
 def _norm(text: str) -> str:
@@ -293,6 +315,13 @@ def extract_characters(scenes_text):
             m = _clean_token(m)
             if m not in NAME_STOP:
                 strong[m] += 1
+        # Arabic VSO order: the token right after a motion/speech verb is
+        # the subject ("جاء ساميُ أخوها"، "وجدت ليلى الكرةَ") — this catches
+        # names mentioned only once, which frequency alone would miss
+        for m in re.findall(r"(?:^|[\s،؛.])(?:جاء|جاءت|ذهب|ذهبت|عاد|عادت|خرج|خرجت|دخل|دخلت|ركض|ركضت|مشى|يمشي|سار|جلس|جلست|وقف|وقفت|نظر|نظرت|وجد|وجدت|وجدوا|أمسك|أمسكت|حمل|حملت|أخذ|أخذت|بحث|يبحث|قال|قالت|سأل|سألت|أجاب|أجابت|صرخ|همس|نطق|تحدث)\s+([\u0600-\u06FF]{2,18})", st):
+            m = _clean_token(m)
+            if m not in NAME_STOP and not m.startswith("ال"):
+                strong[m] += 1
     names = [n for n, c in freq.items() if c >= 2 or strong.get(n, 0) >= 1]
     names = [n for n in names if not _contains_any(n, ("يوم", "ليلة", "صباح", "مساء"))]
     # keep the most frequent; cap at 20 so both channel casts fit together
@@ -336,6 +365,10 @@ def extract_characters(scenes_text):
     # add generic role figures mentioned but never named
     for words, role, base_hint in ROLE_CUES:
         if role in used_roles:
+            continue
+        # keep the hero role even beside personal names; other role figures
+        # are added only when no personal name already covers that role
+        if role not in LEAD_ROLES and cast:
             continue
         if _contains_any(full, words):
             base = base_hint or _detect_base(role, full, role)
@@ -443,6 +476,14 @@ def analyze_script(script: str, target_seconds: float = 45.0):
         if not present and len(cast) >= 2 and _contains_any(st, ("جلسا", "عادا", "وهما", "معًا", "معا", "يلعبان", "يرسمان", "ضحكا", "فرحا")):
             ranked = sorted(cast, key=lambda m: -len(m["_scenes"]))
             present = ranked[:2]
+        elif len(present) == 1 and len(cast) >= 2 and _contains_any(st, ("جلسا", "عادا", "وهما", "معًا", "معا", "معاً", "يلعبان", "يرسمان", "ضحكا", "فرحا")):
+            # dual pronoun with only one partner named ("جاء سامي... جلسا"):
+            # bring the other most-present cast member on stage with them
+            ranked = sorted(cast, key=lambda m: -len(m["_scenes"]))
+            for cand in ranked:
+                if cand is not present[0]:
+                    present.append(cand)
+                    break
         present = present[:4]
         if not present:
             present = [cast[0]]
@@ -489,6 +530,7 @@ def analyze_script(script: str, target_seconds: float = 45.0):
             "scenes": len(scenes),
             "characters": len(public_cast),
             "target_seconds": target_seconds,
+            "source_sha256": hashlib.sha256(script.encode("utf-8")).hexdigest()[:16],
         },
     }
     # cinematic layer: environments + shot lists + actor tracks (additive;
@@ -506,3 +548,5 @@ if __name__ == "__main__":
     import json, sys
     text = sys.stdin.read() if len(sys.argv) < 2 else open(sys.argv[1], encoding="utf-8").read()
     print(json.dumps(analyze_script(text), ensure_ascii=False, indent=2))
+# Leading roles that stay in the cast even when personal names also exist
+# (a story told about "الملك" and "مريم" needs both, not مريم alone).

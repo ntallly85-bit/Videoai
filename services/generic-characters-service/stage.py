@@ -60,7 +60,7 @@ ACTION_LABELS = {
 SHOTS = ["wide", "medium", "close"]
 SHOT_LABELS = {"wide": "واسعة", "medium": "متوسطة", "close": "قريبة"}
 # poses understood by characters.py (plus our animated extensions)
-ANIM_POSES = ["stand", "walk", "run", "sit", "point", "wave", "reach", "hold"]
+ANIM_POSES = ["stand", "walk", "run", "sit", "point", "wave", "reach", "hold", "talk"]
 
 
 def _lerp(a, b, t):
@@ -337,15 +337,18 @@ class Shot:
         self.actors = actors or []          # list of dicts (see actor_track)
         self.duration = max(0.8, float(duration))
         self.palette = palette
+        self.transition = "cut"             # how this shot enters (set by director)
 
     def to_dict(self):
         return {"env": self.env, "shot": self.shot, "duration_sec": round(self.duration, 2),
-                "actors": self.actors}
+                "transition": self.transition, "actors": self.actors}
 
     @staticmethod
     def from_dict(d):
-        return Shot(d.get("env", "generic"), d.get("shot", "wide"),
-                    d.get("actors", []), d.get("duration_sec", 4.0))
+        s = Shot(d.get("env", "generic"), d.get("shot", "wide"),
+                 d.get("actors", []), d.get("duration_sec", 4.0))
+        s.transition = d.get("transition", "cut") or "cut"
+        return s
 
 
 def actor_track(ref_id, action, x0, x1, pose=None, prop="none", expr=None, flip=None):
@@ -374,6 +377,12 @@ def _cyclic_pose(base_pose, action, t):
         return "point_a" if math.sin(t * math.pi * 3) >= 0 else "point_b"
     if action == "draw" or base_pose == "draw_a" or base_pose == "draw_b":
         return "draw_a" if math.sin(t * math.pi * 3) >= 0 else "draw_b"
+    if base_pose in ("walk", "walk_a", "walk_b") or action in ("walk", "enter", "exit", "approach", "search"):
+        return "walk_a" if math.sin(t * math.pi * 4) >= 0 else "walk_b"
+    if base_pose in ("run", "run_a", "run_b") or action in ("run", "play"):
+        return "run_a" if math.sin(t * math.pi * 6) >= 0 else "run_b"
+    if action == "talk" or base_pose in ("talk_a", "talk_b"):
+        return "talk_a" if math.sin(t * math.pi * 8) >= 0 else "talk_b"
     return base_pose
 
 
@@ -463,6 +472,19 @@ def _shot_transform(shot, actors_x, t, W, H):
     return s, offx, offy
 
 
+def _actor_height_frac(shot_kind, n_visible):
+    """Target character height as a fraction of frame height, by shot type.
+    Wide keeps the environment dominant (~35%); medium brings the subject
+    forward; close is a true close-up. More actors shrink everyone so
+    nobody overlaps or leaves the frame."""
+    base = {"wide": 0.35, "medium": 0.55, "close": 0.80}.get(shot_kind, 0.35)
+    if n_visible >= 3:
+        base *= 0.78
+    elif n_visible == 2:
+        base *= 0.88
+    return base
+
+
 def render_shot_frame(shot, t, W, H, char_images, palette_pair=None):
     """Render one frame of a shot at normalised time t.
 
@@ -476,7 +498,13 @@ def render_shot_frame(shot, t, W, H, char_images, palette_pair=None):
         x, pose, vis, prop, flip = _actor_state(tr, t, W)
         states.append((tr, x, pose, vis, prop, flip))
     xs = [x for (_tr, x, _p, vis, _pr, _f) in states if vis]
-    scale, offx, offy = _shot_transform(shot.shot, xs, t, W, H)
+    # A true close-up only makes sense for a single visible actor. With two
+    # or more actors the camera must stay wide enough that EVERY body fits
+    # inside the frame (the old 1.65x crop sliced partners at the edges).
+    cam_shot = shot.shot
+    if len(xs) >= 2 and cam_shot == "close":
+        cam_shot = "medium"
+    scale, offx, offy = _shot_transform(cam_shot, xs, t, W, H)
     frame = base.resize((int(W * scale), int(H * scale))) if scale != 1.0 else base.copy()
     canvas = Image.new("RGB", (W, H), (24, 20, 36))
     canvas.paste(frame, (offx, offy))
@@ -484,6 +512,11 @@ def render_shot_frame(shot, t, W, H, char_images, palette_pair=None):
     from PIL import ImageDraw as _ID
     d = _ID.Draw(canvas)
     ground_screen = int(H * 0.80 * scale) + offy
+    # composition: size characters by shot type so the environment keeps
+    # its share of the frame (wide ~35% of frame height, not a giant figure)
+    n_vis = max(1, len(xs))
+    hfrac = _actor_height_frac(cam_shot, n_vis)
+    target_h = int(H * hfrac)
     for (tr, x, pose, vis, prop, flip) in states:
         if not vis:
             continue
@@ -503,15 +536,22 @@ def render_shot_frame(shot, t, W, H, char_images, palette_pair=None):
             bob = int(math.sin(t * 6.28) * 2 * scale)
         # sitting lowers the body onto the seat line
         drop = int(sprite.height * 0.16 * scale) if pose == "sit" else 0
-        sw = max(8, int(sprite.width * scale))
-        sh = max(8, int(sprite.height * scale))
+        # scale the sprite to the shot's target height (independent of the
+        # camera zoom so wide shots stay wide even in medium framing)
+        fit = target_h / max(1, sprite.height)
+        sw = max(8, int(sprite.width * fit))
+        sh = max(8, int(sprite.height * fit))
         sp = sprite.resize((sw, sh))
-        px = sx - sw // 2
+        # keep the whole body inside the frame horizontally, and never let
+        # the head leave the top (close-ups crop legs, not faces/partners)
+        margin = max(6, int(W * 0.03))
+        px = max(margin, min(W - margin - sw, sx - sw // 2))
         py = ground_screen - sh + bob + drop
+        py = max(margin, py)
         canvas.paste(sp, (px, py), sp)
         # held prop near the character's hand side
         if prop and prop != "none":
-            hs = scale * (0.9 if pose == "sit" else 1.15)
+            hs = fit * (0.9 if pose == "sit" else 1.15)
             hx = sx + int((sw * 0.34) * (-1 if flip else 1))
             hy = py + int(sh * (0.52 if pose == "sit" else 0.46))
             if tr.get("action") == "draw":

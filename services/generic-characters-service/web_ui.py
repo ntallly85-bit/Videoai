@@ -181,6 +181,41 @@ def save_story(name: str, data: dict):
     return p.name
 
 
+def story_script_text(story: dict) -> str:
+    """Rebuild the script-box text from the story's own scenes, so reopening
+    or saving never shows the built-in sample instead of the user's story."""
+    parts = []
+    if story.get("title"):
+        parts.append(str(story["title"]))
+    for sc in story.get("scenes") or []:
+        t = str(sc.get("narration") or sc.get("text") or "").strip()
+        if t:
+            parts.append(t)
+    return "\n\n".join(parts).strip()
+
+
+def delete_story(file: str, confirm: str) -> str:
+    """Delete one plain '<name>.json' directly inside stories/ only.
+
+    Examples, nested paths and traversal are refused, and the caller must
+    confirm with the exact file name (confirm == file). Returns the name.
+    """
+    name = (file or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise ValueError("اسم ملف غير آمن للحذف")
+    if not re.fullmatch(r"[^\s/\\]+\.json", name, flags=re.IGNORECASE):
+        raise ValueError("اسم الملف يجب أن ينتهي بـ .json")
+    if confirm != name:
+        raise ValueError("لم يصل تأكيد الحذف باسم الملف نفسه؛ لم يُحذف شيء")
+    p = (STORIES_DIR / name).resolve()
+    if p.parent != STORIES_DIR.resolve():
+        raise ValueError("المسار خارج مجلد القصص")
+    if not p.exists():
+        raise ValueError("الملف غير موجود أصلًا")
+    p.unlink()
+    return name
+
+
 def validate_story(data):
     if not isinstance(data, dict):
         raise ValueError("القصة يجب أن تكون كائنًا")
@@ -493,6 +528,24 @@ def page_html(story=None, current_file="", message="", script_text="", step=1):
   </div>
 </form>
 
+<h2>حذف قصة محفوظة</h2>
+<p class="hint">يحذف ملف القصة المحددة فقط من مجلد <span dir="ltr">stories/</span>. لا تُحذف الأمثلة الجاهزة ولا أي ملفات أخرى. اكتب اسم الملف كما هو في خانة التأكيد ثم اضغط الزر.</p>
+<form method="post" action="/delete" id="deleteForm" onsubmit="return confirmDeleteStory()">
+  <div class="row">
+    <div><select name="deletefile" id="deleteFileSel">{stories_opts}</select></div>
+    <div><input name="confirm" id="deleteConfirm" placeholder="اكتب اسم الملف للتأكيد" autocomplete="off"></div>
+    <div><button type="submit" class="danger">حذف القصة بالكامل</button></div>
+  </div>
+</form>
+<script>
+function confirmDeleteStory() {{
+  var f = document.getElementById('deleteFileSel').value;
+  var c = document.getElementById('deleteConfirm').value.trim();
+  if (c !== f) {{ alert('اكتب اسم الملف كما هو (' + f + ') للتأكيد على الحذف.'); return false; }}
+  return confirm('حذف القصة «' + f + '» نهائيًا؟ لا يمكن التراجع.');
+}}
+</script>
+
 <form method="post" action="/save" id="storyForm">
   <input type="hidden" id="castField" value="{esc(json.dumps(story.get('characters') or [], ensure_ascii=False))}">
   <h2>بيانات القصة</h2>
@@ -728,13 +781,20 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     self.send_html(page_html(message=f"تعذّر فتح الملف: {e}"))
                     return
-            self.send_html(page_html(story, cur, step=2 if story else 1))
+            self.send_html(page_html(story, cur, script_text=story_script_text(story) if story else "", step=2 if story else 1))
         except Exception as e:
             self.send_html(f"<div class='err'>خطأ: {e}</div>", 500)
 
     def do_POST(self):
         u = urlparse(self.path)
         form = self._form()
+        if u.path == "/delete":
+            try:
+                deleted = delete_story(form.get("deletefile", ""), form.get("confirm", ""))
+                self.send_html(page_html(message=f"تم حذف القصة {deleted} نهائيًا من مجلد stories/. بقيت بقية القصص كما هي.", step=1))
+            except Exception as e:
+                self.send_html(page_html(message=f"تعذّر الحذف: {e} — لم يُحذف أي ملف.", step=1), 400)
+            return
         if u.path == "/analyze":
             script = form.get("script", "")
             try:
@@ -761,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
             fname = save_story(name, data)
             if form.get("action") == "render":
                 if JOB.get("state") == "running":
-                    self.send_html(page_html(data, fname, "يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.", step=4))
+                    self.send_html(page_html(data, fname, "يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.", script_text=story_script_text(data), step=4))
                     return
                 t = threading.Thread(
                     target=run_render,
@@ -770,9 +830,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 t.start()
                 self.send_html(page_html(data, fname,
-                    "تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.", step=4))
+                    "تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.", script_text=story_script_text(data), step=4))
             else:
-                self.send_html(page_html(data, fname, f"تم حفظ القصة في stories/{fname} بنجاح.", step=3))
+                self.send_html(page_html(data, fname, f"تم حفظ القصة في stories/{fname} بنجاح.", script_text=story_script_text(data), step=3))
         except Exception as e:
             self.send_html(f"<div class='err'>تعذّر الحفظ: {e}</div><p><a href='/'>رجوع</a></p>", 400)
 

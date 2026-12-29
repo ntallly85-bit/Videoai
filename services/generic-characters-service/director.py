@@ -174,6 +174,23 @@ def _subject_ref(beat, members):
     return None
 
 
+def _transition_for(action, beat_env, prev_env, is_first):
+    """Pick the cut between shots from the beat's nature, not one canned
+    transition: dissolves for place/time moves, fades for emotional beats,
+    a direct cut for continuous action in the same place."""
+    if is_first:
+        return "fade_in"
+    if beat_env != prev_env:
+        return "dissolve"          # location change
+    if action in ("enter_door", "exit_door"):
+        return "dissolve"          # crossing a threshold
+    if action in ("talk", "hold", "sit", "draw"):
+        return "dissolve"          # gentle beat inside one conversation
+    if action in ("run", "play", "search"):
+        return "cut"               # continuous motion: no soft transition
+    return "cut"
+
+
 def _slot(i, n):
     """Normalised stage x for actor i of n (keeps spacing continuous)."""
     if n <= 1:
@@ -306,8 +323,8 @@ def direct_scene(scene, cast_by_id, prev_env=None):
                 track = {"ref_id": ref, "action": "wave", "x0": home, "x1": home,
                          "pose": "wave", "prop": prop, "expression": expr}
             elif action == "talk" and i == subj:
-                track = {"ref_id": ref, "action": "point", "x0": home, "x1": home,
-                         "pose": "point", "prop": "none", "expression": talk_expr}
+                track = {"ref_id": ref, "action": "talk", "x0": home, "x1": home,
+                         "pose": "talk", "prop": "none", "expression": talk_expr}
             elif action in ("exit_door", "search") and i != subj and not is_group:
                 # the partner is elsewhere while the subject leaves/searches:
                 # keep them off-stage instead of standing in frame idly
@@ -346,7 +363,11 @@ def direct_scene(scene, cast_by_id, prev_env=None):
         beat_env = detect_env(beat, prev=shots[-1]["env"] if shots else env)
         if action in ("exit_door",) and bi == 0:
             beat_env = "house_out"
+        transition = _transition_for(action, beat_env,
+                                     shots[-1]["env"] if shots else None,
+                                     bi == 0)
         shots.append({"env": beat_env, "shot": shot_kind, "duration_sec": round(dur, 2),
+                      "transition": transition,
                       "beat": beat[:120], "actors": actors})
     return env, shots
 

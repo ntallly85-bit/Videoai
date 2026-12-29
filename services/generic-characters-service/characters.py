@@ -129,8 +129,16 @@ def _body(d, cx, neck_y, hem_y, kind, main, accent, skin, pose):
                 hand_pt = (cx + sx * (bot_w // 2 + 34), neck_y - 62)
             elif pose == "walk":
                 hand_pt = (cx + sx * (bot_w // 2 - 6), hip_y + 96 + (26 if sx < 0 else -10))
+            elif pose == "walk_b":
+                hand_pt = (cx + sx * (bot_w // 2 - 6), hip_y + 96 + (-10 if sx < 0 else 26))
+            elif pose == "walk_a":
+                hand_pt = (cx + sx * (bot_w // 2 - 6), hip_y + 96 + (26 if sx < 0 else -10))
             elif pose == "run":
                 # bent pumping arms: front arm up, back arm down
+                hand_pt = (cx + sx * (bot_w // 2 + 40), neck_y + 40) if sx > 0 else (cx + sx * (bot_w // 2 + 10), hip_y + 70)
+            elif pose == "run_b":
+                hand_pt = (cx + sx * (bot_w // 2 + 10), hip_y + 70) if sx > 0 else (cx + sx * (bot_w // 2 + 40), neck_y + 40)
+            elif pose == "run_a":
                 hand_pt = (cx + sx * (bot_w // 2 + 40), neck_y + 40) if sx > 0 else (cx + sx * (bot_w // 2 + 10), hip_y + 70)
             elif pose == "sit":
                 # one forearm forward (drawing/writing on a surface)
@@ -181,7 +189,15 @@ def _body(d, cx, neck_y, hem_y, kind, main, accent, skin, pose):
                 hand_pt = (cx + sx * (top_w // 2 + 54), neck_y - 64)
             elif pose == "walk":
                 hand_pt = (cx + sx * (top_w // 2 + 40), hip_y + 34 + (20 if sx < 0 else -8))
+            elif pose == "walk_b":
+                hand_pt = (cx + sx * (top_w // 2 + 40), hip_y + 34 + (-8 if sx < 0 else 20))
+            elif pose == "walk_a":
+                hand_pt = (cx + sx * (top_w // 2 + 40), hip_y + 34 + (20 if sx < 0 else -8))
             elif pose == "run":
+                hand_pt = (cx + sx * (top_w // 2 + 52), neck_y + 36) if sx > 0 else (cx + sx * (top_w // 2 + 16), hip_y + 60)
+            elif pose == "run_b":
+                hand_pt = (cx + sx * (top_w // 2 + 16), hip_y + 60) if sx > 0 else (cx + sx * (top_w // 2 + 52), neck_y + 36)
+            elif pose == "run_a":
                 hand_pt = (cx + sx * (top_w // 2 + 52), neck_y + 36) if sx > 0 else (cx + sx * (top_w // 2 + 16), hip_y + 60)
             elif pose == "sit":
                 hand_pt = (cx + sx * (top_w // 2 - 14), hip_y + 56) if sx > 0 else (cx + sx * (top_w // 2 + 30), hip_y + 44)
@@ -212,8 +228,11 @@ def _body(d, cx, neck_y, hem_y, kind, main, accent, skin, pose):
                 d.line([kx, ky - 26, fx, hem_y - 8], fill=leg_col, width=46, joint="curve")
                 d.ellipse([fx - 34, hem_y - 14, fx + 34, hem_y + 8], fill=SHOE, outline=OUTLINE, width=4)
             return
+        # two gait phases so walk/run legs visibly alternate stride
+        phase = 1 if pose in ("walk_b", "run_b") else 0
         for sx in (-1, 1):
-            lx = cx + sx * 52 + (step if sx > 0 else -step // 2)
+            stride = step if (sx > 0) == (phase == 0) else -step // 2
+            lx = cx + sx * 52 + stride
             pts = [(lx - 42, hip_y + 10), (lx + 42, hip_y + 10), (lx + 40, leg_end), (lx - 40, leg_end)]
             d.polygon(pts, fill=leg_col)
             d.line(pts + [pts[0]], fill=OUTLINE, width=5, joint="curve")
@@ -222,7 +241,7 @@ def _body(d, cx, neck_y, hem_y, kind, main, accent, skin, pose):
                 d.rectangle([lx - 38, leg_end - 26, lx + 38, leg_end - 6], fill=(250, 250, 250), outline=OUTLINE, width=3)
 
 
-def _face(d, cx, cy, hr, expr, beard, beard_color, mouth_only=False):
+def _face(d, cx, cy, hr, expr, beard, beard_color, mouth_only=False, gaze=0, mouth_open=False):
     eye_y = cy - int(hr * 0.08)
     ex = int(hr * 0.44)
     my = cy + int(hr * 0.52)
@@ -251,18 +270,23 @@ def _face(d, cx, cy, hr, expr, beard, beard_color, mouth_only=False):
     # eyes
     for sx in (-1, 1):
         exx = cx + sx * ex
+        gx = int(gaze * hr * 0.09)  # pupils shift toward the look direction
         if expr == "happy":
             d.arc([exx - int(hr * 0.22), eye_y - int(hr * 0.14), exx + int(hr * 0.22), eye_y + int(hr * 0.20)], 180, 360, fill=OUTLINE, width=6)
         elif expr == "surprised":
             d.ellipse([exx - int(hr * 0.14), eye_y - int(hr * 0.18), exx + int(hr * 0.14), eye_y + int(hr * 0.18)], fill=(255, 255, 255), outline=OUTLINE, width=3)
-            d.ellipse([exx - int(hr * 0.07), eye_y - int(hr * 0.09), exx + int(hr * 0.07), eye_y + int(hr * 0.09)], fill=OUTLINE)
+            d.ellipse([exx + gx - int(hr * 0.07), eye_y - int(hr * 0.09), exx + gx + int(hr * 0.07), eye_y + int(hr * 0.09)], fill=OUTLINE)
         else:
             d.ellipse([exx - int(hr * 0.11), eye_y - int(hr * 0.15), exx + int(hr * 0.11), eye_y + int(hr * 0.15)], fill=OUTLINE)
-            d.ellipse([exx - int(hr * 0.04), eye_y - int(hr * 0.09), exx + int(hr * 0.04), eye_y - int(hr * 0.03)], fill=(255, 255, 255))
+            d.ellipse([exx + gx - int(hr * 0.04), eye_y - int(hr * 0.09), exx + gx + int(hr * 0.04), eye_y - int(hr * 0.03)], fill=(255, 255, 255))
     # nose
     d.line([cx + int(hr * 0.06), cy + int(hr * 0.12), cx - int(hr * 0.08), cy + int(hr * 0.34)], fill=OUTLINE, width=5)
     # mouth (drawn after beard so it stays visible)
-    if expr == "happy":
+    if mouth_open:
+        # speaking: open oval mouth (animated by the stage's talk phases)
+        d.ellipse([cx - int(hr * 0.16), my - int(hr * 0.04), cx + int(hr * 0.16), my + int(hr * 0.30)],
+                  fill=(126, 52, 52), outline=OUTLINE, width=3)
+    elif expr == "happy":
         d.arc([cx - mw, my - int(hr * 0.24), cx + mw, my + int(hr * 0.36)], 15, 165, fill=OUTLINE, width=6)
     elif expr == "sad":
         d.arc([cx - mw, my - int(hr * 0.08), cx + mw, my + int(hr * 0.44)], 195, 345, fill=OUTLINE, width=6)
@@ -670,6 +694,26 @@ def draw_character(kind="man", outfit="casual_jeans", hair_style="short",
     cx = W // 2
     hr = int(H * 0.145)          # head radius (~29% of height diameter)
     cy = hr + int(H * 0.11)      # head centre (room above for headwear)
+    # head tilt / gaze from pose: thinking looks down-side, sad drops the
+    # head, talking faces the partner; walk/run keep the head forward
+    _gaze = 0
+    _mouth_open = False
+    if pose in ("point_a", "point"):
+        _gaze = 1
+    elif pose in ("point_b",):
+        _gaze = -1
+    elif expression == "sad":
+        cy += int(hr * 0.18)
+        _gaze = -1
+    elif expression == "thinking":
+        cy += int(hr * 0.10)
+        cx += int(hr * 0.12)
+        _gaze = 1
+    elif expression == "surprised":
+        _gaze = 1
+    if pose in ("talk_a", "talk_b"):
+        _mouth_open = (pose == "talk_a")
+        _gaze = 1
     neck_y = cy + hr + int(H * 0.045)
     hem_y = H - int(H * 0.035)
 
@@ -730,7 +774,7 @@ def draw_character(kind="man", outfit="casual_jeans", hair_style="short",
             d.rectangle([cx - hr - 2, cy - int(hr * 0.78), cx + hr + 2, cy - int(hr * 0.56)], fill=hair_rgb)
             d.ellipse([cx - int(hr * 0.36), cy - hr - int(hr * 0.66), cx + int(hr * 0.36), cy - int(hr * 0.08)], fill=hair_rgb, outline=OUTLINE, width=4)
         # face features + beard
-        _face(d, cx, cy, hr, expression, beard, beard_rgb)
+        _face(d, cx, cy, hr, expression, beard, beard_rgb, gaze=_gaze, mouth_open=_mouth_open)
         # headwear above hair
         if headwear == "gold_narrator":
             _gold_narrator(d, cx, cy, hr)

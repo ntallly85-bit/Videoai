@@ -110,6 +110,7 @@ type Scene = {
 type Story = {
     title?: string; subtitle?: string; palette?: unknown;
     characters?: CastMember[]; scenes: Scene[];
+    meta?: Record<string, unknown>;
 };
 
 const DEFAULT_STORY: Story = {
@@ -204,6 +205,45 @@ function saveStory(name: string, data: Story): string {
     const file = `${safeName(name)}.json`;
     fs.writeFileSync(path.join(STORIES_DIR, file), JSON.stringify(data, null, 2), 'utf8');
     return file;
+}
+
+// Rebuild the script-box text from the story's own scenes, so reopening or
+// saving a story never shows the built-in sample script instead of the
+// user's story. Falls back to the scene narrations/texts in order.
+function storyScriptText(story: Story): string {
+    const parts: string[] = [];
+    if (story.title) parts.push(String(story.title));
+    for (const sc of story.scenes ?? []) {
+        const t = String(sc.narration || sc.text || '').trim();
+        if (t) parts.push(t);
+    }
+    return parts.join('\n\n').trim();
+}
+
+// Safe story deletion: only a plain "<name>.json" directly inside stories/,
+// never an example, never a path with separators or traversal, and only
+// when the caller confirms with the exact file name (confirm === file).
+// Returns the deleted file name; throws with an Arabic message otherwise.
+function deleteStory(file: string, confirm: string): string {
+    const name = String(file ?? '').trim();
+    if (!name || name.includes('/') || name.includes('\\') || name.includes('..')) {
+        throw new Error('اسم ملف غير آمن للحذف');
+    }
+    if (!/^[^\s/\\]+\.json$/i.test(name)) {
+        throw new Error('اسم الملف يجب أن ينتهي بـ .json');
+    }
+    if (confirm !== name) {
+        throw new Error('لم يصل تأكيد الحذف باسم الملف نفسه؛ لم يُحذف شيء');
+    }
+    const p = path.resolve(STORIES_DIR, name);
+    if (path.dirname(p) !== STORIES_DIR) {
+        throw new Error('المسار خارج مجلد القصص');
+    }
+    if (!fs.existsSync(p)) {
+        throw new Error('الملف غير موجود أصلًا');
+    }
+    fs.unlinkSync(p);
+    return name;
 }
 
 // Upgrade an old story (no shots/env, or missing cast) to a cinematic plan
@@ -500,6 +540,25 @@ ${message ? `<div class="msg">${esc(message)}</div>` : ''}
   </div>
 </form>
 
+<h2>حذف قصة محفوظة</h2>
+<p class="hint">يحذف ملف القصة المحددة فقط من مجلد <span dir="ltr">stories/</span>. لا تُحذف الأمثلة الجاهزة ولا أي ملفات أخرى. اكتب اسم الملف كما هو في خانة التأكيد ثم اضغط الزر.</p>
+<form method="post" action="/generic-characters/delete" id="deleteForm">
+  <div class="row">
+    <div><select name="deletefile" id="deleteFileSel">${storiesOpts}</select></div>
+    <div><input name="confirm" id="deleteConfirm" placeholder="اكتب اسم الملف للتأكيد" autocomplete="off"></div>
+    <div><button type="submit" class="danger" id="deleteBtn">حذف القصة بالكامل</button></div>
+  </div>
+</form>
+<script nonce="${esc(cspNonce)}">
+document.getElementById('deleteForm').addEventListener('submit', function (e) {
+  var sel = document.getElementById('deleteFileSel');
+  var conf = document.getElementById('deleteConfirm').value.trim();
+  var f = sel.value;
+  if (conf !== f) { e.preventDefault(); alert('اكتب اسم الملف كما هو (' + f + ') للتأكيد على الحذف.'); return; }
+  if (!confirm('حذف القصة «' + f + '» نهائيًا؟ لا يمكن التراجع.')) e.preventDefault();
+});
+</script>
+
 <form method="post" action="/generic-characters/save" id="storyForm">
   <input type="hidden" name="storyjson" id="storyjsonField" value="">
   <input type="hidden" name="castjson" id="castField" value="${esc(JSON.stringify(story.characters ?? []))}">
@@ -757,7 +816,7 @@ router.get('/', (req: Request, res: Response) => {
         try {
             const rel = open.includes('/') ? open : `stories/${open}`;
             const story = JSON.parse(fs.readFileSync(resolveStoryPath(rel), 'utf8')) as Story;
-            res.type('html').send(pageHtml(story, open, '', SAMPLE_SCRIPT, 2, String(res.locals.cspNonce ?? '')));
+            res.type('html').send(pageHtml(story, open, '', storyScriptText(story), 2, String(res.locals.cspNonce ?? '')));
             return;
         } catch (e) {
             res.type('html').send(pageHtml(DEFAULT_STORY, '', `تعذّر فتح الملف: ${(e as Error).message}`, SAMPLE_SCRIPT, 1, String(res.locals.cspNonce ?? '')));
@@ -765,6 +824,26 @@ router.get('/', (req: Request, res: Response) => {
         }
     }
     res.type('html').send(pageHtml(DEFAULT_STORY, '', '', SAMPLE_SCRIPT, 1, String(res.locals.cspNonce ?? '')));
+});
+
+router.post('/delete', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const nonce = String(res.locals.cspNonce ?? '');
+    const file = String(body.deletefile ?? '');
+    try {
+        const deleted = deleteStory(file, String(body.confirm ?? ''));
+        res.type('html').send(pageHtml(
+            DEFAULT_STORY, '',
+            `تم حذف القصة ${deleted} نهائيًا من مجلد stories/. بقيت بقية القصص كما هي.`,
+            SAMPLE_SCRIPT, 1, nonce,
+        ));
+    } catch (e) {
+        res.status(400).type('html').send(pageHtml(
+            DEFAULT_STORY, '',
+            `تعذّر الحذف: ${(e as Error).message} — لم يُحذف أي ملف.`,
+            SAMPLE_SCRIPT, 1, nonce,
+        ));
+    }
 });
 
 router.post('/analyze', async (req: Request, res: Response) => {
@@ -895,14 +974,13 @@ router.post('/save', (req: Request, res: Response) => {
         const fname = saveStory(String(body.savename ?? 'mystory'), data);
         if (body.action === 'render') {
             if (job.state === 'running') {
-                res.type('html').send(pageHtml(data, fname, 'يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.', SAMPLE_SCRIPT, 4, nonce));
+                res.type('html').send(pageHtml(data, fname, 'يوجد إنتاج جارٍ بالفعل، انتظر اكتماله ثم حدّث الصفحة.', storyScriptText(data), 4, nonce));
                 return;
             }
             runRender(fname, body.tts === 'on' || body.tts === 'true', String(body.voice ?? ''));
-            res.type('html').send(pageHtml(data, fname, 'تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.', SAMPLE_SCRIPT, 4, nonce));
+            res.type('html').send(pageHtml(data, fname, 'تم حفظ القصة وبدأ إنتاج الفيديو في الخلفية. حدّث الصفحة بعد قليل لمتابعة الحالة وتنزيل الفيديو.', storyScriptText(data), 4, nonce));
             return;
         }
-        res.type('html').send(pageHtml(data, fname, `تم حفظ القصة في stories/${fname} بنجاح.`, SAMPLE_SCRIPT, 3, nonce));
     } catch (e) {
         fail((e as Error).message);
     }

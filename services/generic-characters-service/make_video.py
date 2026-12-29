@@ -65,7 +65,33 @@ def font(size):
     return ImageFont.load_default()
 
 
+def _raqm_available():
+    try:
+        from PIL import features
+        return bool(features.check("raqm"))
+    except Exception:
+        return False
+
+
+RAQM = _raqm_available()
+
+
+def shape_arabic(text):
+    """Shape Arabic for display: with Raqm/HarfBuzz Pillow does shaping and
+    bidi itself (letters stay connected, correct RTL order). Without Raqm,
+    fall back to arabic_reshaper + python-bidi when available (Termux)."""
+    if RAQM or not text:
+        return text
+    try:
+        import arabic_reshaper  # type: ignore
+        from bidi.algorithm import get_display  # type: ignore
+        return get_display(arabic_reshaper.reshape(text))
+    except Exception:
+        return text
+
+
 def wrap(draw, text, fnt, max_w):
+    text = shape_arabic(text)
     words, lines, cur = text.split(), [], ""
     for w in words:
         trial = (cur + " " + w).strip()
@@ -79,14 +105,17 @@ def wrap(draw, text, fnt, max_w):
     return lines
 
 
-def draw_text_block(draw, text, cx, y, size, fill=(255, 255, 255), stroke=6, max_w=W - 90, line_h=1.25):
+def draw_text_block(draw, text, cx, y, size, fill=(255, 255, 255), stroke=6, max_w=W - 90, line_h=1.35):
     fnt = font(size)
     lines = wrap(draw, text, fnt, max_w)
     total_h = len(lines) * size * line_h
     yy = y - total_h / 2
     for ln in lines:
         w = draw.textlength(ln, font=fnt)
-        draw.text((cx - w / 2, yy), ln, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=(20, 16, 14))
+        # direction="rtl" with Raqm keeps shaping correct; without Raqm the
+        # text is already reshaped/reordered by shape_arabic()
+        kw = {"direction": "rtl", "language": "ar"} if RAQM else {}
+        draw.text((cx - w / 2, yy), ln, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=(20, 16, 14), **kw)
         yy += size * line_h
     return total_h
 
@@ -174,7 +203,8 @@ def build_sprite_set(scene, cast_by_id):
     sprites = {}
     order = []
     poses_needed = set(CHAR_POSES) | {"stand", "walk", "run", "sit", "point", "wave", "reach", "hold",
-                                      "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b"}
+                                      "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b",
+                                      "walk_a", "walk_b", "run_a", "run_b", "talk_a", "talk_b"}
     for i, cfg in enumerate(scene.get("characters") or []):
         ref = cfg.get("ref_id") or f"a{i}"
         order.append(ref)
@@ -213,7 +243,7 @@ def _draw_caption(img, text):
     bd.rectangle([0, 0, W, 210], fill=(18, 14, 26, 190))
     img.paste(band, (0, H - 210), band)
     d = ImageDraw.Draw(img)
-    draw_text_block(d, text, W // 2, H - 105, 44, max_w=W - 80)
+    draw_text_block(d, text, W // 2, H - 105, 46, max_w=W - 72)
     return img
 
 
@@ -226,8 +256,10 @@ def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir
     sprites, _order = build_sprite_set(scene, cast_by_id)
     idx = first_idx
     scene_text = scene.get("text", "")
+    prev_last = None  # last rendered frame (for dissolve blending)
     for sh_i, shd in enumerate(shots_data):
         shot = Shot.from_dict(shd)
+        trans = getattr(shot, "transition", "cut") or "cut"
         # per-actor expression override from the track
         local_sprites = {}
         for ref, per_pose in sprites.items():
@@ -239,7 +271,8 @@ def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir
                 base_cfg["expression"] = expr
                 per_pose = {}
                 for pose in ("stand", "walk", "run", "sit", "point", "wave", "hold", "reach",
-                             "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b"):
+                             "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b",
+                             "walk_a", "walk_b", "run_a", "run_b", "talk_a", "talk_b"):
                     kw = dict(base_cfg)
                     kw["pose"] = pose
                     try:
@@ -252,13 +285,27 @@ def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir
         # never alias to identical frames at both sampled instants.
         samples = {}
         sample_idx = {0, n // 4, n // 2, (3 * n) // 4}
+        # transition length in frames (dissolve/fade_in only; cut = none)
+        trans_frames = 0
+        if trans == "dissolve" and prev_last is not None:
+            trans_frames = min(n, max(4, int(0.45 * FPS)))
+        elif trans == "fade_in":
+            trans_frames = min(n, max(4, int(0.5 * FPS)))
         for f in range(n):
             t = f / max(1, n - 1) if n > 1 else 0.0
             frame = render_shot_frame(shot, t, W, H, local_sprites, palette_pair)
             frame = _draw_caption(frame, scene_text)
+            if trans_frames and f < trans_frames:
+                a = (f + 1) / (trans_frames + 1)
+                if trans == "fade_in":
+                    black = Image.new("RGB", frame.size, (0, 0, 0))
+                    frame = Image.blend(black, frame, a)
+                elif prev_last is not None:
+                    frame = Image.blend(prev_last, frame, a)
             if f in sample_idx:
                 samples[f] = frame.copy()
             frame.save(frames_dir / f"f{idx:06d}.png")
+            prev_last = frame.copy()
             idx += 1
         try:
             keys = sorted(samples)
@@ -275,6 +322,7 @@ def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir
             "frame_diff": round(diff, 3),
             "actors": [a.get("ref_id") for a in shot.actors],
             "actions": [a.get("action") for a in shot.actors],
+            "transition": trans,
         })
     return idx
 

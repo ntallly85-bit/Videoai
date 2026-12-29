@@ -155,6 +155,9 @@ app.use('/generic-characters/analyze', express.urlencoded({ extended: true, limi
 // Animated scene preview posts the edited scene JSON on its own path only.
 app.use('/generic-characters/scenepreview', express.json({ limit: '2mb', strict: true }));
 app.use('/generic-characters/scenepreview', express.urlencoded({ extended: true, limit: '2mb' }));
+// Story deletion posts only the file name + confirmation on its own path.
+app.use('/generic-characters/delete', express.json({ limit: '2mb', strict: true }));
+app.use('/generic-characters/delete', express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(express.json({ limit: '32kb', strict: true }));
 
 app.use((req: Request, res: Response, next: NextFunction) => {
