@@ -8,6 +8,8 @@ export interface RenderContext {
     shouldCancel?: () => boolean;
     exportCaptions?: boolean;
     captionCueMode?: 'sentence' | 'word';
+    /** Optional coarse progress for long renders (storyboard segments). */
+    onProgress?: (percent: number, message: string) => void;
 }
 
 export interface Renderer {
@@ -20,7 +22,10 @@ export function isTermuxRuntime(): boolean {
     return process.platform === 'android' || String(process.env.PREFIX || '').includes('com.termux');
 }
 
-export function resolveRendererKind(): RendererKind {
+export function resolveRendererKind(options?: { mode?: 'ai' | 'storyboard' }): RendererKind {
+    // Storyboard jobs are always FFmpeg: the photo composer needs deterministic,
+    // frame-accurate cuts and must also run on Termux (no Chromium there).
+    if (options?.mode === 'storyboard') return 'ffmpeg';
     const requested = String(process.env.VIDEO_RENDERER || '').trim().toLowerCase();
     if (requested === 'ffmpeg') return 'ffmpeg';
     if (requested === 'remotion') return 'remotion';
@@ -33,7 +38,14 @@ export function resolveRendererKind(): RendererKind {
  * once, before loading Remotion (important for Termux where rspack is absent).
  */
 export async function renderJobVideo(context: RenderContext): Promise<string | void> {
-    if (resolveRendererKind() === 'ffmpeg') {
+    if (context.options?.mode === 'storyboard') {
+        const { PhotoFfmpegRenderer } = await import('./photo-renderer.js');
+        const photoRenderer = new PhotoFfmpegRenderer();
+        if (!photoRenderer.canRun()) throw new Error('Photo renderer needs FFmpeg. Install ffmpeg or set FFMPEG_BIN.');
+        return photoRenderer.render(context);
+    }
+
+    if (resolveRendererKind(context.options) === 'ffmpeg') {
         const { FfmpegRenderer } = await import('./ffmpeg-renderer.js');
         const renderer = new FfmpegRenderer();
         if (!await renderer.canRun()) throw new Error('FFmpeg renderer is unavailable. Install ffmpeg or set FFMPEG_BIN.');

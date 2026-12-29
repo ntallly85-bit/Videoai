@@ -53,6 +53,8 @@ export const pipelineJobRequestSchema = z
         templateId: safeFilenameSchema.optional(),
         characterId: safeFilenameSchema.optional(),
         channelId: safeFilenameSchema.optional(),
+        // Additive: storyboard jobs never run the AI generation pipeline.
+        mode: z.enum(['ai', 'storyboard']).optional(),
     })
     .strict();
 
@@ -83,6 +85,8 @@ export type JobRequestOptions = {
     templateId?: string;
     characterId?: string;
     channelId?: string;
+    /** 'storyboard' routes the render to the photo renderer; absent = legacy AI flow. */
+    mode?: 'ai' | 'storyboard';
 };
 
 export type StoredJobRequest = {

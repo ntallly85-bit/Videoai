@@ -10,14 +10,14 @@
 
 /** Families that are image *generators* (not editors of an input photo). */
 const IMAGE_FAMILIES =
-    /(?:^|[\s\-_/.:])(?:dall[\s\-_]?e|gpt[\s\-_]?image|flux|stable[\s\-_]?diffusion|sdxl|sd[\s\-_]?xl|sd[\s\-_]?\d+(?:\.\d+)?|seedream|imagen(?:\d|[.\-]|$)|kolors|wanx|playground(?:[\s\-_]?v\d)?|recraft|ideogram|midjourney|leonardo(?:[\s\-_]?(?:phoenix|ai|vision|lightning|kino))|nano[\s\-_]?banana|qwen[\s\-_]?image|gemini[\s\-_]?\d(?:\.\d)?[\s\-_]?flash[\s\-_]?image|hunyuan[\s\-_]?image|text2image|txt2img|t2i)/i;
+    /(?:^|[\s-_/.:])(?:dall[\s-_]?e|gpt[\s-_]?image|flux|stable[\s-_]?diffusion|sdxl|sd[\s-_]?xl|sd[\s-_]?\d+(?:\.\d+)?|seedream|imagen(?:\d|[.-]|$)|kolors|wanx|playground(?:[\s-_]?v\d)?|recraft|ideogram|midjourney|leonardo(?:[\s-_]?(?:phoenix|ai|vision|lightning|kino))|nano[\s-_]?banana|qwen[\s-_]?image|gemini[\s-_]?\d(?:\.\d)?[\s-_]?flash[\s-_]?image|hunyuan[\s-_]?image|text2image|txt2img|t2i)/i;
 
 /** Markers that name a non-generative modality, or a chat/vision model. */
 const NON_GENERATIVE =
-    /(?:^|[\s\-_/.:])(?:vision|vl|llava|ocr|caption(?:ing)?|embed(?:ding|dings)?|rerank|whisper|tts|audio|speech|transcri(?:be|ption)|moderation|chat|instruct|reason(?:ing)?|guard|classifier)/i;
+    /(?:^|[\s-_/.:])(?:vision|vl|llava|ocr|caption(?:ing)?|embed(?:ding|dings)?|rerank|whisper|tts|audio|speech|transcri(?:be|ption)|moderation|chat|instruct|reason(?:ing)?|guard|classifier)/i;
 
 /** Subset of NON_GENERATIVE that means "reads images" rather than "writes them". */
-const VISION_MODEL = /(?:^|[\s\-_/.:])(?:vision|vl|llava|ocr|caption(?:ing)?)(?:[\s\-_/.:]|$)/i;
+const VISION_MODEL = /(?:^|[\s-_/.:])(?:vision|vl|llava|ocr|caption(?:ing)?)(?:[\s-_/.:]|$)/i;
 
 export type ModelModality = 'image-generation' | 'vision' | 'other';
 
