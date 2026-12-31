@@ -88,13 +88,45 @@ EXPR_CUES = [
 ]
 
 
-def _contains_any(text, words):
-    return any(w in text for w in words)
+def _arabic_word_in_text(text, word):
+    """Match an Arabic word or phrase respecting word boundaries while allowing
+    common proclitics (و/ف/ب/ك/ل/ال/لل) and short possessive/case suffixes so
+    'بالباب' / 'منزله' / 'حديقتها' / 'ليلة' match, while 'شباب' / 'مدارس' /
+    'قليل' do not."""
+    if not text or not word:
+        return False
+    w = word.strip()
+    if not w:
+        return False
+    if " " in w:
+        return re.search(rf"(?<![\u0600-\u06FF]){re.escape(w)}(?![\u0600-\u06FF])", text) is not None
+    stem = w[2:] if w.startswith("ال") and len(w) > 4 else w
+    prefix = r"(?:لل|[وفبكل](?:ال)?|ال)?"
+    if stem.endswith("ة") and len(stem) > 3:
+        base = re.escape(stem[:-1])
+        body = rf"{base}(?:ة|ت(?:ه|ها|هم|هن|هما|نا|ك|ي)?)"
+        suffix = ""
+    else:
+        body = re.escape(stem)
+        suffix = r"(?:ة|ه|ها|هم|هن|هما|نا|ك|ي|اً|ًا)?"
+    if w.startswith("ال"):
+        pattern = rf"(?<![\u0600-\u06FF])[وفبكل]?{re.escape(w)}(?![\u0600-\u06FF])"
+    else:
+        pattern = rf"(?<![\u0600-\u06FF]){prefix}{body}{suffix}(?![\u0600-\u06FF])"
+    return re.search(pattern, text) is not None
+
+
+def _contains_any(text, words, whole_word=False):
+    if not text:
+        return False
+    if not whole_word:
+        return any(w in text for w in words)
+    return any(_arabic_word_in_text(text, w) for w in words)
 
 
 def detect_env(text, default="generic", prev=None):
     for words, env in ENV_CUES:
-        if _contains_any(text, words):
+        if _contains_any(text, words, whole_word=True):
             return env
     return prev or default
 
@@ -206,7 +238,7 @@ def direct_scene(scene, cast_by_id, prev_env=None):
     for ch in chars:
         member = cast_by_id.get(ch.get("ref_id")) or {}
         members.append({
-            "ref_id": ch.get("ref_id") or f"s{i}" if False else ch.get("ref_id") or "",
+            "ref_id": ch.get("ref_id") or "",
             "name": member.get("name") or "",
             "role": member.get("role") or ch.get("role") or "",
         })
@@ -340,11 +372,14 @@ def direct_scene(scene, cast_by_id, prev_env=None):
             if track.get("expression") is None:
                 track.pop("expression", None)
             actors.append(track)
-        # framing: establish wide, action medium, reaction close
+        # framing: establish wide, action medium, emotional solo reaction close
+        visible_count = sum(1 for a in actors if a.get("action") != "hidden")
         if bi == 0 and len(beats) > 1:
             shot_kind = "wide"
         elif action in ("enter_door", "exit_door"):
             shot_kind = "wide"  # door crossings need the whole stage
+        elif visible_count == 1 and expr in ("surprised", "sad", "angry", "proud") and len(beats) > 1:
+            shot_kind = "close"  # true emotional reaction close-up
         elif action in ("draw", "hold", "talk") and n >= 1:
             shot_kind = "medium"
         elif bi == len(beats) - 1 and len(beats) > 2:

@@ -22,6 +22,7 @@ import, call, or modify anything from the main Videoai project.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -196,90 +197,118 @@ def _char_config_for(cfg, cast_by_id):
     return kind, base_cfg
 
 
-def build_sprite_set(scene, cast_by_id):
+def _sprite_cache_key(kind, base_cfg, pose, flip):
+    items = tuple(sorted((k, str(v)) for k, v in base_cfg.items()))
+    return (kind, items, pose, bool(flip))
+
+
+def _get_actor_poses(cfg, cast_by_id, expr_override=None, sprite_cache=None):
+    """Return {pose: PIL image} for one actor, reusing sprites from sprite_cache."""
+    from characters import POSES as CHAR_POSES
+    kind, base_cfg = _char_config_for(cfg, cast_by_id)
+    if expr_override:
+        base_cfg["expression"] = expr_override
+    flip = bool(cfg.get("flip"))
+    poses_needed = set(CHAR_POSES) | {
+        "stand", "walk", "run", "sit", "point", "wave", "reach", "hold",
+        "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b",
+        "walk_a", "walk_b", "run_a", "run_b", "talk_a", "talk_b",
+    }
+    cache = sprite_cache if sprite_cache is not None else {}
+    per_pose = {}
+    for pose in poses_needed:
+        ckey = _sprite_cache_key(kind, base_cfg, pose, flip)
+        img = cache.get(ckey)
+        if img is None:
+            kw = dict(base_cfg)
+            kw["pose"] = pose
+            try:
+                img = draw_character(kind=kind, size=(420, 760), flip=flip, **kw)
+            except Exception:
+                continue
+            cache[ckey] = img
+        per_pose[pose] = img
+    return per_pose
+
+
+def build_sprite_set(scene, cast_by_id, sprite_cache=None):
     """Pre-render every pose sprite each actor needs in this scene.
     Returns {ref_id: {pose: image}} plus the actor order list."""
-    from characters import POSES as CHAR_POSES
     sprites = {}
     order = []
-    poses_needed = set(CHAR_POSES) | {"stand", "walk", "run", "sit", "point", "wave", "reach", "hold",
-                                      "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b",
-                                      "walk_a", "walk_b", "run_a", "run_b", "talk_a", "talk_b"}
     for i, cfg in enumerate(scene.get("characters") or []):
         ref = cfg.get("ref_id") or f"a{i}"
         order.append(ref)
-        kind, base_cfg = _char_config_for(cfg, cast_by_id)
-        flip = bool(cfg.get("flip"))
-        per_pose = {}
-        for pose in poses_needed:
-            kw = dict(base_cfg)
-            # draw_character accepts any pose string (wave_a/wave_b etc. are
-            # handled inside characters._body); never collapse to "stand".
-            kw["pose"] = pose
-            try:
-                per_pose[pose] = draw_character(kind=kind, size=(420, 760), flip=flip, **kw)
-            except Exception:
-                continue
-        sprites[ref] = per_pose
+        sprites[ref] = _get_actor_poses(cfg, cast_by_id, sprite_cache=sprite_cache)
     return sprites, order
 
 
 def _frame_diff(a, b):
-    """Mean absolute pixel difference between two RGB frames (0..255)."""
-    import numpy as _np  # local: numpy is optional in the legacy path
-    aa = _np.asarray(a.resize((180, 320)), dtype=_np.int16)
-    bb = _np.asarray(b.resize((180, 320)), dtype=_np.int16)
-    return float(abs(aa - bb).mean())
+    """Mean absolute pixel difference between two RGB frames (0..255).
+    Uses Pillow's ImageChops/ImageStat so QA works even without numpy (Termux)."""
+    from PIL import ImageChops, ImageStat
+    aa = a.convert("RGB").resize((180, 320))
+    bb = b.convert("RGB").resize((180, 320))
+    diff = ImageChops.difference(aa, bb)
+    means = ImageStat.Stat(diff).mean
+    return float(sum(means) / max(1, len(means)))
+
+
+_CAPTION_BAND_CACHE = {}
+
+
+def _get_caption_band(w, h=210, alpha=185):
+    key = (int(w), int(h), int(alpha))
+    band = _CAPTION_BAND_CACHE.get(key)
+    if band is None:
+        band = Image.new("RGBA", (int(w), int(h)), (18, 14, 26, int(alpha)))
+        _CAPTION_BAND_CACHE[key] = band
+    return band
 
 
 def _draw_caption(img, text):
     if not text:
         return img
+    # Composite a real semi-transparent band so the environment shows through
+    # (no opaque black rectangle beneath it).
+    band = _get_caption_band(W, 210, 185)
+    base = img.convert("RGBA")
+    base.alpha_composite(band, (0, H - 210))
+    img = base.convert("RGB")
     d = ImageDraw.Draw(img)
-    # soft dark band behind the caption for legibility
-    d.rectangle([0, H - 210, W, H], fill=(0, 0, 0))
-    band = Image.new("RGBA", (W, 210), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(band)
-    bd.rectangle([0, 0, W, 210], fill=(18, 14, 26, 190))
-    img.paste(band, (0, H - 210), band)
-    d = ImageDraw.Draw(img)
-    draw_text_block(d, text, W // 2, H - 105, 46, max_w=W - 72)
+    draw_text_block(d, text, W // 2, H - 105, 44, max_w=W - 72)
     return img
 
 
-def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir, qa_report):
+def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir, qa_report,
+                          frame_sink=None, sprite_cache=None):
     """Render a scene as a sequence of moving shots. Returns next frame
     index. Appends QA evidence to qa_report (motion scores + frame diffs)
-    so the caller can reject a scene that stayed frozen."""
+    so the caller can reject a scene that stayed frozen.
+
+    When frame_sink is provided (callable taking a PIL RGB frame), frames are
+    streamed directly instead of written as PNG files to frames_dir."""
     from stage import Shot, render_shot_frame, shot_motion_score
     shots_data = scene.get("shots") or []
-    sprites, _order = build_sprite_set(scene, cast_by_id)
+    cache = sprite_cache if sprite_cache is not None else {}
+    chars = scene.get("characters") or []
+    char_by_ref = {}
+    for i, cfg in enumerate(chars):
+        char_by_ref[cfg.get("ref_id") or f"a{i}"] = cfg
     idx = first_idx
     scene_text = scene.get("text", "")
-    prev_last = None  # last rendered frame (for dissolve blending)
+    prev_stage_last = None  # last stage frame BEFORE captions (clean dissolves)
     for sh_i, shd in enumerate(shots_data):
         shot = Shot.from_dict(shd)
         trans = getattr(shot, "transition", "cut") or "cut"
-        # per-actor expression override from the track
+        active_text = shot.beat if (len(shots_data) > 1 and shot.beat) else scene_text
+        # Resolve actor sprites lazily through the shared cache so repeated
+        # (actor, expression, pose) tuples are drawn only once across the video.
         local_sprites = {}
-        for ref, per_pose in sprites.items():
+        for ref, cfg in char_by_ref.items():
             track = next((a for a in shot.actors if a.get("ref_id") == ref), None)
             expr = (track or {}).get("expression") if track else None
-            if expr:
-                cfg = next((c for c in scene.get("characters") or [] if (c.get("ref_id") or "") == ref), {})
-                kind, base_cfg = _char_config_for(cfg, cast_by_id)
-                base_cfg["expression"] = expr
-                per_pose = {}
-                for pose in ("stand", "walk", "run", "sit", "point", "wave", "hold", "reach",
-                             "wave_a", "wave_b", "point_a", "point_b", "draw_a", "draw_b",
-                             "walk_a", "walk_b", "run_a", "run_b", "talk_a", "talk_b"):
-                    kw = dict(base_cfg)
-                    kw["pose"] = pose
-                    try:
-                        per_pose[pose] = draw_character(kind=kind, size=(420, 760), flip=bool(cfg.get("flip")), **kw)
-                    except Exception:
-                        continue
-            local_sprites[ref] = per_pose
+            local_sprites[ref] = _get_actor_poses(cfg, cast_by_id, expr_override=expr, sprite_cache=cache)
         n = max(1, int(round(shot.duration * FPS)))
         # QA samples at 4 phases of the shot so a two-phase gesture can
         # never alias to identical frames at both sampled instants.
@@ -287,25 +316,29 @@ def render_scene_animated(scene, cast_by_id, palette_pair, first_idx, frames_dir
         sample_idx = {0, n // 4, n // 2, (3 * n) // 4}
         # transition length in frames (dissolve/fade_in only; cut = none)
         trans_frames = 0
-        if trans == "dissolve" and prev_last is not None:
+        if trans == "dissolve" and prev_stage_last is not None:
             trans_frames = min(n, max(4, int(0.45 * FPS)))
         elif trans == "fade_in":
             trans_frames = min(n, max(4, int(0.5 * FPS)))
         for f in range(n):
             t = f / max(1, n - 1) if n > 1 else 0.0
-            frame = render_shot_frame(shot, t, W, H, local_sprites, palette_pair)
-            frame = _draw_caption(frame, scene_text)
+            stage_frame = render_shot_frame(shot, t, W, H, local_sprites, palette_pair)
+            raw_stage = stage_frame
             if trans_frames and f < trans_frames:
                 a = (f + 1) / (trans_frames + 1)
                 if trans == "fade_in":
-                    black = Image.new("RGB", frame.size, (0, 0, 0))
-                    frame = Image.blend(black, frame, a)
-                elif prev_last is not None:
-                    frame = Image.blend(prev_last, frame, a)
+                    black = Image.new("RGB", stage_frame.size, (0, 0, 0))
+                    stage_frame = Image.blend(black, stage_frame, a)
+                elif prev_stage_last is not None:
+                    stage_frame = Image.blend(prev_stage_last, stage_frame, a)
+            prev_stage_last = raw_stage
+            frame = _draw_caption(stage_frame, active_text)
             if f in sample_idx:
                 samples[f] = frame.copy()
-            frame.save(frames_dir / f"f{idx:06d}.png")
-            prev_last = frame.copy()
+            if frame_sink is not None:
+                frame_sink(frame)
+            else:
+                frame.save(frames_dir / f"f{idx:06d}.png")
             idx += 1
         try:
             keys = sorted(samples)
@@ -339,25 +372,84 @@ def probe_duration(path):
     return float(r.stdout.strip())
 
 
-def make_tts(scenes, voice, out_dir):
+def _tts_cache_path(voice, text, cache_dir):
+    digest = hashlib.sha256(f"{voice}\0{text}".encode("utf-8")).hexdigest()[:24]
+    return Path(cache_dir) / f"{digest}.mp3"
+
+
+def make_tts(scenes, voice, out_dir, cache_dir=None):
     import asyncio  # noqa
     try:
         import edge_tts  # noqa
     except ImportError:
         raise RuntimeError("edge-tts not installed: pip install edge-tts (or pass --audio)")
+    cdir = Path(cache_dir) if cache_dir is not None else (HERE / "cache" / "tts")
+    try:
+        cdir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        cdir = None
     clips = []
     for i, sc in enumerate(scenes):
         txt = (sc.get("narration") or sc.get("text") or "").strip()
         if not txt:
             continue
         p = Path(out_dir) / f"tts_{i:02d}.mp3"
+        cached = _tts_cache_path(voice, txt, cdir) if cdir is not None else None
+        if cached is not None and cached.exists() and cached.stat().st_size > 256:
+            shutil.copyfile(cached, p)
+            clips.append((i, p))
+            continue
 
         async def _gen(t=txt, o=str(p), v=voice):
             await edge_tts.Communicate(t, v).save(o)
 
         asyncio.run(_gen())
+        if cached is not None and p.exists() and p.stat().st_size > 256:
+            try:
+                shutil.copyfile(p, cached)
+            except OSError:
+                pass
         clips.append((i, p))
     return clips
+
+
+def _build_audio_track(scenes, scene_audio, durations, audio_arg, tmp):
+    if scene_audio:
+        parts = []
+        for i, _sc in enumerate(scenes):
+            if i in scene_audio:
+                parts.append(scene_audio[i])
+            else:
+                dur = durations[i]
+                silence = tmp / f"sil_{i}.mp3"
+                run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+                     "-t", str(dur), str(silence)])
+                parts.append(silence)
+        concat_list = tmp / "concat.txt"
+        concat_list.write_text("".join(f"file '{p.resolve()}'\n" for p in parts), encoding="utf-8")
+        mixed = tmp / "voice.mp3"
+        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list),
+             "-c:a", "libmp3lame", "-q:a", "4", str(mixed)])
+        return mixed
+    if audio_arg:
+        return Path(audio_arg)
+    return None
+
+
+def _open_ffmpeg_pipe(out_path, audio_file):
+    cmd = [
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{W}x{H}", "-r", str(FPS),
+        "-i", "-",
+    ]
+    if audio_file:
+        cmd += ["-i", str(audio_file)]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "veryfast"]
+    if audio_file:
+        cmd += ["-c:a", "aac", "-b:a", "160k", "-shortest"]
+    cmd += ["-movflags", "+faststart", str(out_path)]
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 def main():
@@ -371,6 +463,10 @@ def main():
                     help="fixed seconds per scene (0 = auto from audio/text)")
     ap.add_argument("--legacy", action="store_true",
                     help="use the old static-frame renderer (one image repeated per scene)")
+    ap.add_argument("--keep-frames", action="store_true",
+                    help="write PNG frames to disk before encoding instead of piping directly to ffmpeg")
+    ap.add_argument("--no-tts-cache", action="store_true",
+                    help="disable the local Edge-TTS cache")
     ap.add_argument("--qa", default="", help="write a JSON QA report to this path")
     ap.add_argument("--min-motion", type=float, default=0.0,
                     help="reject shots whose frame-diff is below this (0 = report only)")
@@ -393,13 +489,15 @@ def main():
     subtitle = story.get("subtitle", "")
     tmp = Path(tempfile.mkdtemp(prefix="gcs_"))
     frames = tmp / "frames"
-    frames.mkdir()
+    if a.keep_frames:
+        frames.mkdir()
 
-    # ---- timing -------------------------------------------------------
+    # ---- timing & audio -----------------------------------------------
     scene_audio = {}  # index -> file
     total_audio_dur = None
     if a.tts:
-        clips = make_tts(scenes, a.voice, tmp)
+        tts_cache_dir = (tmp / "nocache") if a.no_tts_cache else None
+        clips = make_tts(scenes, a.voice, tmp, cache_dir=tts_cache_dir)
         for i, p in clips:
             scene_audio[i] = p
     if a.audio:
@@ -417,48 +515,94 @@ def main():
         else:
             durations.append(max(2.2, len(sc.get("text", "")) / 13.0))
 
-    # ---- render frames -------------------------------------------------
+    audio_file = _build_audio_track(scenes, scene_audio, durations, a.audio, tmp)
+
+    # ---- render frames (pipe directly to ffmpeg unless --keep-frames) --
+    use_pipe = not a.keep_frames
+    ff_proc = _open_ffmpeg_pipe(a.out, audio_file) if use_pipe else None
+
+    def _emit_frame(fr):
+        rgb = fr if fr.mode == "RGB" else fr.convert("RGB")
+        try:
+            ff_proc.stdin.write(rgb.tobytes())
+        except BrokenPipeError:
+            err = ff_proc.stderr.read().decode("utf-8", errors="replace") if ff_proc.stderr else ""
+            raise RuntimeError(f"ffmpeg pipe broke early:\n{err[-1500:]}")
+
+    frame_sink = _emit_frame if use_pipe else None
     idx = 0
     # title card 1.6s
-    img = title_frame(title, subtitle)
-    img.save(frames / f"f{idx:06d}.png")
-    first_title = frames / f"f{idx:06d}.png"
-    idx += 1
-    for _ in range(int(1.6 * FPS) - 1):
-        shutil.copyfile(first_title, frames / f"f{idx:06d}.png")
-        idx += 1
+    t_img = title_frame(title, subtitle).convert("RGB")
+    t_count = max(1, int(1.6 * FPS))
     palette = story.get("palette", [[36, 30, 62], [96, 58, 96]])
     cast_by_id = {}
     for m in story.get("characters") or []:
         if m.get("id"):
             cast_by_id[m["id"]] = m
     qa_report = []
-    for si, sc in enumerate(scenes):
-        top = tuple(palette[si % len(palette)][0])
-        bot = tuple(palette[si % len(palette)][1]) if len(palette[si % len(palette)]) > 1 else tuple(palette[si % len(palette)][0])
-        shots = sc.get("shots") or []
-        if shots and not a.legacy:
-            # animated path: rescale shot durations to the scene's audio
-            # duration so narration and motion stay in sync
-            target = durations[si]
-            shot_total = sum(float(s.get("duration_sec") or 0) for s in shots) or target
-            for s in shots:
-                s["duration_sec"] = round(float(s.get("duration_sec") or 0) * target / shot_total, 2)
-            idx = render_scene_animated(sc, cast_by_id, (top, bot), idx, frames, qa_report)
-        else:
-            n = int(durations[si] * FPS)
-            # Legacy fast path: render the static scene frame once, duplicate.
-            fr = scene_frame(sc, top, bot, progress=0.5)
-            first = frames / f"f{idx:06d}.png"
-            fr.save(first)
-            idx += 1
-            for _ in range(n - 1):
-                shutil.copyfile(first, frames / f"f{idx:06d}.png")
+    sprite_cache = {}
+    render_error = None
+    try:
+        if use_pipe:
+            t_bytes = t_img.tobytes()
+            for _ in range(t_count):
+                ff_proc.stdin.write(t_bytes)
                 idx += 1
-            qa_report.append({"shot": 0, "env": sc.get("env", "generic"), "framing": "legacy-static",
-                              "duration_sec": round(durations[si], 2), "motion_score": 0.0,
-                              "frame_diff": 0.0, "actors": [c.get("ref_id") for c in sc.get("characters") or []],
-                              "actions": ["legacy-static"]})
+        else:
+            first_title = frames / f"f{idx:06d}.png"
+            t_img.save(first_title)
+            idx += 1
+            for _ in range(t_count - 1):
+                shutil.copyfile(first_title, frames / f"f{idx:06d}.png")
+                idx += 1
+        for si, sc in enumerate(scenes):
+            top = tuple(palette[si % len(palette)][0])
+            bot = tuple(palette[si % len(palette)][1]) if len(palette[si % len(palette)]) > 1 else tuple(palette[si % len(palette)][0])
+            shots = sc.get("shots") or []
+            if shots and not a.legacy:
+                # animated path: rescale shot durations to the scene's audio
+                # duration so narration and motion stay in sync
+                target = durations[si]
+                shot_total = sum(float(s.get("duration_sec") or 0) for s in shots) or target
+                for s in shots:
+                    s["duration_sec"] = round(float(s.get("duration_sec") or 0) * target / shot_total, 2)
+                idx = render_scene_animated(
+                    sc, cast_by_id, (top, bot), idx, frames, qa_report,
+                    frame_sink=frame_sink, sprite_cache=sprite_cache,
+                )
+            else:
+                n = max(1, int(durations[si] * FPS))
+                fr = scene_frame(sc, top, bot, progress=0.5).convert("RGB")
+                if use_pipe:
+                    f_bytes = fr.tobytes()
+                    for _ in range(n):
+                        ff_proc.stdin.write(f_bytes)
+                        idx += 1
+                else:
+                    first = frames / f"f{idx:06d}.png"
+                    fr.save(first)
+                    idx += 1
+                    for _ in range(n - 1):
+                        shutil.copyfile(first, frames / f"f{idx:06d}.png")
+                        idx += 1
+                qa_report.append({"shot": 0, "env": sc.get("env", "generic"), "framing": "legacy-static",
+                                  "duration_sec": round(durations[si], 2), "motion_score": 0.0,
+                                  "frame_diff": 0.0, "actors": [c.get("ref_id") for c in sc.get("characters") or []],
+                                  "actions": ["legacy-static"]})
+    except Exception as exc:
+        render_error = exc
+        raise
+    finally:
+        if ff_proc is not None:
+            try:
+                if ff_proc.stdin:
+                    ff_proc.stdin.close()
+            except Exception:
+                pass
+            stderr = ff_proc.stderr.read().decode("utf-8", errors="replace") if ff_proc.stderr else ""
+            rc = ff_proc.wait()
+            if rc != 0 and render_error is None:
+                raise RuntimeError(f"ffmpeg failed (rc={rc}):\n{stderr[-1500:]}")
     total_frames = idx
 
     # ---- QA gate: a moving shot must actually move ---------------------
@@ -472,47 +616,31 @@ def main():
             "engine": "legacy" if a.legacy else "cinematic",
         }, ensure_ascii=False, indent=2), encoding="utf-8")
     if frozen and a.min_motion > 0:
+        if use_pipe and Path(a.out).exists():
+            try:
+                Path(a.out).unlink()
+            except OSError:
+                pass
         print(json.dumps({"ok": False, "error": "frozen shots detected",
                           "frozen": frozen}, ensure_ascii=False))
         sys.exit(3)
 
-    # ---- audio track ----------------------------------------------------
-    audio_file = None
-    if scene_audio:
-        parts = []
-        for i, sc in enumerate(scenes):
-            if i in scene_audio:
-                parts.append(scene_audio[i])
-            else:
-                dur = durations[i]
-                silence = tmp / f"sil_{i}.mp3"
-                run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
-                     "-t", str(dur), str(silence)])
-                parts.append(silence)
-        concat_list = tmp / "concat.txt"
-        concat_list.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
-        mixed = tmp / "voice.mp3"
-        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list),
-             "-c:a", "libmp3lame", "-q:a", "4", str(mixed)])
-        audio_file = mixed
-    elif a.audio:
-        audio_file = Path(a.audio)
-
-    # ---- encode ----------------------------------------------------------
-    cmd = ["ffmpeg", "-y", "-framerate", str(FPS), "-i", str(frames / "f%06d.png")]
-    if audio_file:
-        cmd += ["-i", str(audio_file)]
-    video_dur = total_frames / FPS
-    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "veryfast"]
-    if audio_file:
-        cmd += ["-c:a", "aac", "-b:a", "160k", "-shortest"]
-    cmd += ["-movflags", "+faststart", str(a.out)]
-    run(cmd)
+    # ---- encode (only when --keep-frames wrote PNGs) -------------------
+    if not use_pipe:
+        cmd = ["ffmpeg", "-y", "-framerate", str(FPS), "-i", str(frames / "f%06d.png")]
+        if audio_file:
+            cmd += ["-i", str(audio_file)]
+        cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "veryfast"]
+        if audio_file:
+            cmd += ["-c:a", "aac", "-b:a", "160k", "-shortest"]
+        cmd += ["-movflags", "+faststart", str(a.out)]
+        run(cmd)
     dur = probe_duration(a.out)
     print(json.dumps({"ok": True, "output": str(a.out), "duration_sec": round(dur, 2),
                       "frames": total_frames, "scenes": len(scenes),
                       "audio": ("tts" if scene_audio else ("file" if a.audio else "silent")),
                       "engine": "legacy" if a.legacy else "cinematic",
+                      "pipe": use_pipe,
                       "frozen_shots": len(frozen)}, ensure_ascii=False))
 
 

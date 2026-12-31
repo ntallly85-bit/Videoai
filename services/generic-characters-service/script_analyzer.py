@@ -198,6 +198,20 @@ def _contains_any(text: str, words) -> bool:
     return any(w in text for w in words)
 
 
+def _arabic_name_in_text(text: str, name: str) -> bool:
+    """Match a character name respecting Arabic word boundaries (allowing
+    common proclitics و/ف/ب/ك/ل) so short names do not match substrings."""
+    if not text or not name:
+        return False
+    n = name.strip()
+    if not n:
+        return False
+    if " " in n:
+        return n in text
+    pattern = rf"(?<![\u0600-\u06FF])[وفبكل]?{re.escape(n)}(?![\u0600-\u06FF])"
+    return re.search(pattern, text) is not None
+
+
 def _pick(seq, i=0):
     return seq[i % len(seq)] if seq else None
 
@@ -465,9 +479,9 @@ def analyze_script(script: str, target_seconds: float = 45.0):
     for si, st in enumerate(scenes_text):
         present = []
         for member in cast:
-            appears = member["name"] in st or (member["role"] and _contains_any(st, (member["role"],)))
-            if member["name"] in st:
-                appears = True
+            appears = _arabic_name_in_text(st, member["name"]) or (
+                bool(member["role"]) and _contains_any(st, (member["role"],))
+            )
             if si in member["_scenes"] or appears:
                 present.append(member)
         # dual pronouns (جلسا، عادا، وهما...) mean "both of them": when a

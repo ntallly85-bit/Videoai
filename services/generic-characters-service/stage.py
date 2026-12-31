@@ -184,11 +184,36 @@ def _tree(d, x, ground_y, s=1.0):
         d.ellipse([cx - int(r * s), cy - int(r * s), cx + int(r * s), cy + int(r * s)], fill=(64, 150, 84), outline=(36, 92, 52), width=3)
 
 
+_ENV_CACHE = {}
+_ENV_CACHE_MAX = 32
+
+
+def clear_env_cache():
+    """Clear the cached procedural environment backgrounds."""
+    _ENV_CACHE.clear()
+
+
+def _palette_key(palette_pair):
+    if not palette_pair:
+        return None
+    try:
+        return tuple(tuple(int(c) for c in pair) for pair in palette_pair)
+    except Exception:
+        return None
+
+
 def draw_environment(kind, W, H, palette_pair=None):
     """Return (base_image, anchors) where anchors map prop/actor anchor
     names to (x, ground_y) stage coordinates. The ground line sits at
-    H*0.80 so captions can live in the lower fifth."""
+    H*0.80 so captions can live in the lower fifth.
+
+    Results are cached per (kind, W, H, palette_pair); callers must treat
+    the returned image as read-only (copy/resize before drawing on it)."""
     from PIL import Image, ImageDraw
+    key = (kind, int(W), int(H), _palette_key(palette_pair))
+    cached = _ENV_CACHE.get(key)
+    if cached is not None:
+        return cached[0], dict(cached[1])
     img = Image.new("RGB", (W, H), (30, 30, 50))
     d = ImageDraw.Draw(img)
     gy = int(H * 0.80)
@@ -323,7 +348,10 @@ def draw_environment(kind, W, H, palette_pair=None):
     else:  # generic: keep palette gradient + ground (legacy look)
         d.rectangle([0, gy, W, H], fill=(30, 24, 22))
     anchors.setdefault("ground", gy)
-    return img, anchors
+    if len(_ENV_CACHE) >= _ENV_CACHE_MAX:
+        _ENV_CACHE.pop(next(iter(_ENV_CACHE)))
+    _ENV_CACHE[key] = (img, dict(anchors))
+    return img, dict(anchors)
 
 
 # ------------------------------------------------------------------- shots
@@ -331,22 +359,27 @@ class Shot:
     """One camera shot: a slice of a scene with its own framing and the
     actor tracks that play inside it."""
 
-    def __init__(self, env, shot="wide", actors=None, duration=4.0, palette=None):
+    def __init__(self, env, shot="wide", actors=None, duration=4.0, palette=None, beat=""):
         self.env = env if env in ENVIRONMENTS else "generic"
         self.shot = shot if shot in SHOTS else "wide"
         self.actors = actors or []          # list of dicts (see actor_track)
         self.duration = max(0.8, float(duration))
         self.palette = palette
         self.transition = "cut"             # how this shot enters (set by director)
+        self.beat = beat or ""
 
     def to_dict(self):
-        return {"env": self.env, "shot": self.shot, "duration_sec": round(self.duration, 2),
-                "transition": self.transition, "actors": self.actors}
+        out = {"env": self.env, "shot": self.shot, "duration_sec": round(self.duration, 2),
+               "transition": self.transition, "actors": self.actors}
+        if self.beat:
+            out["beat"] = self.beat
+        return out
 
     @staticmethod
     def from_dict(d):
         s = Shot(d.get("env", "generic"), d.get("shot", "wide"),
-                 d.get("actors", []), d.get("duration_sec", 4.0))
+                 d.get("actors", []), d.get("duration_sec", 4.0),
+                 beat=d.get("beat", "") or "")
         s.transition = d.get("transition", "cut") or "cut"
         return s
 
@@ -508,15 +541,14 @@ def render_shot_frame(shot, t, W, H, char_images, palette_pair=None):
     frame = base.resize((int(W * scale), int(H * scale))) if scale != 1.0 else base.copy()
     canvas = Image.new("RGB", (W, H), (24, 20, 36))
     canvas.paste(frame, (offx, offy))
-    d = ImageDraw.Draw(canvas) if False else None
     from PIL import ImageDraw as _ID
-    d = _ID.Draw(canvas)
     ground_screen = int(H * 0.80 * scale) + offy
     # composition: size characters by shot type so the environment keeps
     # its share of the frame (wide ~35% of frame height, not a giant figure)
     n_vis = max(1, len(xs))
     hfrac = _actor_height_frac(cam_shot, n_vis)
     target_h = int(H * hfrac)
+    placed = []
     for (tr, x, pose, vis, prop, flip) in states:
         if not vis:
             continue
@@ -527,7 +559,6 @@ def render_shot_frame(shot, t, W, H, char_images, palette_pair=None):
             continue
         sx = int(x * scale) + offx
         # walk/run leg bob + idle breathing
-        action = tr.get("action", "idle")
         if pose in ("walk", "run"):
             bob = int(abs(math.sin(t * (10 if pose == "run" else 7) * math.pi)) * (10 if pose == "run" else 6) * scale)
         elif pose == "sit":
@@ -548,6 +579,20 @@ def render_shot_frame(shot, t, W, H, char_images, palette_pair=None):
         px = max(margin, min(W - margin - sw, sx - sw // 2))
         py = ground_screen - sh + bob + drop
         py = max(margin, py)
+        placed.append((tr, sx, px, py, sw, sh, fit, pose, prop, flip, sp))
+    # soft contact shadows beneath each grounded actor
+    if placed and cam_shot != "close":
+        shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sd = _ID.Draw(shadow_layer)
+        for (_tr, _sx, px, _py, sw, sh, _fit, pose, _prop, _flip, _sp) in placed:
+            cx = px + sw // 2
+            rx = max(14, int(sw * (0.34 if pose == "sit" else 0.28)))
+            ry = max(5, int(sh * 0.03))
+            sy = ground_screen - ry // 2
+            sd.ellipse([cx - rx, sy - ry, cx + rx, sy + ry], fill=(16, 12, 22, 85))
+        canvas = Image.alpha_composite(canvas.convert("RGBA"), shadow_layer).convert("RGB")
+    d = _ID.Draw(canvas)
+    for (tr, sx, px, py, sw, sh, fit, pose, prop, flip, sp) in placed:
         canvas.paste(sp, (px, py), sp)
         # held prop near the character's hand side
         if prop and prop != "none":

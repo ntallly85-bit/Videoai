@@ -37,6 +37,17 @@ const HOOK_RE =
     /\b(did you know|secret|surprising|shock|never|reveal|hidden|myth|trick|insane|unbelievable|fact|stop|warning|mistake)\b/i;
 const CALM_RE = /\b(calm|relax|sleep|meditat|peace|gentle|slow|nature|ambient)\b/i;
 const ENERGY_RE = /\b(workout|gym|run|fast|insane|epic|battle|win|urgent|now|fire|explode)\b/i;
+// JavaScript \b does not match Arabic letters, so use explicit Unicode boundaries.
+const AR_HOOK_RE =
+    /(?<![\u0600-\u06FF])(?:هل تعلم|السر|سر|مفاجأة|المفاجأة|صادم|لن تصدق|حقيقة|توقف|تحذير|خطأ|تخيل|اكتشف|خفي|مدهش|أول مرة)(?![\u0600-\u06FF])/;
+const AR_CALM_RE =
+    /(?<![\u0600-\u06FF])(?:هدوء|هادئ|هادئة|استرخ|نوم|تأمل|سلام|لطيف|بطيء|طبيعة|سكينة)(?![\u0600-\u06FF])/;
+const AR_ENERGY_RE =
+    /(?<![\u0600-\u06FF])(?:سريع|ملحمي|معركة|فوز|انتصار|عاجل|الآن|نار|انفجار|حماس|اركض|جري)(?![\u0600-\u06FF])/;
+
+const isHookText = (text: string): boolean => HOOK_RE.test(text) || AR_HOOK_RE.test(text);
+const isCalmText = (text: string): boolean => CALM_RE.test(text) || AR_CALM_RE.test(text);
+const isEnergyText = (text: string): boolean => ENERGY_RE.test(text) || AR_ENERGY_RE.test(text);
 
 function clamp(n: number, lo: number, hi: number): number {
     return Math.max(lo, Math.min(hi, n));
@@ -44,9 +55,9 @@ function clamp(n: number, lo: number, hi: number): number {
 
 function baseEnergy(text: string, i: number, n: number): number {
     let e = 0.5 + 0.25 * Math.sin((i / Math.max(1, n)) * Math.PI * 2);
-    if (HOOK_RE.test(text)) e += 0.25;
-    if (ENERGY_RE.test(text)) e += 0.2;
-    if (CALM_RE.test(text)) e -= 0.2;
+    if (isHookText(text)) e += 0.25;
+    if (isEnergyText(text)) e += 0.2;
+    if (isCalmText(text)) e -= 0.2;
     e += clamp(text.split(/\s+/).filter(Boolean).length / 60, 0, 0.15);
     return clamp(e, 0.05, 1);
 }
@@ -76,7 +87,7 @@ export function directScenes(texts: string[], opts: DirectorOpts = {}): Director
         let best = -1;
         texts.forEach((t, i) => {
             let s = 0;
-            if (HOOK_RE.test(t)) s += 100;
+            if (isHookText(t)) s += 100;
             s += t.split(/\s+/).filter(Boolean).length;
             if (s > best) {
                 best = s;
